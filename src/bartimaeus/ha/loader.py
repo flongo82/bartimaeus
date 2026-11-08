@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from importlib.resources import files
 from typing import Any
 
 from bartimaeus.config import Exposure
@@ -61,6 +63,43 @@ async def load_catalog(client: HAClient, exposure: Exposure) -> Catalog:
             exposed=exposed,
         )
     )
+
+
+def sample_house() -> dict[str, Any]:
+    """La casa di prova: un'istantanea di HA con piani, stanze e dispositivi tipici."""
+    text = files("bartimaeus").joinpath("data/casa_di_prova.json").read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+def raw_from_snapshot(data: Mapping[str, Any], exposure: Exposure) -> RawHAData:
+    """Dati grezzi da un'istantanea salvata, con le stesse chiavi delle risposte di HA.
+
+    Chiavi: floors, areas, devices, entity_registry, entity_details (alias e
+    device_class per entity_id), states, services, exposed (come
+    homeassistant/expose_entity/list).
+    """
+    details = data.get("entity_details", {})
+    return RawHAData(
+        floors=data["floors"],
+        areas=data["areas"],
+        devices=data["devices"],
+        entity_registry=data["entity_registry"],
+        entity_details={
+            e["entity_id"]: {**e, **details.get(e["entity_id"], {})}
+            for e in data["entity_registry"]
+        },
+        states=data["states"],
+        services=data["services"],
+        exposed=(
+            {eid for eid, assistants in data["exposed"].items() if assistants.get(ASSIST)}
+            if exposure == "assist"
+            else None
+        ),
+    )
+
+
+def catalog_from_snapshot(data: Mapping[str, Any], exposure: Exposure) -> Catalog:
+    return build_catalog(raw_from_snapshot(data, exposure))
 
 
 async def _fetch_exposed(client: HAClient) -> set[str]:

@@ -1,43 +1,25 @@
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import pytest
 from aiohttp.test_utils import TestServer
 
+from bartimaeus.config import Exposure
 from bartimaeus.ha.catalog import Catalog, RawHAData, build_catalog
 from bartimaeus.ha.client import HAClient
-from tests.fake_ha import TOKEN, FakeHomeAssistant, entity_details
-
-FIXTURES = Path(__file__).parent / "fixtures"
+from bartimaeus.ha.loader import raw_from_snapshot, sample_house
+from tests.fake_ha import TOKEN, FakeHomeAssistant
 
 
 @pytest.fixture
 def casa() -> dict[str, Any]:
-    return json.loads((FIXTURES / "casa.json").read_text(encoding="utf-8"))
+    return sample_house()
 
 
-def raw_from(data: dict[str, Any], *, exposure: str = "assist") -> RawHAData:
-    exposed = (
-        {eid for eid, assistants in data["exposed"].items() if assistants.get("conversation")}
-        if exposure == "assist"
-        else None
-    )
-    return RawHAData(
-        floors=data["floors"],
-        areas=data["areas"],
-        devices=data["devices"],
-        entity_registry=data["entity_registry"],
-        entity_details={
-            e["entity_id"]: entity_details(data, e["entity_id"]) for e in data["entity_registry"]
-        },
-        states=data["states"],
-        services=data["services"],
-        exposed=exposed,
-    )
+def raw_from(data: dict[str, Any], *, exposure: Exposure = "assist") -> RawHAData:
+    return raw_from_snapshot(data, exposure)
 
 
 @pytest.fixture

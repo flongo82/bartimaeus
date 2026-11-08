@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from bartimaeus.config import ConfigError, load_settings, websocket_url
+from bartimaeus.config import ConfigError, Settings, load_settings, websocket_url
 
 
 @pytest.mark.parametrize(
@@ -22,17 +24,44 @@ def test_websocket_url_invalid(ha_url: str) -> None:
         websocket_url(ha_url)
 
 
-def test_load_settings_defaults_to_assist_exposure() -> None:
+def test_load_settings_defaults() -> None:
     settings = load_settings({"HA_URL": "http://ha:8123", "HA_TOKEN": "abc"})
     assert settings.exposure == "assist"
     assert settings.ha_websocket_url == "ws://ha:8123/api/websocket"
+    assert settings.model == "claude-opus-5-5"
+    assert settings.effort == "low"
+    assert settings.policy_path is None
 
 
-def test_load_settings_reports_missing_variables() -> None:
+def test_load_settings_reads_agent_options() -> None:
+    settings = load_settings(
+        {
+            "BARTIMAEUS_MODEL": "claude-haiku-5-5",
+            "BARTIMAEUS_EFFORT": "Medium",
+            "BARTIMAEUS_POLICY": "config/policy.toml",
+        }
+    )
+    assert settings.model == "claude-haiku-5-5"
+    assert settings.effort == "medium"
+    assert settings.policy_path == Path("config/policy.toml")
+
+
+def test_home_assistant_is_required_only_when_used() -> None:
+    settings = load_settings({"HA_URL": "http://ha:8123"})
     with pytest.raises(ConfigError, match="HA_TOKEN"):
-        load_settings({"HA_URL": "http://ha:8123"})
+        settings.require_ha()
+    with pytest.raises(ConfigError, match="HA_URL, HA_TOKEN"):
+        Settings().require_ha()
 
 
-def test_load_settings_rejects_unknown_exposure() -> None:
-    with pytest.raises(ConfigError, match="BARTIMAEUS_EXPOSURE"):
-        load_settings({"HA_URL": "http://ha:8123", "HA_TOKEN": "abc", "BARTIMAEUS_EXPOSURE": "x"})
+@pytest.mark.parametrize(
+    ("name", "value"), [("BARTIMAEUS_EXPOSURE", "x"), ("BARTIMAEUS_EFFORT", "turbo")]
+)
+def test_load_settings_rejects_unknown_values(name: str, value: str) -> None:
+    with pytest.raises(ConfigError, match=name):
+        load_settings({name: value})
+
+
+def test_load_settings_rejects_invalid_url() -> None:
+    with pytest.raises(ConfigError, match="HA_URL"):
+        load_settings({"HA_URL": "homeassistant.local"})

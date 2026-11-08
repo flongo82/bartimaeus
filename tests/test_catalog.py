@@ -17,6 +17,8 @@ ASSIST_ENTITIES = {
     "climate.termostato",
     "sensor.temperatura_soggiorno",
     "switch.presa_caldaia",
+    "scene.buonanotte",
+    "scene.esco_di_casa",
 }
 
 
@@ -169,6 +171,7 @@ def test_render_compact_groups_by_floor_and_area(catalog: Catalog) -> None:
         "## Cameretta",
         "# Senza piano",
         "## Garage",
+        "## Senza stanza",
     ]
     assert (
         "- cover.tapparella_cameretta | Tapparella cameretta | tipo: shutter "

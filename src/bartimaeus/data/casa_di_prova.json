@@ -41,7 +41,9 @@
     {"entity_id": "media_player.tv_soggiorno", "device_id": "d_tv", "area_id": null, "disabled_by": null, "hidden_by": null, "entity_category": null, "name": null, "original_name": null, "platform": "webostv", "labels": []},
     {"entity_id": "sensor.tapparella_soggiorno_segnale_wifi", "device_id": "d_tapp_soggiorno", "area_id": null, "disabled_by": null, "hidden_by": null, "entity_category": "diagnostic", "name": null, "original_name": "Segnale WiFi", "platform": "shelly", "labels": []},
     {"entity_id": "light.vecchia_lampada", "device_id": null, "area_id": "soggiorno", "disabled_by": "user", "hidden_by": null, "entity_category": null, "name": null, "original_name": "Vecchia lampada", "platform": "zha", "labels": []},
-    {"entity_id": "switch.helper_nascosto", "device_id": null, "area_id": null, "disabled_by": null, "hidden_by": "user", "entity_category": null, "name": null, "original_name": "Helper nascosto", "platform": "template", "labels": []}
+    {"entity_id": "switch.helper_nascosto", "device_id": null, "area_id": null, "disabled_by": null, "hidden_by": "user", "entity_category": null, "name": null, "original_name": "Helper nascosto", "platform": "template", "labels": []},
+    {"entity_id": "scene.buonanotte", "device_id": null, "area_id": null, "disabled_by": null, "hidden_by": null, "entity_category": null, "name": null, "original_name": "Buonanotte", "platform": "homeassistant", "labels": []},
+    {"entity_id": "scene.esco_di_casa", "device_id": null, "area_id": null, "disabled_by": null, "hidden_by": null, "entity_category": null, "name": null, "original_name": "Esco di casa", "platform": "homeassistant", "labels": []}
   ],
   "entity_details": {
     "light.plafoniera_soggiorno": {"aliases": [null, "luce grande"]},
@@ -64,7 +66,9 @@
     {"entity_id": "media_player.tv_soggiorno", "state": "off", "attributes": {"friendly_name": "TV soggiorno", "supported_features": 388}},
     {"entity_id": "sensor.tapparella_soggiorno_segnale_wifi", "state": "-60", "attributes": {"friendly_name": "Tapparella soggiorno Segnale WiFi", "device_class": "signal_strength", "unit_of_measurement": "dBm"}},
     {"entity_id": "switch.helper_nascosto", "state": "off", "attributes": {"friendly_name": "Helper nascosto"}},
-    {"entity_id": "input_boolean.modalita_ospiti", "state": "off", "attributes": {"friendly_name": "Modalità ospiti", "editable": false}}
+    {"entity_id": "input_boolean.modalita_ospiti", "state": "off", "attributes": {"friendly_name": "Modalità ospiti", "editable": false}},
+    {"entity_id": "scene.buonanotte", "state": "2026-11-07T22:30:00+00:00", "attributes": {"friendly_name": "Buonanotte", "id": "1730000000001", "entity_id": ["light.plafoniera_soggiorno", "light.cucina", "cover.tapparella_soggiorno", "cover.tapparella_cucina"]}},
+    {"entity_id": "scene.esco_di_casa", "state": "unknown", "attributes": {"friendly_name": "Esco di casa", "id": "1730000000002", "entity_id": ["light.plafoniera_soggiorno", "light.cucina", "lock.porta_ingresso"]}}
   ],
   "services": {
     "light": {
@@ -129,6 +133,7 @@
       "restart": {"fields": {}}
     },
     "scene": {
+      "turn_on": {"target": {"entity": [{"domain": ["scene"]}]}, "fields": {"transition": {"selector": {"number": {"min": 0, "max": 300, "unit_of_measurement": "seconds"}}}}},
       "create": {"fields": {"scene_id": {"required": true, "selector": {"text": null}}, "snapshot_entities": {"selector": {"entity": {"multiple": true}}}}}
     }
   },
@@ -144,6 +149,8 @@
     "climate.termostato": {"conversation": true},
     "sensor.temperatura_soggiorno": {"conversation": true},
     "switch.presa_caldaia": {"conversation": true},
-    "media_player.tv_soggiorno": {"cloud.google_assistant": true}
+    "media_player.tv_soggiorno": {"cloud.google_assistant": true},
+    "scene.buonanotte": {"conversation": true},
+    "scene.esco_di_casa": {"conversation": true}
   }
 }

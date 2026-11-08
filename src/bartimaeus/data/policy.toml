@@ -1,0 +1,92 @@
+# Policy di sicurezza di Bartimaeus: valori predefiniti.
+# Per personalizzarla, copia questo file e indica il percorso della copia
+# in BARTIMAEUS_POLICY (nel file .env).
+#
+# Classi di rischio:
+#   verde  = esegue e riferisce
+#   giallo = elenca e chiede conferma
+#   rosso  = chiede conferma più un secondo fattore (es. telefono di un adulto)
+
+# Fase iniziale: chiede conferma anche per le azioni verdi.
+conferma_sempre = true
+
+# Con più entità di così in un solo comando serve comunque conferma.
+max_entita_senza_conferma = 3
+
+# Con più entità di così il comando viene rifiutato.
+max_entita_per_comando = 30
+
+# Ruolo assegnato a chi non viene riconosciuto.
+ruolo_predefinito = "ospite"
+
+[rischio.domini]
+# Chiave "dominio" oppure "dominio.device_class".
+# Tutto ciò che non è classificato in nessuna sezione è rosso.
+#
+# Precedenza, dalla più forte: [rischio.entita], "dominio.device_class",
+# [rischio.servizi], "dominio". Una regola su un servizio quindi non
+# rende verde il portone del garage, che è classificato per tipo.
+light = "verde"
+switch = "verde"
+fan = "verde"
+media_player = "verde"
+input_boolean = "verde"
+cover = "giallo"
+climate = "giallo"
+water_heater = "giallo"
+humidifier = "giallo"
+vacuum = "giallo"
+# Una scena vale quanto il più rischioso dei dispositivi che comanda,
+# e mai meno di questo livello.
+scene = "giallo"
+# Script e automazioni possono fare qualsiasi cosa (anche aprire la porta)
+# e Bartimaeus non ne legge ancora il contenuto: rossi finché non saprà farlo.
+# Per abbassarli, classifica i singoli script in [rischio.entita].
+script = "rosso"
+automation = "rosso"
+"cover.garage" = "rosso"
+"cover.gate" = "rosso"
+"cover.door" = "rosso"
+lock = "rosso"
+alarm_control_panel = "rosso"
+valve = "rosso"
+
+[rischio.servizi]
+# Rischio per direzione, chiave "dominio.servizio": chiudere a chiave
+# non è come sbloccare, armare l'allarme non è come disarmarlo.
+"lock.lock" = "giallo"
+"lock.unlock" = "rosso"
+"lock.open" = "rosso"
+"alarm_control_panel.alarm_arm_home" = "giallo"
+"alarm_control_panel.alarm_arm_away" = "giallo"
+"alarm_control_panel.alarm_arm_night" = "giallo"
+"alarm_control_panel.alarm_disarm" = "rosso"
+"valve.close_valve" = "giallo"
+"valve.open_valve" = "rosso"
+
+[rischio.entita]
+# Eccezioni per singola entità, per esempio:
+# "switch.presa_caldaia" = "rosso"
+
+[limiti]
+# "dominio.servizio.parametro" = [minimo, massimo]
+# Un valore fuori intervallo richiede conferma.
+"climate.set_temperature.temperature" = [16, 26]
+"water_heater.set_temperature.temperature" = [35, 60]
+
+[orari_silenziosi]
+# In questa fascia oraria (anche a cavallo della mezzanotte) le azioni su
+# questi domini chiedono conferma: niente musica a tutto volume alle 3.
+inizio = "22:30"
+fine = "07:00"
+domini = ["media_player", "vacuum", "siren"]
+
+[ruoli.adulto]
+rischio_massimo = "rosso"
+
+[ruoli.ragazzo]
+rischio_massimo = "giallo"
+domini_vietati = ["lock", "alarm_control_panel"]
+
+[ruoli.ospite]
+rischio_massimo = "verde"
