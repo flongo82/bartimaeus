@@ -96,7 +96,7 @@ async def test_green_plan_runs_when_confirmation_is_not_required(
 
     turn = await brain.handle(session, "accendi la luce in cucina")
 
-    assert turn.speech == "Accendo Luce cucina."
+    assert turn.speech == "Fatto: ho acceso Luce cucina."
     assert turn.executed
     assert executor.executed == [LIGHT_ON]
     assert outcome(session) == "Eseguito in modalità prova (nessuna azione reale)."
@@ -113,7 +113,7 @@ async def test_confirm_then_yes(catalog: Catalog, executor: DryRunExecutor, cloc
     assert executor.executed == []
 
     turn = await brain.handle(session, "sì, grazie")
-    assert turn.speech == "Fatto: chiudo Tapparella cucina."
+    assert turn.speech == "Fatto: ho chiuso Tapparella cucina."
     assert turn.executed
     assert executor.executed == [CLOSE_KITCHEN]
     # Il "sì" è gestito senza disturbare l'agente.
@@ -154,21 +154,37 @@ async def test_anything_else_cancels_and_becomes_a_new_request(
     assert session.pending is None
 
 
-async def test_confirmation_expires(
+@pytest.mark.parametrize("answer", ["sì", "no"])
+async def test_a_late_yes_or_no_is_not_sent_to_the_agent(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, answer: str
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
+    session = Session(role="adulto")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    clock.now = 31
+    turn = await brain.handle(session, answer)
+
+    assert turn.speech == "La richiesta è scaduta, quindi non ho fatto niente. Se vuoi, ripetila."
+    assert executor.executed == []
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+    assert outcome(session) == "Annullato: l'utente non ha confermato in tempo."
+
+
+async def test_after_expiry_a_new_request_goes_to_the_agent(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
     brain, agent = make_brain(
-        catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Sì cosa?")
+        catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Ciao!")
     )
     session = Session(role="adulto")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
     clock.now = 31
-    turn = await brain.handle(session, "sì")
+    turn = await brain.handle(session, "ciao")
 
-    assert turn.speech == "Sì cosa?"
-    assert executor.executed == []
-    assert agent.heard[-1] == "sì"
+    assert turn.speech == "Ciao!"
+    assert agent.heard[-1] == "ciao"
 
 
 async def test_denied_by_role(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:

@@ -224,7 +224,7 @@ def test_scene_with_invisible_devices_is_red(catalog: Catalog, policy: PolicyCon
     decision = evaluate(plan(leaving), catalog, policy, "adulto")
     assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
     assert decision.reasons == (
-        "Esco di casa comanda lock.porta_ingresso, che Bartimaeus non vede",
+        "Esco di casa: comanda lock.porta_ingresso, che Bartimaeus non vede",
     )
 
 
@@ -232,7 +232,7 @@ def test_scene_with_a_lock_is_red(full_catalog: Catalog, policy: PolicyConfig) -
     leaving = Action("scene", "turn_on", ("scene.esco_di_casa",))
     decision = evaluate(plan(leaving), full_catalog, policy, "adulto")
     assert decision.risk is Risk.RED
-    assert decision.reasons == ("Esco di casa comanda Porta ingresso (livello rosso)",)
+    assert decision.reasons == ("Esco di casa: comanda Porta ingresso (livello rosso)",)
 
 
 def test_scripts_and_automations_are_red_by_default() -> None:
@@ -307,3 +307,18 @@ def test_invalid_quiet_hours(tmp_path: Path) -> None:
     )
     with pytest.raises(PolicyConfigError, match="orari_silenziosi"):
         load_policy(path)
+
+
+def test_reasons_are_grouped_by_rule(catalog: Catalog, policy: PolicyConfig) -> None:
+    shutters = (
+        "cover.tapparella_soggiorno",
+        "cover.tapparella_cucina",
+        "cover.tapparella_camera",
+        "cover.tapparella_cameretta",
+    )
+    decision = evaluate(plan(Action("cover", "close_cover", shutters)), catalog, policy, "adulto")
+    assert decision.reasons == (
+        "Tapparella soggiorno, Tapparella cucina, Tapparella camera e Tapparella cameretta: "
+        "dominio cover",
+        "coinvolge 4 dispositivi",
+    )

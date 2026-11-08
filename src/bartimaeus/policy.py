@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from bartimaeus.ha.catalog import Catalog, Entity
-from bartimaeus.plan import Action, Plan
+from bartimaeus.plan import Action, Plan, join_names
 
 
 class Risk(IntEnum):
@@ -109,19 +109,24 @@ def evaluate(
 ) -> Decision:
     """Giudica un piano già validato contro il catalogo; `now` serve per gli orari silenziosi."""
     role = config.role(role_name)
-    reasons: list[str] = []
     risk = Risk.GREEN
+    # Regola che alza il rischio -> entità a cui si applica, per raggrupparle:
+    # "Tapparella cucina e Tapparella camera: dominio cover".
+    by_rule: dict[str, list[str]] = {}
+    other_reasons: list[str] = []
 
     def raise_to(level: Risk, why: str) -> None:
         nonlocal risk
         risk = max(risk, level)
-        reasons.append(why)
+        other_reasons.append(why)
 
     for action in plan.actions:
         for entity_id in action.entity_ids:
-            level, why = _action_risk(catalog.entities[entity_id], action.service, catalog, config)
+            entity = catalog.entities[entity_id]
+            level, rule = _action_risk(entity, action.service, catalog, config)
             if level > Risk.GREEN:
-                raise_to(level, why)
+                risk = max(risk, level)
+                by_rule.setdefault(rule, []).append(entity.name)
         for why in _out_of_limits(action, config):
             raise_to(Risk.YELLOW, why)
         quiet = config.quiet_hours
@@ -133,6 +138,9 @@ def evaluate(
         raise_to(Risk.YELLOW, f"coinvolge {count} dispositivi")
     if plan.assumptions:
         raise_to(Risk.YELLOW, "ho dovuto fare delle ipotesi: " + "; ".join(plan.assumptions))
+    reasons = [
+        f"{join_names(list(dict.fromkeys(names)))}: {rule}" for rule, names in by_rule.items()
+    ] + other_reasons
 
     denial = None
     if count > config.max_entities:
@@ -161,7 +169,7 @@ def _action_risk(
     *,
     inside_scene: bool = False,
 ) -> tuple[Risk, str]:
-    """Rischio di un'azione su un'entità.
+    """Rischio di un'azione su un'entità, con la regola che lo determina.
 
     Precedenza: eccezione per l'entità, poi tipo (`device_class`), poi
     servizio, poi dominio. Così una regola sul servizio (es. "chiudere le
@@ -169,37 +177,37 @@ def _action_risk(
     """
     if entity.entity_id in config.entity_risk:
         risk = config.entity_risk[entity.entity_id]
-        return risk, f"{entity.name}: livello {risk.label} (impostato per questa entità)"
+        return risk, f"livello {risk.label} (impostato per questa entità)"
     if entity.device_class:
         key = f"{entity.domain}.{entity.device_class}"
         if key in config.domain_risk:
-            return config.domain_risk[key], f"{entity.name}: tipo {key}"
+            return config.domain_risk[key], f"tipo {key}"
     if service is not None:
         key = f"{entity.domain}.{service}"
         if key in config.service_risk:
-            return config.service_risk[key], f"{entity.name}: azione {key}"
+            return config.service_risk[key], f"azione {key}"
     if entity.domain == "scene" and not inside_scene:
         return _scene_risk(entity, catalog, config)
     if entity.domain in config.domain_risk:
-        return config.domain_risk[entity.domain], f"{entity.name}: dominio {entity.domain}"
-    return Risk.RED, f"{entity.name}: dominio {entity.domain} non classificato"
+        return config.domain_risk[entity.domain], f"dominio {entity.domain}"
+    return Risk.RED, f"dominio {entity.domain} non classificato"
 
 
 def _scene_risk(scene: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, str]:
     """Una scena vale quanto il più rischioso dei dispositivi che comanda."""
     worst = config.domain_risk.get("scene", Risk.RED)
-    why = f"{scene.name}: dominio scene"
+    why = "dominio scene"
     members = scene.attributes.get("entity_id")
     if not isinstance(members, list):
-        return Risk.RED, f"{scene.name}: non so quali dispositivi comanda"
+        return Risk.RED, "non so quali dispositivi comanda"
     for member_id in members:
         member = catalog.entities.get(member_id)
         if member is None:
-            return Risk.RED, f"{scene.name} comanda {member_id}, che Bartimaeus non vede"
+            return Risk.RED, f"comanda {member_id}, che Bartimaeus non vede"
         # Il servizio è sconosciuto (la scena imposta stati): conta il tipo.
         level, _ = _action_risk(member, None, catalog, config, inside_scene=True)
         if level > worst:
-            worst, why = level, f"{scene.name} comanda {member.name} (livello {level.label})"
+            worst, why = level, f"comanda {member.name} (livello {level.label})"
     return worst, why
 
 

@@ -52,6 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     chat.add_argument(
         "--dettagli", action="store_true", help="mostra piano, decisione della policy e tempi"
     )
+    chat.add_argument(
+        "--attesa-conferma",
+        type=float,
+        default=120.0,
+        metavar="SECONDI",
+        help="quanto aspettare il sì o il no prima di annullare (default: 120; a voce sarà 30)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -141,6 +148,7 @@ async def _chat(
                 policy,
                 DryRunExecutor(),
                 second_factor=_terminal_second_factor(read),
+                confirm_timeout=args.attesa_conferma,
             )
             role = policy.role(args.ruolo).name
             print(
@@ -255,8 +263,9 @@ def _turn_details(turn: Turn) -> str:
         lines.append("  esecuzione: solo prova, nessuna azione reale")
     if turn.agent is not None:
         u = turn.agent.usage
+        calls = "1 chiamata" if u.calls == 1 else f"{u.calls} chiamate"
         lines.append(
-            f"  agente: {turn.agent.elapsed:.1f} s, {u.calls} chiamate; token: "
+            f"  agente: {turn.agent.elapsed:.1f} s, {calls}; token: "
             f"{u.input_tokens} in, {u.cache_read_tokens} letti dalla cache, "
             f"{u.cache_write_tokens} scritti in cache, {u.output_tokens} out"
         )

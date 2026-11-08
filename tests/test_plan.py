@@ -123,7 +123,7 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
     )
     assert describe_plan(
         plan(Action("cover", "set_cover_position", covers[:1], {"position": 30})), catalog
-    ) == ("Porto al 30% Tapparella soggiorno")
+    ) == ("Porto Tapparella soggiorno al 30%")
     assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog) == (
         "Apro Tapparella soggiorno, Tapparella cucina, Tapparella camera e altre 2"
     )
@@ -132,3 +132,21 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
 def test_describe_plan_falls_back_to_service_name(catalog: Catalog) -> None:
     text = describe_plan(plan(Action("light", "flash", ("light.cucina",), {"volte": 3})), catalog)
     assert text == "Eseguo light.flash (volte=3) su Luce cucina"
+
+
+def test_describe_plan_in_the_past(catalog: Catalog) -> None:
+    heat = Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 21})
+    close = Action("cover", "close_cover", ("cover.tapparella_cucina",))
+    assert describe_plan(plan(heat), catalog) == "Imposto Termostato di casa a 21 gradi"
+    assert describe_plan(plan(heat, close), catalog, done=True) == (
+        "Ho impostato Termostato di casa a 21 gradi; ho chiuso Tapparella cucina"
+    )
+
+
+def test_describe_scenes(catalog: Catalog) -> None:
+    one = Action("scene", "turn_on", ("scene.buonanotte",))
+    two = Action("scene", "turn_on", ("scene.buonanotte", "scene.esco_di_casa"))
+    assert describe_plan(plan(one), catalog) == "Attivo la scena Buonanotte"
+    assert describe_plan(plan(two), catalog, done=True) == (
+        "Ho attivato le scene Buonanotte e Esco di casa"
+    )

@@ -135,55 +135,80 @@ def _validate_value(
     return []
 
 
-# Verbi con cui descrivere le azioni all'utente. Le chiavi "dominio.servizio"
-# vincono su quelle col solo servizio; i segnaposto vengono dai parametri.
-_VERBS: dict[str, str] = {
-    "turn_on": "accendo",
-    "turn_off": "spengo",
-    "toggle": "inverto",
-    "open_cover": "apro",
-    "close_cover": "chiudo",
-    "stop_cover": "fermo",
-    "set_cover_position": "porto al {position}%",
-    "set_temperature": "imposto a {temperature} gradi",
-    "set_hvac_mode": "imposto in modalità {hvac_mode}",
-    "volume_set": "imposto il volume a {volume_level}",
-    "lock.lock": "chiudo a chiave",
-    "lock.unlock": "sblocco",
-    "lock.open": "apro",
-    "alarm_control_panel.alarm_disarm": "disattivo",
-    "valve.open_valve": "apro",
-    "valve.close_valve": "chiudo",
+# Frasi con cui descrivere le azioni all'utente: la prima per proporle, la
+# seconda a cose fatte. Le chiavi "dominio.servizio" vincono su quelle col
+# solo servizio; {nomi} sono i dispositivi, gli altri segnaposto i parametri.
+_PHRASES: dict[str, tuple[str, str]] = {
+    "turn_on": ("accendo {nomi}", "ho acceso {nomi}"),
+    "turn_off": ("spengo {nomi}", "ho spento {nomi}"),
+    "toggle": ("inverto {nomi}", "ho invertito {nomi}"),
+    "open_cover": ("apro {nomi}", "ho aperto {nomi}"),
+    "close_cover": ("chiudo {nomi}", "ho chiuso {nomi}"),
+    "stop_cover": ("fermo {nomi}", "ho fermato {nomi}"),
+    "set_cover_position": ("porto {nomi} al {position}%", "ho portato {nomi} al {position}%"),
+    "set_temperature": (
+        "imposto {nomi} a {temperature} gradi",
+        "ho impostato {nomi} a {temperature} gradi",
+    ),
+    "set_hvac_mode": (
+        "imposto {nomi} in modalità {hvac_mode}",
+        "ho impostato {nomi} in modalità {hvac_mode}",
+    ),
+    "volume_set": (
+        "imposto il volume di {nomi} a {volume_level}",
+        "ho impostato il volume di {nomi} a {volume_level}",
+    ),
+    "scene.turn_on": ("attivo {nomi}", "ho attivato {nomi}"),
+    "lock.lock": ("chiudo a chiave {nomi}", "ho chiuso a chiave {nomi}"),
+    "lock.unlock": ("sblocco {nomi}", "ho sbloccato {nomi}"),
+    "lock.open": ("apro {nomi}", "ho aperto {nomi}"),
+    "alarm_control_panel.alarm_arm_home": ("inserisco {nomi}", "ho inserito {nomi}"),
+    "alarm_control_panel.alarm_arm_away": ("inserisco {nomi}", "ho inserito {nomi}"),
+    "alarm_control_panel.alarm_arm_night": ("inserisco {nomi}", "ho inserito {nomi}"),
+    "alarm_control_panel.alarm_disarm": ("disattivo {nomi}", "ho disattivato {nomi}"),
+    "valve.open_valve": ("apro {nomi}", "ho aperto {nomi}"),
+    "valve.close_valve": ("chiudo {nomi}", "ho chiuso {nomi}"),
 }
+
+# Per alcuni domini il nome da solo non basta: "attivo la scena Buonanotte".
+_NOUNS: dict[str, tuple[str, str]] = {"scene": ("la scena", "le scene")}
 
 _MAX_NAMES = 4
 
 
-def describe_plan(plan: Plan, catalog: Catalog) -> str:
-    """Frase che descrive il piano, es. 'Chiudo Tapparella soggiorno e Tapparella cucina'."""
-    parts = [_describe_action(action, catalog) for action in plan.actions]
+def describe_plan(plan: Plan, catalog: Catalog, *, done: bool = False) -> str:
+    """Frase che descrive il piano, es. 'Chiudo Tapparella soggiorno e Tapparella cucina'.
+
+    Con `done=True` la stessa frase al passato: 'Ho chiuso ...'.
+    """
+    parts = [_describe_action(action, catalog, done) for action in plan.actions]
     text = "; ".join(parts)
     return text[:1].upper() + text[1:]
 
 
-def _describe_action(action: Action, catalog: Catalog) -> str:
-    template = _VERBS.get(f"{action.domain}.{action.service}") or _VERBS.get(action.service)
-    try:
-        verb = template.format(**action.data) if template else None
-    except (KeyError, IndexError, ValueError):
-        verb = None
-    if verb is None:
-        details = ", ".join(f"{k}={v}" for k, v in action.data.items())
-        verb = (
-            f"eseguo {action.domain}.{action.service}"
-            + (f" ({details})" if details else "")
-            + " su"
-        )
+def _describe_action(action: Action, catalog: Catalog, done: bool) -> str:
     names = [catalog.entities[e].name if e in catalog.entities else e for e in action.entity_ids]
-    return f"{verb} {_join_names(names)}"
+    targets = join_names(names)
+    if action.domain in _NOUNS:
+        singular, plural = _NOUNS[action.domain]
+        targets = f"{singular if len(names) == 1 else plural} {targets}"
+    phrases = _PHRASES.get(f"{action.domain}.{action.service}") or _PHRASES.get(action.service)
+    if phrases is not None:
+        try:
+            return phrases[1 if done else 0].format(**action.data, nomi=targets)
+        except (KeyError, IndexError, ValueError, TypeError):
+            pass
+    details = ", ".join(f"{k}={v}" for k, v in action.data.items())
+    verb = "ho eseguito" if done else "eseguo"
+    return (
+        f"{verb} {action.domain}.{action.service}"
+        + (f" ({details})" if details else "")
+        + f" su {targets}"
+    )
 
 
-def _join_names(names: list[str]) -> str:
+def join_names(names: list[str]) -> str:
+    """'A', 'A e B', 'A, B e C'; oltre quattro nomi 'A, B, C e altre N'."""
     if len(names) > _MAX_NAMES:
         shown = names[: _MAX_NAMES - 1]
         return f"{', '.join(shown)} e altre {len(names) - len(shown)}"

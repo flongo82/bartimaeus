@@ -97,12 +97,19 @@ class Brain:
         pending = session.pending
         if pending is not None:
             session.pending = None
+            answer = parse_yes_no(text)
             if self._clock() > pending.expires_at:
                 session.conversation.record_outcome(
                     "Annullato: l'utente non ha confermato in tempo."
                 )
+                if answer is not None:
+                    # Un sì o un no fuori tempo non va interpretato dall'agente.
+                    return Turn(
+                        "La richiesta è scaduta, quindi non ho fatto niente. Se vuoi, ripetila.",
+                        pending.plan,
+                        pending.decision,
+                    )
             else:
-                answer = parse_yes_no(text)
                 if answer is True:
                     return await self._confirmed(session, pending)
                 if answer is False:
@@ -126,7 +133,7 @@ class Brain:
             self._deny(session, turn, decision)
         elif decision.outcome is Outcome.EXECUTE:
             await self._run(session, plan)
-            turn.speech = f"{description}."
+            turn.speech = _done(plan, catalog)
             turn.executed = True
         else:
             session.pending = PendingConfirmation(
@@ -171,7 +178,7 @@ class Brain:
                 turn.speech = "Il secondo fattore non è stato confermato, quindi non lo faccio."
                 return turn
         await self._run(session, pending.plan)
-        turn.speech = f"Fatto: {pending.description[:1].lower()}{pending.description[1:]}."
+        turn.speech = _done(pending.plan, catalog)
         turn.executed = True
         return turn
 
@@ -191,6 +198,11 @@ class Brain:
             if self._executor.dry_run
             else "Eseguito."
         )
+
+
+def _done(plan: Plan, catalog: Catalog) -> str:
+    text = describe_plan(plan, catalog, done=True)
+    return f"Fatto: {text[:1].lower()}{text[1:]}."
 
 
 _YES = frozenset(

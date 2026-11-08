@@ -78,7 +78,13 @@ async def test_cerca_unknown_area(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def chat_args(**overrides: object) -> argparse.Namespace:
-    values = {"casa_di_prova": True, "ruolo": "adulto", "stanza": None, "dettagli": True}
+    values = {
+        "casa_di_prova": True,
+        "ruolo": "adulto",
+        "stanza": None,
+        "dettagli": True,
+        "attesa_conferma": 120.0,
+    }
     return argparse.Namespace(**(values | overrides))
 
 
@@ -101,7 +107,8 @@ async def test_chat_confirms_before_acting(capsys: pytest.CaptureFixture[str]) -
         "e Tapparella cameretta. Confermi?"
     ) in out
     assert "policy: conferma, rischio giallo" in out
-    assert "bartimaeus> Fatto: chiudo Tapparella soggiorno" in out
+    assert "bartimaeus> Fatto: ho chiuso Tapparella soggiorno" in out
+    assert "1 chiamata;" in out
     assert "esecuzione: solo prova, nessuna azione reale" in out
 
 
@@ -137,3 +144,14 @@ async def test_chat_as_guest_and_new_conversation(capsys: pytest.CaptureFixture[
     assert "(nuova conversazione)" in out
     # La nuova conversazione riparte da zero.
     assert len(claude.requests[1]["messages"]) == 1
+
+
+async def test_chat_confirmation_wait_is_configurable(capsys: pytest.CaptureFixture[str]) -> None:
+    claude = FakeClaude(response(propose(action("light", "turn_on", ["light.cucina"]))))
+    read = scripted(["accendi la luce della cucina", "sì"])
+
+    await cli._chat(
+        Settings(), chat_args(dettagli=False, attesa_conferma=0), client=claude, read_line=read
+    )
+
+    assert "bartimaeus> La richiesta è scaduta" in capsys.readouterr().out

@@ -34,7 +34,7 @@ Per la chat basta `ANTHROPIC_API_KEY`. Per collegarsi a un Home Assistant vero s
 
 Con `--casa-di-prova` si usa una casa di esempio inclusa nel progetto ([`casa_di_prova.json`](src/bartimaeus/data/casa_di_prova.json)) al posto di Home Assistant. Ha due piani, tapparelle, luci, termostato, serratura e basculante del garage.
 
-Nella chat, `--dettagli` mostra il piano, la decisione della policy con le sue ragioni, i tempi e i token usati. Si esce con `/esci`, mentre `/nuova` ricomincia la conversazione.
+Nella chat, `--dettagli` mostra il piano, la decisione della policy con le sue ragioni, i tempi e i token usati. Si esce con `/esci`, mentre `/nuova` ricomincia la conversazione. Una richiesta di conferma scade dopo 2 minuti (`--attesa-conferma SECONDI` per cambiarlo); a voce saranno 30 secondi.
 
 ## Test
 

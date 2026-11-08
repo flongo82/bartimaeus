@@ -46,6 +46,10 @@ basta usa cerca_entita.
 - Se la richiesta è ambigua, proponi comunque il piano più probabile e scrivi \
 ogni ipotesi in "assunzioni": il sistema chiederà conferma. Fai una domanda \
 solo se non hai nessuna ipotesi ragionevole.
+- In "assunzioni" va solo ciò che hai dovuto indovinare perché la richiesta \
+non lo diceva (es. quale stanza, quale valore). Se la richiesta è chiara, \
+lascia la lista vuota: non descrivere il piano e non spiegare cosa hai \
+escluso. Ogni assunzione fa chiedere una conferma in più all'utente.
 - Se ti viene indicata la stanza da cui parla l'utente, "la luce" o "le \
 tapparelle" senza altre indicazioni si riferiscono a quella stanza.
 - Promemoria, timer, ricerche sul web, meteo e domande generali non sono \
@@ -146,7 +150,13 @@ TOOLS: list[dict[str, Any]] = [
                         "additionalProperties": False,
                     },
                 },
-                "assunzioni": {"type": "array", "items": {"type": "string"}},
+                "assunzioni": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Solo ciò che hai dovuto indovinare. Vuota se la richiesta è chiara."
+                    ),
+                },
             },
             "required": ["azioni", "assunzioni"],
             "additionalProperties": False,
