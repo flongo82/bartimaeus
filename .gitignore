@@ -12,3 +12,6 @@ dist/
 # Strumenti
 .pytest_cache/
 .ruff_cache/
+
+# Documentazione di progetto: resta privata
+docs/
