@@ -1,0 +1,14 @@
+# Segreti: mai in git
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Strumenti
+.pytest_cache/
+.ruff_cache/
