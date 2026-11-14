@@ -109,6 +109,7 @@ async def test_chat_confirms_before_acting(capsys: pytest.CaptureFixture[str]) -
     assert "policy: conferma, rischio giallo" in out
     assert "bartimaeus> Fatto: ho chiuso Tapparella soggiorno" in out
     assert "1 chiamata;" in out
+    assert "; costo $" in out
     assert "esecuzione: solo prova, nessuna azione reale" in out
 
 
@@ -155,3 +156,20 @@ async def test_chat_confirmation_wait_is_configurable(capsys: pytest.CaptureFixt
     )
 
     assert "bartimaeus> La richiesta è scaduta" in capsys.readouterr().out
+
+
+async def test_chat_on_sample_house_applies_confirmed_actions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"]))),
+        response(text("È chiusa.")),
+    )
+    read = scripted(["chiudi la tapparella della cucina", "sì", "com'è la tapparella?"])
+
+    await cli._chat(Settings(), chat_args(dettagli=False), client=claude, read_line=read)
+
+    later = claude.requests[1]["messages"][-1]["content"]
+    states = next(b["text"] for b in later if b.get("text", "").startswith("(Stato"))
+    assert "- cover.tapparella_cucina: closed (posizione 0%)" in states
+    assert "(prova: nessuna azione eseguita davvero)" in capsys.readouterr().out

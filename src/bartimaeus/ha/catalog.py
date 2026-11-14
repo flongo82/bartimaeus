@@ -246,6 +246,44 @@ class Catalog:
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
 
+    def render_service_fields(self) -> str:
+        """Parametri delle azioni usabili sulle entità del catalogo, un'azione per riga.
+
+        Es. '- cover.set_cover_position: position (obbligatorio, numero 0–100 %)'.
+        Le azioni senza parametri non compaiono.
+        """
+        used: dict[str, Service] = {}
+        for entity in self.entities.values():
+            for service in self.actions_for(entity):
+                used[f"{service.domain}.{service.service}"] = service
+        lines = []
+        for key in sorted(used):
+            fields = [_describe_field(f) for f in used[key].fields]
+            if fields:
+                lines.append(f"- {key}: {', '.join(fields)}")
+        return "\n".join(lines)
+
+    def render_states(self, entity_ids: Iterable[str] | None = None) -> str:
+        """Stato attuale delle entità, una per riga: '- entity_id: stato (dettagli)'.
+
+        Senza `entity_ids` le include tutte, in ordine di entity_id. Le scene
+        sono escluse: il loro stato è solo l'ora dell'ultima attivazione.
+        """
+        lines = []
+        for entity_id in sorted(self.entities if entity_ids is None else entity_ids):
+            entity = self.entities.get(entity_id)
+            if entity is None or entity.domain in _STATELESS_DOMAINS:
+                continue
+            state = _clip(entity.state, _MAX_STATE_LENGTH)
+            unit = entity.attributes.get("unit_of_measurement")
+            if unit and entity.state not in _NO_VALUE:
+                state += f" {unit}"
+            details = _state_details(entity)
+            lines.append(
+                f"- {entity_id}: {state}" + (f" ({', '.join(details)})" if details else "")
+            )
+        return "\n".join(lines)
+
     def render_entity(self, entity: Entity) -> str:
         parts = [entity.entity_id, entity.name]
         if entity.aliases:
@@ -349,6 +387,75 @@ def _static_description(catalog: Catalog, entity_id: str) -> tuple[str, str | No
     entity = catalog.entities[entity_id]
     area = catalog.area_of(entity)
     return catalog.render_entity(entity), area.name if area else None
+
+
+_MAX_OPTIONS = 10
+
+
+def _describe_field(service_field: ServiceField) -> str:
+    """'nome (obbligatorio, tipo)': il tipo viene dal selettore di HA."""
+    selector = service_field.selector or {}
+    kind, spec = next(iter(selector.items()), (None, None))
+    spec = spec if isinstance(spec, Mapping) else {}
+    if kind == "number":
+        low, high = spec.get("min"), spec.get("max")
+        unit = spec.get("unit_of_measurement")
+        kind = "numero" + (f" {low:g}–{high:g}" if low is not None and high is not None else "")
+        kind += f" {unit}" if unit else ""
+    elif kind == "boolean":
+        kind = "vero/falso"
+    elif kind == "select":
+        options = [
+            o.get("value") if isinstance(o, Mapping) else o for o in spec.get("options") or []
+        ]
+        shown = ", ".join(str(o) for o in options[:_MAX_OPTIONS])
+        kind = f"uno tra {shown}" + (", …" if len(options) > _MAX_OPTIONS else "")
+    elif kind == "state" and spec.get("attribute"):
+        kind = f"uno tra i valori di {spec['attribute']} dell'entità"
+    elif kind == "text":
+        kind = "testo"
+    details = (["obbligatorio"] if service_field.required else []) + ([kind] if kind else [])
+    return service_field.name + (f" ({', '.join(details)})" if details else "")
+
+
+_STATELESS_DOMAINS = frozenset({"scene", "button", "input_button"})
+_NO_VALUE = frozenset({"unknown", "unavailable"})
+# Uno stato più lungo di così è quasi certamente testo libero: si tronca.
+_MAX_STATE_LENGTH = 80
+
+
+def _state_details(entity: Entity) -> list[str]:
+    """Gli attributi che servono per rispondere sullo stato, in forma leggibile."""
+    if entity.state in _NO_VALUE:
+        return []
+    attributes = entity.attributes
+
+    def number(name: str) -> float | None:
+        value = attributes.get(name)
+        return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+    details = []
+    domain = entity.domain
+    if domain == "light" and entity.state == "on" and (brightness := number("brightness")):
+        details.append(f"luminosità {round(brightness * 100 / 255)}%")
+    elif domain == "cover" and (position := number("current_position")) is not None:
+        details.append(f"posizione {position:g}%")
+    elif domain in ("climate", "water_heater"):
+        if (target := number("temperature")) is not None:
+            details.append(f"temperatura impostata {target:g}")
+        if (current := number("current_temperature")) is not None:
+            details.append(f"misurata {current:g}")
+        if isinstance(modes := attributes.get("hvac_modes"), list) and modes:
+            details.append("modalità possibili " + "/".join(str(m) for m in modes))
+    elif domain == "media_player" and (volume := number("volume_level")) is not None:
+        details.append(f"volume {round(volume * 100)}%")
+    elif domain == "fan" and (speed := number("percentage")) is not None:
+        details.append(f"velocità {speed:g}%")
+    return details
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _is_visible(entity_id: str, entry: Mapping[str, Any] | None, exposed: set[str] | None) -> bool:

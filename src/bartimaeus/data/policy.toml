@@ -19,6 +19,11 @@ max_entita_per_comando = 30
 # Ruolo assegnato a chi non viene riconosciuto.
 ruolo_predefinito = "ospite"
 
+# Se l'agente ha dovuto fare ipotesi (es. "apri il cancello" quando c'è solo
+# il garage), le azioni rosse vengono rifiutate: Bartimaeus chiede di
+# ripetere la richiesta in modo esplicito invece di andare a intuito.
+rosso_con_ipotesi = false
+
 [rischio.domini]
 # Chiave "dominio" oppure "dominio.device_class".
 # Tutto ciò che non è classificato in nessuna sezione è rosso.

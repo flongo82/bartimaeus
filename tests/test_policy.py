@@ -1,3 +1,4 @@
+import tomllib
 from dataclasses import replace
 from datetime import time
 from pathlib import Path
@@ -13,8 +14,10 @@ from bartimaeus.policy import (
     PolicyConfigError,
     QuietHours,
     Risk,
+    default_policy_text,
     evaluate,
     load_policy,
+    parse_policy,
 )
 from tests.conftest import raw_from
 
@@ -102,9 +105,49 @@ def test_assumptions_raise_caution(catalog: Catalog, policy: PolicyConfig) -> No
     assert "intende la cucina" in decision.reasons[0]
 
 
+def test_no_red_actions_on_a_guess(catalog: Catalog, policy: PolicyConfig) -> None:
+    guess = ("non c'è un cancello: intendo il garage",)
+    decision = evaluate(plan(OPEN_GARAGE, assumptions=guess), catalog, policy, "adulto")
+    assert decision.outcome is Outcome.DENY
+    assert decision.reasons[0] == (
+        "su un'azione delicata (Basculante garage) non vado a intuito, chiedimelo in modo esplicito"
+    )
+    assert f"ho dovuto fare delle ipotesi: {guess[0]}" in decision.reasons
+    # Senza ipotesi la stessa azione chiede conferma e secondo fattore.
+    clear = evaluate(plan(OPEN_GARAGE), catalog, policy, "adulto")
+    assert clear.outcome is Outcome.CONFIRM_SECOND_FACTOR
+
+
+def test_a_red_scene_on_a_guess_is_denied_by_name(catalog: Catalog, policy: PolicyConfig) -> None:
+    leaving = Action("scene", "turn_on", ("scene.esco_di_casa",))
+    decision = evaluate(plan(leaving, assumptions=("x",)), catalog, policy, "adulto")
+    assert decision.outcome is Outcome.DENY
+    assert "(Esco di casa)" in decision.reasons[0]
+
+
 def test_assumptions_never_lower_the_risk(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(plan(OPEN_GARAGE, assumptions=("x",)), catalog, policy, "adulto")
-    assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
+    # Il verde con ipotesi chiede conferma anche senza "conferma sempre".
+    light = evaluate(plan(LIGHT_ON, assumptions=("x",)), catalog, policy, "adulto")
+    assert light.outcome is Outcome.CONFIRM
+    kitchen = evaluate(plan(CLOSE_KITCHEN, assumptions=("x",)), catalog, policy, "adulto")
+    assert kitchen.outcome is Outcome.CONFIRM
+    # Chi consente il rosso con ipotesi ottiene comunque il secondo fattore.
+    lenient = replace(policy, red_with_assumptions=True)
+    garage = evaluate(plan(OPEN_GARAGE, assumptions=("x",)), catalog, lenient, "adulto")
+    assert garage.outcome is Outcome.CONFIRM_SECOND_FACTOR
+
+
+def test_role_denial_comes_before_the_guess_rule(catalog: Catalog, policy: PolicyConfig) -> None:
+    decision = evaluate(plan(OPEN_GARAGE, assumptions=("x",)), catalog, policy, "ragazzo")
+    assert decision.reasons[0].startswith("il ruolo 'ragazzo'")
+
+
+def test_red_with_assumptions_is_configurable() -> None:
+    assert load_policy().red_with_assumptions is False
+    data = tomllib.loads(
+        default_policy_text().replace("rosso_con_ipotesi = false", "rosso_con_ipotesi = true")
+    )
+    assert parse_policy(data).red_with_assumptions is True
 
 
 @pytest.mark.parametrize(("temperature", "outcome"), [(21, Outcome.CONFIRM), (30, Outcome.CONFIRM)])

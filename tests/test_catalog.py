@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -181,6 +182,54 @@ def test_render_compact_groups_by_floor_and_area(catalog: Catalog) -> None:
         "- light.plafoniera_soggiorno | Plafoniera soggiorno | alias: luce grande "
         "| azioni: toggle, turn_off, turn_on"
     ) in text
+
+
+def test_render_states(casa: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(casa, exposure="all"))
+    lines = catalog.render_states().splitlines()
+    assert lines[:2] == [
+        "- climate.termostato: heat "
+        "(temperatura impostata 21, misurata 20.5, modalità possibili off/heat)",
+        "- cover.basculante_garage: closed",
+    ]
+    assert "- cover.tapparella_cucina: open (posizione 80%)" in lines
+    assert "- light.plafoniera_soggiorno: on (luminosità 71%)" in lines
+    assert "- light.cucina: off" in lines  # spenta: la luminosità non conta
+    assert "- sensor.temperatura_soggiorno: 20.5 °C" in lines
+    assert "- lock.porta_ingresso: locked" in lines
+    # Le scene no: il loro stato è solo l'ora dell'ultima attivazione.
+    assert not any("scene." in line for line in lines)
+    assert catalog.render_states(["light.cucina", "light.inesistente"]) == "- light.cucina: off"
+
+
+def test_render_service_fields(casa: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(casa, exposure="all"))
+    lines = catalog.render_service_fields().splitlines()
+    assert "- cover.set_cover_position: position (obbligatorio, numero 0–100 %)" in lines
+    assert (
+        "- climate.set_temperature: temperature (numero 0–250), "
+        "hvac_mode (uno tra i valori di hvac_modes dell'entità)"
+    ) in lines
+    # I campi dentro le sezioni (advanced_fields) ci sono anche loro.
+    assert (
+        "- light.turn_on: brightness_pct (numero 0–100 %), transition (numero 0–300 seconds)"
+        in lines
+    )
+    assert "- lock.unlock: code (testo)" in lines
+    # Le azioni senza parametri, o di servizi che nessuna entità usa, no.
+    assert not any(line.startswith(("- cover.close_cover", "- homeassistant.")) for line in lines)
+
+
+def test_render_states_clips_long_text_and_skips_missing_values(catalog: Catalog) -> None:
+    sensor = catalog.entities["sensor.temperatura_soggiorno"]
+    catalog.entities[sensor.entity_id] = replace(sensor, state="x" * 200)
+    cover = catalog.entities["cover.tapparella_cucina"]
+    catalog.entities[cover.entity_id] = replace(cover, state="unavailable")
+
+    states = catalog.render_states([sensor.entity_id, cover.entity_id]).splitlines()
+
+    assert states[0] == "- cover.tapparella_cucina: unavailable"
+    assert states[1] == f"- sensor.temperatura_soggiorno: {'x' * 79}… °C"
 
 
 def test_render_compact_ignores_states(catalog: Catalog) -> None:

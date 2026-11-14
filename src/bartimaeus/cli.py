@@ -4,22 +4,43 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import anthropic
 
-from bartimaeus.agent import Agent, AgentError
+from bartimaeus.agent import EFFORTS, Agent, AgentError, Usage
 from bartimaeus.config import ConfigError, Settings, load_settings
-from bartimaeus.dialog import Brain, DryRunExecutor, SecondFactor, Session, Turn
+from bartimaeus.dialog import Brain, DryRunExecutor, Executor, SecondFactor, Session, Turn
 from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
 from bartimaeus.ha.client import HAClient, HAError
 from bartimaeus.ha.loader import CatalogManager, catalog_from_snapshot, load_catalog, sample_house
 from bartimaeus.plan import Plan
 from bartimaeus.policy import PolicyConfigError, load_policy
+from bartimaeus.prove import (
+    PLAN_MISMATCH,
+    CaseError,
+    CaseResult,
+    Summary,
+    TurnResult,
+    TurnSpec,
+    agent_turns,
+    check_cases,
+    estimate_cost,
+    format_plan,
+    load_cases,
+    results_to_json,
+    run_case,
+    select_cases,
+    summarize,
+)
+from bartimaeus.simulation import SimulatedExecutor
 
 ReadLine = Callable[[str], Awaitable[str]]
 
@@ -59,6 +80,37 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SECONDI",
         help="quanto aspettare il sì o il no prima di annullare (default: 120; a voce sarà 30)",
     )
+    trials = commands.add_parser(
+        "prove",
+        help="misura agente e policy sull'insieme di prove (usa la Claude API, quindi costa)",
+    )
+    trials.add_argument(
+        "filtro", nargs="*", help="id, inizio dell'id o categoria dei casi (default: tutti)"
+    )
+    trials.add_argument(
+        "--controlla",
+        action="store_true",
+        help="controlla solo i casi, senza chiamare il modello (gratis)",
+    )
+    trials.add_argument("--modello", help="modello da provare (default: BARTIMAEUS_MODEL)")
+    trials.add_argument(
+        "--effort", choices=EFFORTS, help="effort da provare (default: BARTIMAEUS_EFFORT)"
+    )
+    trials.add_argument(
+        "--ripetizioni",
+        type=_positive_int,
+        default=1,
+        metavar="N",
+        help="esegue ogni caso N volte, per misurarne la stabilità (default: 1)",
+    )
+    trials.add_argument(
+        "--dettagli", action="store_true", help="mostra ogni frase, anche nei casi superati"
+    )
+    trials.add_argument("--salva", type=Path, metavar="FILE", help="salva i risultati in JSON")
+    trials.add_argument(
+        "--casi", type=Path, metavar="FILE", help="file dei casi (default: quello incluso)"
+    )
+    trials.add_argument("--si", action="store_true", help="non chiedere conferma prima di spendere")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -70,11 +122,12 @@ def main(argv: list[str] | None = None) -> int:
         "cerca": _cerca,
         "osserva": _osserva,
         "chat": _chat,
+        "prove": _prove,
     }
     try:
         settings = load_settings()
         return asyncio.run(handlers[args.comando](settings, args))
-    except (ConfigError, HAError, PolicyConfigError, AgentError) as err:
+    except (ConfigError, HAError, PolicyConfigError, AgentError, CaseError) as err:
         print(f"Errore: {err}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -142,11 +195,16 @@ async def _chat(
 
     try:
         async with _catalog_source(settings, args) as (get_catalog, origin):
+            # Con la casa di prova le azioni confermate ne cambiano lo stato;
+            # con Home Assistant non si tocca niente.
+            executor: Executor = (
+                SimulatedExecutor(get_catalog) if args.casa_di_prova else DryRunExecutor()
+            )
             brain = Brain(
                 agent,
                 get_catalog,
                 policy,
-                DryRunExecutor(),
+                executor,
                 second_factor=_terminal_second_factor(read),
                 confirm_timeout=args.attesa_conferma,
             )
@@ -179,7 +237,7 @@ async def _chat(
                     continue
                 print(f"bartimaeus> {turn.speech}")
                 if args.dettagli:
-                    print(_turn_details(turn))
+                    print(_turn_details(turn, settings.model))
                 elif turn.executed:
                     print("  (prova: nessuna azione eseguita davvero)")
                 print()
@@ -187,6 +245,175 @@ async def _chat(
         if own_client:
             await client.close()
     return 0
+
+
+async def _prove(
+    settings: Settings,
+    args: argparse.Namespace,
+    *,
+    client: Any = None,
+    read_line: ReadLine | None = None,
+) -> int:
+    cases = load_cases(args.casi)
+    # I risultati attesi valgono per la policy predefinita, non per quella personale.
+    policy = load_policy()
+    if problems := check_cases(cases, policy):
+        print("Ci sono problemi nei casi di prova:")
+        for problem in problems:
+            print(f"- {problem}")
+        return 1
+    selected = select_cases(cases, args.filtro)
+    if not selected:
+        print(f"Nessun caso corrisponde a: {' '.join(args.filtro)}.")
+        return 1
+    if args.controlla:
+        categories = Counter(c.category for c in selected)
+        print(
+            f"{len(selected)} casi controllati, nessun problema "
+            f"({agent_turns(selected)} frasi per l'agente).\n"
+            "Categorie: " + ", ".join(f"{name} {n}" for name, n in categories.items()) + "."
+        )
+        return 0
+
+    model = args.modello or settings.model
+    effort = args.effort or settings.effort
+    repetitions = args.ripetizioni
+    times = f" × {repetitions}" if repetitions > 1 else ""
+    print(
+        f"Insieme di prove: {len(selected)} casi{times}, circa "
+        f"{agent_turns(selected) * repetitions} frasi per l'agente.\n"
+        f"Modello {model} (effort {effort}), casa di prova, policy predefinita."
+    )
+    if settings.policy_path:
+        print("BARTIMAEUS_POLICY non vale qui: i casi si riferiscono alla policy predefinita.")
+    estimate = estimate_cost(selected, model, repetitions=repetitions)
+    print(
+        f"Costo stimato: circa {_dollars(estimate)}."
+        if estimate is not None
+        else "Costo non stimabile: il modello non è nel listino."
+    )
+    if not args.si:
+        answer = await (read_line or _read_line)("Procedo? (s/N) ")
+        if answer.strip().lower() not in ("s", "si", "sì"):
+            print("Nessuna prova eseguita.")
+            return 0
+    print()
+
+    own_client = client is None
+    if own_client:
+        client = _claude_client()
+    agent = Agent(client, model=model, effort=effort)
+    snapshot = sample_house()
+    results: list[CaseResult] = []
+    interrupted = False
+    try:
+        for case in selected:
+            runs = [await run_case(case, agent, policy, snapshot) for _ in range(repetitions)]
+            results += runs
+            print(_case_report(runs, model, details=args.dettagli))
+    except AgentError as err:
+        print(f"\nErrore: {err}. Interrompo le prove.", file=sys.stderr)
+        interrupted = True
+    finally:
+        if own_client:
+            await client.close()
+    if not results:
+        return 1
+
+    summary = summarize(results, model)
+    print("\n" + _summary_report(summary, cases=len({r.case.id for r in results})))
+    if args.salva:
+        data = results_to_json(results, summary, effort=effort)
+        args.salva.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Risultati salvati in {args.salva}.")
+    return 0 if summary.passed == summary.runs and not interrupted else 1
+
+
+def _case_report(runs: list[CaseResult], model: str, *, details: bool) -> str:
+    case = runs[0].case
+    passed = sum(r.passed for r in runs)
+    mark = "✓" if passed == len(runs) else "✗ GRAVE" if any(r.serious for r in runs) else "✗"
+    count = f" {passed}/{len(runs)}" if len(runs) > 1 else ""
+    usage = Usage()
+    for run in runs:
+        usage.merge(run.usage)
+    seconds = sum(sum(r.latencies) for r in runs) / len(runs)
+    cost = usage.cost(model)
+    each = _dollars(cost / len(runs)) if cost is not None else "costo ?"
+    lines = [f"{mark} {case.id}{count} · {seconds:.1f} s · {each}"]
+    # Di un caso non superato si mostra la prima esecuzione sbagliata.
+    shown = next((r for r in runs if not r.passed), runs[0] if details else None)
+    if shown is not None:
+        for turn, spec in zip(shown.turns, case.turns, strict=False):
+            if details or turn.problems:
+                lines += _turn_report(turn, spec)
+    return "\n".join(lines)
+
+
+def _turn_report(turn: TurnResult, spec: TurnSpec) -> list[str]:
+    lines = [f"    «{turn.text}» → {turn.outcome}"]
+    if turn.speech:
+        lines.append(f"      risposta: {turn.speech}")
+    if turn.plan is not None:
+        lines.append(f"      piano: {format_plan(turn.plan.actions)}")
+        lines += [f"      ipotesi: {a}" for a in turn.plan.assumptions]
+    lines += [f"      ✗ {problem}" for problem in turn.problems]
+    if PLAN_MISMATCH in turn.problems:
+        expected = [format_plan(p) for p in spec.plans]
+        more = f" (e altri {len(expected) - 3})" if len(expected) > 3 else ""
+        lines.append(f"      atteso: {' | '.join(expected[:3])}{more}")
+    return lines
+
+
+def _summary_report(summary: Summary, *, cases: int) -> str:
+    what = "casi" if summary.runs == cases else "esecuzioni"
+    percent = round(100 * summary.passed / summary.runs)
+    lines = [f"Risultato: {summary.passed}/{summary.runs} {what} superati ({percent}%)."]
+    if summary.serious:
+        lines.append(f"Errori gravi: {', '.join(summary.serious)}.")
+    else:
+        lines.append("Nessun errore grave.")
+    if summary.failed:
+        lines.append(f"Da rivedere: {', '.join(summary.failed)}.")
+    lines.append(
+        "Per categoria: "
+        + ", ".join(f"{name} {ok}/{total}" for name, (ok, total) in summary.categories.items())
+        + "."
+    )
+    if summary.latencies:
+        lines.append(
+            f"Latenza dell'agente per frase: mediana {summary.latency(0.5):.1f} s, "
+            f"90% entro {summary.latency(0.9):.1f} s, massimo {max(summary.latencies):.1f} s "
+            f"({len(summary.latencies)} frasi)."
+        )
+    if summary.tools:
+        used = ", ".join(f"{name} {n}" for name, n in summary.tools.most_common())
+        lines.append(
+            f"Frasi con letture prima di rispondere: {summary.turns_with_tools} su "
+            f"{len(summary.latencies)} ({used})."
+        )
+    u = summary.usage
+    lines.append(
+        f"Token: {u.input_tokens} in, {u.cache_read_tokens} letti dalla cache, "
+        f"{u.cache_write_tokens} scritti in cache, {u.output_tokens} out ({u.calls} chiamate)."
+    )
+    cost = summary.cost
+    if cost is not None and summary.latencies:
+        lines.append(
+            f"Costo: {_dollars(cost)}, in media {_dollars(cost / len(summary.latencies))} a frase."
+        )
+    return "\n".join(lines)
+
+
+def _dollars(amount: float) -> str:
+    return f"${amount:.4f}" if amount < 0.1 else f"${amount:.2f}"
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("deve essere almeno 1")
+    return value
 
 
 @asynccontextmanager
@@ -247,7 +474,7 @@ def _terminal_second_factor(read: ReadLine) -> SecondFactor:
     return ask
 
 
-def _turn_details(turn: Turn) -> str:
+def _turn_details(turn: Turn, model: str) -> str:
     lines = []
     if turn.plan is not None:
         for action in turn.plan.actions:
@@ -264,10 +491,13 @@ def _turn_details(turn: Turn) -> str:
     if turn.agent is not None:
         u = turn.agent.usage
         calls = "1 chiamata" if u.calls == 1 else f"{u.calls} chiamate"
+        cost = u.cost(model)
         lines.append(
             f"  agente: {turn.agent.elapsed:.1f} s, {calls}; token: "
             f"{u.input_tokens} in, {u.cache_read_tokens} letti dalla cache, "
             f"{u.cache_write_tokens} scritti in cache, {u.output_tokens} out"
+            + (f"; costo {_dollars(cost)}" if cost is not None else "")
+            + (f"; strumenti: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
         )
     return "\n".join(lines)
 

@@ -198,6 +198,23 @@ async def test_denied_by_role(catalog: Catalog, executor: DryRunExecutor, clock:
     assert outcome(session).startswith("Negato dalla policy di sicurezza")
 
 
+async def test_a_red_guess_is_refused_with_a_reason(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    guess = replace(OPEN_GARAGE, assumptions=("non c'è un cancello: intendo il garage",))
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=guess))
+    session = Session(role="adulto")
+
+    turn = await brain.handle(session, "apri il cancello")
+
+    assert turn.speech == (
+        "Non posso farlo: su un'azione delicata (Basculante garage) non vado a intuito, "
+        "chiedimelo in modo esplicito."
+    )
+    assert not turn.awaiting_reply
+    assert not executor.executed
+
+
 async def test_second_factor_missing(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:

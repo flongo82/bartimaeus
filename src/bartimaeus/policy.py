@@ -3,7 +3,8 @@
 È codice deterministico, configurato da un file TOML (vedi
 `data/policy.toml`). Nessuna informazione proveniente dall'LLM può ridurre
 il livello di prudenza: le ipotesi dichiarate nel piano possono solo
-alzarlo.
+alzarlo, e per le azioni rosse lo portano al divieto: su ciò che è delicato
+Bartimaeus non va a intuito.
 """
 
 from __future__ import annotations
@@ -84,6 +85,8 @@ class PolicyConfig:
     max_entities_without_confirm: int = 3
     # Oltre questo numero di entità il comando viene rifiutato.
     max_entities: int = 30
+    # Se False, un piano con ipotesi non può contenere azioni rosse.
+    red_with_assumptions: bool = False
 
     def role(self, name: str | None) -> Role:
         """Il ruolo richiesto; se sconosciuto, quello predefinito (il più prudente)."""
@@ -114,6 +117,7 @@ def evaluate(
     # "Tapparella cucina e Tapparella camera: dominio cover".
     by_rule: dict[str, list[str]] = {}
     other_reasons: list[str] = []
+    red_names: list[str] = []
 
     def raise_to(level: Risk, why: str) -> None:
         nonlocal risk
@@ -127,6 +131,8 @@ def evaluate(
             if level > Risk.GREEN:
                 risk = max(risk, level)
                 by_rule.setdefault(rule, []).append(entity.name)
+            if level is Risk.RED:
+                red_names.append(entity.name)
         for why in _out_of_limits(action, config):
             raise_to(Risk.YELLOW, why)
         quiet = config.quiet_hours
@@ -149,6 +155,9 @@ def evaluate(
         denial = f"il ruolo {role.name!r} non può usare: {', '.join(denied)}"
     elif risk > role.max_risk:
         denial = f"il ruolo {role.name!r} arriva al massimo al livello {role.max_risk.label}"
+    elif red_names and plan.assumptions and not config.red_with_assumptions:
+        names = join_names(list(dict.fromkeys(red_names)))
+        denial = f"su un'azione delicata ({names}) non vado a intuito, chiedimelo in modo esplicito"
     if denial is not None:
         return Decision(Outcome.DENY, risk, tuple(dict.fromkeys([denial, *reasons])))
 
@@ -268,6 +277,7 @@ def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
         always_confirm=bool(data.get("conferma_sempre", True)),
         max_entities_without_confirm=int(data.get("max_entita_senza_conferma", 3)),
         max_entities=int(data.get("max_entita_per_comando", 30)),
+        red_with_assumptions=bool(data.get("rosso_con_ipotesi", False)),
     )
 
 
