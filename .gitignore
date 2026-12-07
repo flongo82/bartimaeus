@@ -1,5 +1,7 @@
-# Segreti: mai in git
+# Segreti: mai in git (.env e i file per altre case, come .env.ha-prova)
 .env
+.env.*
+!.env.example
 
 # Python
 .venv/

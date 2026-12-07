@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import anthropic
 
@@ -169,7 +170,7 @@ async def _osserva(settings: Settings, args: argparse.Namespace) -> int:
     async with HAClient(url, token) as client:
         manager = CatalogManager(client, settings.exposure, on_change=on_change)
         await manager.start()
-        print(_summary(manager.catalog, f"Home Assistant {client.ha_version or '?'}", settings))
+        print(_summary(manager.catalog, _ha_origin(client, settings), settings))
         print("In ascolto delle modifiche in Home Assistant (Ctrl+C per uscire)...")
         try:
             await client.wait_closed()
@@ -430,7 +431,7 @@ async def _catalog_source(
         manager = CatalogManager(client, settings.exposure)
         await manager.start()
         try:
-            yield (lambda: manager.catalog), f"Home Assistant {client.ha_version or '?'}"
+            yield (lambda: manager.catalog), _ha_origin(client, settings)
         finally:
             await manager.stop()
 
@@ -441,7 +442,13 @@ async def _load_once(settings: Settings, args: argparse.Namespace) -> tuple[Cata
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         catalog = await load_catalog(client, settings.exposure)
-        return catalog, f"Home Assistant {client.ha_version or '?'}"
+        return catalog, _ha_origin(client, settings)
+
+
+def _ha_origin(client: HAClient, settings: Settings) -> str:
+    """Versione e indirizzo: con la casa vera e quella di prova, si vede quale."""
+    host = urlsplit(settings.require_ha()[0]).netloc
+    return f"Home Assistant {client.ha_version or '?'} ({host})"
 
 
 def _claude_client() -> anthropic.AsyncAnthropic:

@@ -134,7 +134,8 @@
     },
     "scene": {
       "turn_on": {"target": {"entity": [{"domain": ["scene"]}]}, "fields": {"transition": {"selector": {"number": {"min": 0, "max": 300, "unit_of_measurement": "seconds"}}}}},
-      "create": {"fields": {"scene_id": {"required": true, "selector": {"text": null}}, "snapshot_entities": {"selector": {"entity": {"multiple": true}}}}}
+      "create": {"fields": {"scene_id": {"required": true, "selector": {"text": null}}, "snapshot_entities": {"selector": {"entity": {"multiple": true}}}}},
+      "delete": {"target": {"entity": [{"integration": "homeassistant", "domain": ["scene"]}]}}
     }
   },
   "exposed": {

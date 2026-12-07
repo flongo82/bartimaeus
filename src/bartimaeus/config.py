@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from dotenv import find_dotenv, load_dotenv
+from dotenv import dotenv_values, find_dotenv, load_dotenv
 
 from bartimaeus.agent import DEFAULT_MODEL, EFFORTS
 
@@ -59,10 +59,35 @@ def websocket_url(ha_url: str) -> str:
     return urlunsplit((scheme, parts.netloc, path, "", ""))
 
 
+def _house_file(name: str) -> Path:
+    """Il file indicato da BARTIMAEUS_ENV, se esiste e dice da solo quale casa usare."""
+    path = Path(name).expanduser()
+    if not path.is_file():
+        raise ConfigError(f"BARTIMAEUS_ENV indica {name!r}, ma quel file non c'è")
+    values = dotenv_values(path)
+    missing = [k for k in ("HA_URL", "HA_TOKEN") if not (values.get(k) or "").strip()]
+    if missing:
+        # Con uno solo dei due, l'altro verrebbe da .env: l'indirizzo di una
+        # casa col token dell'altra.
+        raise ConfigError(
+            f"In {name} mancano {', '.join(missing)}: servono sia HA_URL sia HA_TOKEN, "
+            "così indirizzo e token sono della stessa casa"
+        )
+    return path
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Legge la configurazione; senza `env` usa l'ambiente più il file .env."""
+    """Legge la configurazione; senza `env` usa l'ambiente più il file .env.
+
+    Se BARTIMAEUS_ENV indica un altro file (per esempio .env.ha-prova), quello
+    si legge prima di .env e vince su di esso: serve a parlare con un'altra
+    casa, come l'HA di prova, senza toccare .env.
+    """
     if env is None:
-        # Le variabili già presenti nell'ambiente hanno la precedenza sul file.
+        # Le variabili già presenti nell'ambiente hanno la precedenza sui file.
+        extra = os.environ.get("BARTIMAEUS_ENV", "").strip()
+        if extra:
+            load_dotenv(_house_file(extra))
         load_dotenv(find_dotenv(usecwd=True))
         env = os.environ
 

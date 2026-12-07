@@ -278,6 +278,13 @@ def test_scene_with_a_lock_is_red(full_catalog: Catalog, policy: PolicyConfig) -
     assert decision.reasons == ("Esco di casa: comanda Porta ingresso (livello rosso)",)
 
 
+def test_deleting_a_harmless_scene_is_red(catalog: Catalog, policy: PolicyConfig) -> None:
+    delete = Action("scene", "delete", ("scene.buonanotte",))
+    decision = evaluate(plan(delete), catalog, policy, "adulto")
+    assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
+    assert decision.reasons == ("Buonanotte: azione scene.delete",)
+
+
 def test_scripts_and_automations_are_red_by_default() -> None:
     config = load_policy()
     assert config.domain_risk["script"] is Risk.RED

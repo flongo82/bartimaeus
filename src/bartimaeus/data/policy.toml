@@ -68,6 +68,8 @@ valve = "rosso"
 "alarm_control_panel.alarm_disarm" = "rosso"
 "valve.close_valve" = "giallo"
 "valve.open_valve" = "rosso"
+# Cancellare una scena non si annulla: rosso anche se la scena è innocua.
+"scene.delete" = "rosso"
 
 [rischio.entita]
 # Eccezioni per singola entità, per esempio:

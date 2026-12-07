@@ -1,0 +1,110 @@
+# Home Assistant di prova per Bartimaeus.
+#
+# "ha-prova.sh installa" lo copia nella cartella dei dati
+# (~/.local/share/bartimaeus/ha-prova): la versione che conta è questa, e se
+# l'altra era diversa resta accanto come configuration.yaml.prima.
+
+# Le integrazioni di default_config (HA 2026.11), tranne le cinque che cercano
+# dispositivi veri: zeroconf, ssdp, dhcp, bluetooth e usb. La casa di prova
+# deve vedere solo i dispositivi finti, anche se un giorno la rete del
+# container lasciasse passare gli annunci. Nessuna delle integrazioni qui sotto
+# le richiede. Se un aggiornamento di HA aggiunge qualcosa a default_config,
+# qui manca finché non lo aggiungi a mano.
+assist_pipeline:
+cloud:
+conversation:
+energy:
+file:
+go2rtc:
+history:
+homeassistant_alerts:
+logbook:
+media_source:
+mobile_app:
+my:
+stream:
+sun:
+usage_prediction:
+webhook:
+
+# Dispositivi finti: luci, tapparelle, termostati, serrature, allarme,
+# altoparlanti, aspirapolvere, valvole... Bastano per provare Bartimaeus
+# senza toccare niente di vero. prepara.py ne prende alcuni e li trasforma
+# nella casa dei test (src/bartimaeus/data/casa_di_prova.json).
+demo:
+
+# Quello che alla Demo manca per fare la casa dei test.
+
+# Una terza tapparella con la posizione (la Demo ne ha due): finta, ricorda
+# solo l'ultimo comando.
+template:
+  - cover:
+      - name: Tapparella camera
+        unique_id: bartimaeus_tapparella_camera
+        device_class: shutter
+        optimistic: true
+        open_cover: []
+        close_cover: []
+        stop_cover: []
+        set_cover_position: []
+  # Le serrature e la TV della Demo non hanno un identificativo stabile, quindi
+  # HA non le lascia rinominare: queste le comandano con il nome giusto.
+  - lock:
+      - name: Porta ingresso
+        unique_id: bartimaeus_porta_ingresso
+        state: "{{ states('lock.openable_lock') }}"
+        lock:
+          - action: lock.lock
+            target:
+              entity_id: lock.openable_lock
+        unlock:
+          - action: lock.unlock
+            target:
+              entity_id: lock.openable_lock
+        open:
+          - action: lock.open
+            target:
+              entity_id: lock.openable_lock
+
+# Con i comandi scritti qui la TV offre accendi, spegni e volume anche da spenta.
+media_player:
+  - platform: universal
+    name: TV soggiorno
+    unique_id: bartimaeus_tv_soggiorno
+    device_class: tv
+    children:
+      - media_player.living_room
+    commands:
+      turn_on:
+        action: media_player.turn_on
+        target:
+          entity_id: media_player.living_room
+      turn_off:
+        action: media_player.turn_off
+        target:
+          entity_id: media_player.living_room
+      volume_set:
+        action: media_player.volume_set
+        target:
+          entity_id: media_player.living_room
+        data:
+          volume_level: "{{ volume_level }}"
+
+scene:
+  - id: "1730000000001"
+    name: Buonanotte
+    entities:
+      light.plafoniera_soggiorno: "off"
+      light.cucina: "off"
+      cover.tapparella_soggiorno: closed
+      cover.tapparella_cucina: closed
+  - id: "1730000000002"
+    name: Esco di casa
+    entities:
+      light.plafoniera_soggiorno: "off"
+      light.cucina: "off"
+      lock.porta_ingresso: locked
+
+input_boolean:
+  modalita_ospiti:
+    name: Modalità ospiti

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,47 @@ def test_load_settings_rejects_unknown_values(name: str, value: str) -> None:
 def test_load_settings_rejects_invalid_url() -> None:
     with pytest.raises(ConfigError, match="HA_URL"):
         load_settings({"HA_URL": "homeassistant.local"})
+
+
+@pytest.fixture
+def two_houses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Un .env per la casa vera; l'ambiente del processo è un dizionario vuoto."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(os, "environ", {})
+    (tmp_path / ".env").write_text(
+        "HA_URL=http://casa:8123\nHA_TOKEN=vero\nBARTIMAEUS_MODEL=claude-haiku-5-5\n"
+    )
+    return tmp_path
+
+
+def test_bartimaeus_env_points_to_another_house(two_houses: Path) -> None:
+    (two_houses / ".env.ha-prova").write_text("HA_URL=http://127.0.0.1:8123\nHA_TOKEN=prova\n")
+    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
+
+    settings = load_settings()
+    assert (settings.ha_url, settings.ha_token) == ("http://127.0.0.1:8123", "prova")
+    assert settings.model == "claude-haiku-5-5"  # il resto viene da .env
+
+
+def test_without_bartimaeus_env_dotenv_is_used(two_houses: Path) -> None:
+    settings = load_settings()
+    assert (settings.ha_url, settings.ha_token) == ("http://casa:8123", "vero")
+
+
+def test_bartimaeus_env_must_exist(two_houses: Path) -> None:
+    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
+    with pytest.raises(ConfigError, match="non c'è"):
+        load_settings()
+
+
+@pytest.mark.parametrize(
+    ("content", "missing"),
+    [("HA_URL=http://127.0.0.1:8123\n", "HA_TOKEN"), ("HA_TOKEN=prova\n", "HA_URL")],
+)
+def test_bartimaeus_env_must_name_both_url_and_token(
+    two_houses: Path, content: str, missing: str
+) -> None:
+    (two_houses / ".env.ha-prova").write_text(content)
+    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
+    with pytest.raises(ConfigError, match=f"mancano {missing}"):
+        load_settings()

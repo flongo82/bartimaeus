@@ -1,6 +1,7 @@
 import argparse
 from collections.abc import Iterable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -48,8 +49,9 @@ async def test_catalogo_from_home_assistant(
     assert await cli._catalogo(settings_for(fake_ha), args) == 0
 
     out = capsys.readouterr().out
+    host = urlsplit(fake_ha.base_url).netloc
     assert out.startswith(
-        "Home Assistant 2026.11.0: 13 entità (esposte ad Assist), 7 stanze, 2 piani"
+        f"Home Assistant 2026.11.0 ({host}): 13 entità (esposte ad Assist), 7 stanze, 2 piani"
     )
     assert "## Soggiorno (alias: salotto)" in out
 
