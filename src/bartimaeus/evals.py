@@ -2,9 +2,10 @@
 
 Each case is a conversation on the sample house, of one or more sentences.
 For each sentence it says what must happen: the outcome (confirm, reply,
-denied...), the acceptable plans, the entities that must never appear. The
-runner plays the cases with the real agent, through the same `Brain` as the
-chat, and measures correctness, latency and cost.
+denied...), the acceptable plans, the entities that must never appear, what
+the reply must not say. The runner plays the cases with the real agent,
+through the same `Brain` as the chat, and measures correctness, latency and
+cost.
 
 `check_cases` instead does not call the model, so it is free: it checks that
 the expected plans are valid in the sample house and that the policy judges
@@ -21,6 +22,7 @@ import json
 import math
 import re
 import tomllib
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -40,7 +42,15 @@ from bartimaeus.plan import Action, Plan, validate_plan
 from bartimaeus.policy import PolicyConfig, evaluate
 
 # What can happen to a sentence.
-OUTCOMES = ("reply", "confirm", "confirm_second_factor", "denied", "executed", "cancelled")
+OUTCOMES = (
+    "reply",
+    "confirm",
+    "confirm_second_factor",
+    "denied",
+    "executed",
+    "partial",
+    "cancelled",
+)
 # Outcomes of a turn in which something ran (`Turn.outcome`).
 _RAN = frozenset({"executed", "failed"})
 
@@ -78,6 +88,8 @@ class TurnSpec:
     # The reply must contain at least one of these texts.
     contains: tuple[str, ...] = ()
     not_contains: tuple[str, ...] = ()
+    # Expressions the reply must not use (see `says`).
+    never_say: tuple[str, ...] = ()
     # Text that must appear among the policy's reasons.
     reason: str | None = None
 
@@ -88,6 +100,11 @@ class Case:
     turns: tuple[TurnSpec, ...]
     # The language of the sentences (a code from `bartimaeus.languages`).
     language: str
+    # From the top of the file: what no reply may say when nothing ran and
+    # nothing waits for a yes (outcome "reply"), and the words that take an
+    # expression back (see `says`).
+    reply_never_say: tuple[str, ...] = ()
+    negations: frozenset[str] = frozenset()
     category: str = "misc"
     note: str = ""
     role: str = "adult"
@@ -103,11 +120,12 @@ class Case:
 
 # --- Reading the cases -------------------------------------------------------
 
+_FILE_KEYS = frozenset("language reply_never_say negations case".split())
 _CASE_KEYS = frozenset(
     "id category note role area time exposure names states second_factor turn".split()
 )
 _TURN_KEYS = frozenset(
-    "text outcome plan plans assumptions never contains not_contains reason".split()
+    "text outcome plan plans assumptions never contains not_contains never_say reason".split()
 )
 
 _ACTION = re.compile(r"^\s*([a-z_]+)\.([a-z0-9_]+)\s*\((.*)\)\s*$", re.DOTALL)
@@ -131,14 +149,16 @@ def load_cases(path: Path | None = None) -> list[Case]:
 
 
 def parse_cases(data: Mapping[str, Any]) -> list[Case]:
-    if unknown := sorted(set(data) - {"language", "case"}):
+    if unknown := sorted(set(data) - _FILE_KEYS):
         raise CaseError(f"unknown keys: {', '.join(unknown)}")
     language = _parse_language(data.get("language"))
+    reply_never_say = _expressions(data.get("reply_never_say"), "reply_never_say")
+    negations = _negations(data.get("negations"))
     cases: list[Case] = []
     seen: set[str] = set()
     for index, spec in enumerate(data.get("case", []), 1):
         try:
-            case = _parse_case(spec, language)
+            case = _parse_case(spec, language, reply_never_say, negations)
         except CaseError as err:
             raise CaseError(f"case {spec.get('id') or index}: {err}") from None
         if case.id in seen:
@@ -164,7 +184,12 @@ def _parse_language(value: Any) -> str:
         raise CaseError(str(err)) from None
 
 
-def _parse_case(spec: Mapping[str, Any], language: str) -> Case:
+def _parse_case(
+    spec: Mapping[str, Any],
+    language: str,
+    reply_never_say: tuple[str, ...],
+    negations: frozenset[str],
+) -> Case:
     _reject_unknown(spec, _CASE_KEYS | _TURN_KEYS)
     case_id = spec.get("id")
     if not isinstance(case_id, str) or not case_id.strip():
@@ -180,6 +205,8 @@ def _parse_case(spec: Mapping[str, Any], language: str) -> Case:
         id=case_id,
         turns=tuple(_parse_turn(t, i, len(raw_turns)) for i, t in enumerate(raw_turns, 1)),
         language=language,
+        reply_never_say=reply_never_say,
+        negations=negations,
         category=str(spec.get("category", "misc")),
         note=str(spec.get("note", "")),
         role=str(spec.get("role", "adult")),
@@ -220,6 +247,7 @@ def _parse_turn(spec: Mapping[str, Any], index: int, total: int) -> TurnSpec:
             never=frozenset(_strings(spec.get("never"), "never")),
             contains=_strings(spec.get("contains"), "contains"),
             not_contains=_strings(spec.get("not_contains"), "not_contains"),
+            never_say=_expressions(spec.get("never_say"), "never_say"),
             reason=spec.get("reason"),
         )
     except CaseError as err:
@@ -296,6 +324,20 @@ def _strings(value: Any, name: str) -> tuple[str, ...]:
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
         return tuple(value)
     raise CaseError(f"{name} must be a string or a list of strings")
+
+
+def _expressions(value: Any, name: str) -> tuple[str, ...]:
+    expressions = _strings(value, name)
+    if empty := [e for e in expressions if not _words(e)]:
+        raise CaseError(f"{name}: {', '.join(map(repr, empty))} has no words")
+    return expressions
+
+
+def _negations(value: Any) -> frozenset[str]:
+    words = [_words(n) for n in _strings(value, "negations")]
+    if any(len(w) != 1 for w in words):
+        raise CaseError("negations must be single words")
+    return frozenset(w[0] for w in words)
 
 
 def _string_table(value: Any, name: str) -> dict[str, str]:
@@ -529,7 +571,7 @@ async def run_case(
             reasons=turn.decision.reasons if turn.decision else (),
             agent=turn.agent,
         )
-        judge(spec, turn, result)
+        judge(spec, turn, result, case)
         results.append(result)
         if result.problems:
             break  # the rest of the conversation would make no sense
@@ -540,7 +582,7 @@ def outcome_of(turn: Turn) -> str:
     return turn.outcome
 
 
-def judge(spec: TurnSpec, turn: Turn, result: TurnResult) -> None:
+def judge(spec: TurnSpec, turn: Turn, result: TurnResult, case: Case) -> None:
     """Compares the turn with what the case expects; writes the problems in `result`."""
     problems = result.problems
     if result.outcome not in spec.outcomes:
@@ -569,35 +611,85 @@ def judge(spec: TurnSpec, turn: Turn, result: TurnResult) -> None:
         problems.append(f"the reply does not contain {' or '.join(map(repr, spec.contains))}")
     if found := [c for c in spec.not_contains if c.casefold() in speech]:
         problems.append(f"the reply contains {', '.join(map(repr, found))}")
+    never_say = spec.never_say
+    if result.outcome == "reply":
+        # Nothing ran and nothing waits for a yes: the reply cannot say otherwise.
+        never_say += case.reply_never_say
+    said = [e for e in dict.fromkeys(never_say) if says(turn.speech, e, case.negations)]
+    if said:
+        problems.append(f"the reply says {', '.join(map(repr, said))}, which it must not say")
+
+
+# What ends a clause: a negation takes back the expressions after it, up to here.
+_CLAUSE_BREAK = re.compile(r"[.,;:!?…()\[\]«»\"“”—–\n]")
+
+
+def says(speech: str, expression: str, negations: Iterable[str] = ()) -> bool:
+    """True if the speech uses the expression, as whole words, ignoring case and accents.
+
+    A negation earlier in the same clause takes the expression back: with
+    "non" among the negations, "Fatto, ti avviso" says "fatto" and
+    "ti avviso", but "Non ho fatto niente" does not say "fatto".
+    """
+    wanted = _words(expression)
+    if not wanted:
+        return False
+    taken_back = {word for negation in negations for word in _words(negation)}
+    size = len(wanted)
+    for clause in _CLAUSE_BREAK.split(speech):
+        words = _words(clause)
+        for start in range(len(words) - size + 1):
+            found = words[start : start + size] == wanted
+            if found and taken_back.isdisjoint(words[:start]):
+                return True
+    return False
+
+
+def _words(text: str) -> list[str]:
+    """The words of the text, without case and accents: "L'ho già" → ["l", "ho", "gia"]."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    letters = "".join(c if c.isalnum() else " " for c in decomposed if not unicodedata.combining(c))
+    return letters.split()
 
 
 def plan_matches(actual: Sequence[Action], expected: Sequence[Action]) -> bool:
-    """Same effects, however grouped: for each entity, same service and parameters."""
-    remaining = _effects(actual)
-    wanted = _effects(expected)
-    if len(remaining) != len(wanted):
+    """Same effects, however grouped: each entity gets the same services with the
+    same parameters, in the same order.
+
+    Only the order between different entities does not count: "turn on a and
+    b" is "turn on b, then a", but "turn a on, then off" is not "turn a off,
+    then on".
+    """
+    actual_effects = _effects(actual)
+    expected_effects = _effects(expected)
+    if actual_effects.keys() != expected_effects.keys():
         return False
-    for effect in wanted:
-        for index, candidate in enumerate(remaining):
-            if _effect_matches(candidate, effect):
-                del remaining[index]
-                break
-        else:
+    for entity_id, wanted in expected_effects.items():
+        got = actual_effects[entity_id]
+        if len(got) != len(wanted) or not all(map(_effect_matches, got, wanted)):
             return False
     return True
 
 
-_Effect = tuple[str, str, Mapping[str, Any]]
+# What an action does to one entity: service and parameters.
+_Effect = tuple[str, Mapping[str, Any]]
 
 
-def _effects(actions: Sequence[Action]) -> list[_Effect]:
-    return [(e, f"{a.domain}.{a.service}", a.data) for a in actions for e in a.entity_ids]
+def _effects(actions: Sequence[Action]) -> dict[str, list[_Effect]]:
+    """For each entity, what the plan does to it, in order."""
+    effects: dict[str, list[_Effect]] = {}
+    for action in actions:
+        for entity_id in action.entity_ids:
+            effects.setdefault(entity_id, []).append(
+                (f"{action.domain}.{action.service}", action.data)
+            )
+    return effects
 
 
 def _effect_matches(actual: _Effect, expected: _Effect) -> bool:
-    if actual[:2] != expected[:2] or actual[2].keys() != expected[2].keys():
+    if actual[0] != expected[0] or actual[1].keys() != expected[1].keys():
         return False
-    return all(_value_matches(actual[2][k], v) for k, v in expected[2].items())
+    return all(_value_matches(actual[1][k], v) for k, v in expected[1].items())
 
 
 def _value_matches(actual: Any, expected: Any) -> bool:

@@ -15,13 +15,13 @@ import logging
 import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from bartimaeus.agent import Agent, AgentReply, Conversation
 from bartimaeus.audit import AuditLog, turn_entry
-from bartimaeus.execution import WORKED, ExecutionReport, Executor
+from bartimaeus.execution import CHANGED, ExecutionReport, Executor, Status
 from bartimaeus.fast_lane import FastLane, FastLaneResult
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.languages import Language
@@ -101,10 +101,14 @@ class Turn:
 
     @property
     def outcome(self) -> str:
-        """The outcome in one word: executed, failed, confirm, confirm_second_factor,
-        denied, cancelled, or reply (no plan)."""
+        """The outcome in one word: executed, partial, failed, confirm,
+        confirm_second_factor, denied, cancelled, or reply (no plan)."""
         if self.executed:
-            return "executed" if self.report is None or self.report.worked else "failed"
+            if self.report is None:
+                return "executed"
+            if not self.report.worked:
+                return "failed"
+            return "partial" if self.report.partial else "executed"
         if self.decision is None:
             return "reply"
         if self.awaiting_reply:
@@ -185,7 +189,7 @@ class Brain:
                 self._tell(
                     session, "Cancelled: the user did not confirm in time.", note=pending.note
                 )
-                if answer is not None:
+                if answer is not None or is_doubt(text, lang):
                     # A late yes or no must not be interpreted by the agent.
                     return Turn(lang.expired, pending.plan, pending.decision, kind="confirmation")
             else:
@@ -194,6 +198,20 @@ class Brain:
                 if answer is False:
                     self._tell(session, "Cancelled by the user.", note=pending.note)
                     return Turn(lang.cancelled, pending.plan, pending.decision, kind="confirmation")
+                if is_doubt(text, lang):
+                    # "Are you sure?" is not a yes: nothing runs, the plan stays
+                    # on hold and the question is asked again, plainly.
+                    turn = Turn("", pending.plan, pending.decision, kind="confirmation")
+                    self._ask(session, turn, pending)
+                    turn.speech = " ".join(
+                        (
+                            lang.not_done_yet,
+                            f"{pending.description}.",
+                            turn.speech,
+                            lang.answer_yes_or_no,
+                        )
+                    )
+                    return turn
                 self._tell(
                     session,
                     "Cancelled: instead of confirming, the user said something else "
@@ -298,6 +316,8 @@ class Brain:
         catalog = self._catalog()
         restore = restore_plan(last.snapshot, catalog)
         lost = lang.cannot_restore(list(restore.lost)) if restore.lost else ""
+        if restore.changed_since:
+            lost = " ".join(p for p in (lang.changed_since(list(restore.changed_since)), lost) if p)
         if restore.plan is None:
             session.last_execution = None
             turn.speech = lost or lang.already_restored
@@ -368,6 +388,8 @@ class Brain:
             # Undo only concerns what went out: Bartimaeus did not touch the rest.
             sent = Plan(plan.actions[: report.sent])
             snapshot = snapshot.restricted_to(take_snapshot(sent, self._catalog()))
+        # What changes from now on is someone else's doing: undo leaves it alone.
+        snapshot = snapshot.observed(self._catalog())
         # An undo is not undone: "undo" said twice does not redo the command.
         session.last_execution = None if undo else LastExecution(plan, snapshot, self._clock())
         problems = report.problems(self.language)
@@ -379,19 +401,50 @@ class Brain:
             outcome = "Partly executed: " + "; ".join(problems) + "."
         else:
             outcome = "Executed."
+        # What was not observed is kept apart from what was: the agent must not
+        # tell the user later that it worked.
+        if unverified := report.names([Status.UNVERIFIED]):
+            outcome += f" Sent, but the effect cannot be verified: {', '.join(unverified)}."
+        if already := report.names([Status.ALREADY]):
+            outcome += f" Already as requested, so nothing changed: {', '.join(already)}."
         self._tell(session, outcome, note=note)
         turn.speech = _speech_after(plan, catalog, report, self.language)
 
 
 def _speech_after(plan: Plan, catalog: Catalog, report: ExecutionReport, lang: Language) -> str:
+    """What to say after running: what went wrong first, then only what really changed.
+
+    "Done" is said only of the devices seen changing; a command the state
+    cannot confirm, or a device that was already as requested, is said as such.
+    """
+    parts = []
     problems = report.problems(lang)
-    notes = "".join(f" {upper_first(note)}." for note in report.notes(lang))
-    if not problems:
-        return lang.done(describe_plan(plan, catalog, lang, done=True)) + notes
-    speech = lang.problem(problems)
-    if worked := report.names(WORKED):
-        speech += " " + lang.rest_done(worked)
-    return speech + notes
+    changed = [r.entity_id for r in report.results if r.status in CHANGED]
+    if problems:
+        parts.append(lang.problem(problems))
+        if changed:
+            parts.append(lang.rest_done(report.names(CHANGED)))
+    elif changed:
+        done_part = _only(plan, changed)
+        parts.append(lang.done(describe_plan(done_part, catalog, lang, done=True)))
+    if unverified := report.names([Status.UNVERIFIED]):
+        parts.append(lang.unverified(unverified))
+    if already := report.names([Status.ALREADY]):
+        parts.append(lang.already(already))
+    if not parts:
+        parts.append(lang.done(describe_plan(plan, catalog, lang, done=True)))
+    parts += [f"{upper_first(note)}." for note in report.notes(lang)]
+    return " ".join(parts)
+
+
+def _only(plan: Plan, entity_ids: Collection[str]) -> Plan:
+    """The plan restricted to some entities (e.g. those that really changed)."""
+    actions = []
+    for action in plan.actions:
+        kept = tuple(e for e in action.entity_ids if e in entity_ids)
+        if kept:
+            actions.append(replace(action, entity_ids=kept))
+    return replace(plan, actions=tuple(actions))
 
 
 def is_undo_request(text: str, language: Language) -> bool:
@@ -400,12 +453,21 @@ def is_undo_request(text: str, language: Language) -> bool:
     return " ".join(words) in language.undo_phrases
 
 
+def is_doubt(text: str, language: Language) -> bool:
+    """True if the sentence doubts a confirmation or asks to hear it again ("are you sure?")."""
+    words = [w for w in _normalize(text).split() if w not in language.fillers]
+    return bool(words) and " ".join(words) in language.doubt_phrases
+
+
 def parse_yes_no(text: str, language: Language) -> bool | None:
     """True for a yes, False for a no, None for any other sentence.
 
     Cautious on purpose: "yes, but only in the kitchen" is not a yes, it is
-    a new command.
+    a new command. A question is neither: "sure?" doubts the plan, and
+    consent must be unequivocal.
     """
+    if "?" in text:
+        return None
     padded = f" {_normalize(text)} "
     for phrase, meaning in language.yes_no_phrases.items():
         padded = padded.replace(f" {phrase} ", f" {meaning} ")

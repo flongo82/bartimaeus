@@ -134,3 +134,116 @@ async def test_manager_reloads_for_new_entities_without_registry_entry(
     )
     await changes.next()
     assert len(fake_ha.commands("get_states")) == loads_before + 1
+
+
+LIGHT = "light.cucina"
+
+
+def light_state(state: str, last_updated: str | None = None) -> dict[str, Any]:
+    times = {"last_changed": last_updated, "last_updated": last_updated} if last_updated else {}
+    return {
+        "entity_id": LIGHT,
+        "state": state,
+        "attributes": {"friendly_name": "Luce cucina"},
+        **times,
+    }
+
+
+def light_turned(state: str, last_updated: str | None = None) -> dict[str, Any]:
+    """The data of a state_changed event of the kitchen light."""
+    old = "off" if state == "on" else "on"
+    return {
+        "entity_id": LIGHT,
+        "old_state": light_state(old),
+        "new_state": light_state(state, last_updated),
+    }
+
+
+def snapshot_light(house: dict[str, Any]) -> dict[str, Any]:
+    return next(s for s in house["states"] if s["entity_id"] == LIGHT)
+
+
+def send_after_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    client: HAClient,
+    fake_ha: FakeHomeAssistant,
+    *events: dict[str, Any],
+) -> None:
+    """At the next get_states, HA sends these state_changed events once the snapshot is taken.
+
+    The client handles them before the loader gets the snapshot: a change
+    that happens after the snapshot and before the new catalog is installed.
+    """
+    command = client.command
+    pending = list(events)
+
+    async def command_then_events(command_type: str, **payload: Any) -> Any:
+        result = await command(command_type, **payload)
+        if command_type == "get_states" and pending:
+            for data in pending:
+                await fake_ha.send_event("state_changed", data)
+            pending.clear()
+            # Its answer comes after the events: by then the client has handled them.
+            await command("get_config")
+        return result
+
+    monkeypatch.setattr(client, "command", command_then_events)
+
+
+async def test_manager_keeps_state_changes_during_the_first_load(
+    monkeypatch: pytest.MonkeyPatch,
+    client: HAClient,
+    fake_ha: FakeHomeAssistant,
+    house: dict[str, Any],
+) -> None:
+    assert snapshot_light(house)["state"] == "off"
+    send_after_snapshot(monkeypatch, client, fake_ha, light_turned("on"))
+    manager = CatalogManager(client, "assist")
+    try:
+        await manager.start()
+        assert manager.catalog.entities[LIGHT].state == "on"
+    finally:
+        await manager.stop()
+
+
+async def test_manager_keeps_state_changes_during_a_refresh(
+    manager: CatalogManager,
+    changes: Changes,
+    monkeypatch: pytest.MonkeyPatch,
+    client: HAClient,
+    fake_ha: FakeHomeAssistant,
+    house: dict[str, Any],
+) -> None:
+    assert manager.catalog.entities[LIGHT].state == "off"
+    snapshot_light(house)["last_updated"] = "2026-12-08T10:00:00+00:00"
+    send_after_snapshot(
+        monkeypatch, client, fake_ha, light_turned("on", "2026-12-08T10:00:01+00:00")
+    )
+
+    await fake_ha.send_event("entity_registry_updated", {"action": "update", "entity_id": LIGHT})
+
+    old, new = await changes.next()
+    # The event reached the old catalog while the new one was loading...
+    assert old.entities[LIGHT].state == "on"
+    # ...and the new one has it too.
+    assert new.entities[LIGHT].state == "on"
+    assert manager.catalog is new
+
+
+async def test_manager_ignores_events_older_than_the_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    client: HAClient,
+    fake_ha: FakeHomeAssistant,
+    house: dict[str, Any],
+) -> None:
+    snapshot_light(house).update(state="on", last_updated="2026-12-08T10:00:05+00:00")
+    # A change from before the snapshot, delivered after it.
+    send_after_snapshot(
+        monkeypatch, client, fake_ha, light_turned("off", "2026-12-08T10:00:00+00:00")
+    )
+    manager = CatalogManager(client, "assist")
+    try:
+        await manager.start()
+        assert manager.catalog.entities[LIGHT].state == "on"
+    finally:
+        await manager.stop()

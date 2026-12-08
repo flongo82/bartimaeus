@@ -309,8 +309,14 @@ async def _chat(
             else:
                 executor = DryRunExecutor(get_catalog)
             # The second factor in the terminal is given by whoever just said yes: fine
-            # for trying things, not for the real house. With --execute it must be asked for.
+            # for trying things, not for the real house. With --execute it must be asked
+            # for, and only the sandbox HA gets it.
             terminal_factor = not execute or getattr(args, "terminal_second_factor", False)
+            if execute and terminal_factor and not await _is_sandbox(ha, settings.ha_url):
+                raise ConfigError(
+                    "--terminal-second-factor is only for the sandbox HA: this Home Assistant "
+                    "is not on this computer with the Demo integration"
+                )
             brain = Brain(
                 agent,
                 get_catalog,
@@ -600,6 +606,20 @@ def _claude_client() -> anthropic.AsyncAnthropic:
 
 async def _read_line(prompt: str) -> str:
     return await asyncio.to_thread(input, prompt)
+
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+async def _is_sandbox(ha: HAClient | None, url: str | None) -> bool:
+    """True for the sandbox HA: on this computer, with the Demo's fake devices.
+
+    The same check `dev/sandbox/prepare.py` makes before touching anything.
+    """
+    if ha is None or (urlsplit(url or "").hostname or "") not in _LOCAL_HOSTS:
+        return False
+    config = await ha.command("get_config")
+    return "demo" in config.get("components", [])
 
 
 def _terminal_second_factor(read: ReadLine) -> SecondFactor:

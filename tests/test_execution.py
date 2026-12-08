@@ -129,26 +129,118 @@ async def test_no_reaction_is_reported(catalog: Catalog) -> None:
     services = FakeServices(catalog, lambda entity_id, action: None)
     plan = Plan(
         (
+            Action(
+                "light",
+                "turn_off",
+                ("light.plafoniera_soggiorno", "light.comodino", "light.cucina"),
+            ),
+        )
+    )
+    catalog.update_state("light.cucina", {"state": "on", "attributes": {}})
+    catalog.update_state("light.comodino", {"state": "on", "attributes": {}})
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    assert set(statuses(report).values()) == {Status.NO_RESPONSE}
+    assert report.problems(IT) == [
+        "Plafoniera soggiorno, Lampada comodino e Luce cucina non hanno risposto"
+    ]
+
+
+async def test_a_device_that_does_not_react_stops_the_plan(catalog: Catalog) -> None:
+    # The next action may depend on this one: turning on the kitchen light and
+    # turning off the ceiling light must not leave the room dark.
+    def only_the_ceiling_light(entity_id: str, action: Action) -> Mapping[str, Any] | None:
+        if entity_id == "light.cucina":
+            return None
+        return simulate(catalog.entities[entity_id], action)
+
+    services = FakeServices(catalog, only_the_ceiling_light)
+    plan = Plan(
+        (
+            Action("light", "turn_on", ("light.cucina",)),
             Action("light", "turn_off", ("light.plafoniera_soggiorno",)),
-            Action("cover", "close_cover", ("cover.tapparella_cucina",)),
         )
     )
 
     report = await executor_for(catalog, services).execute(plan)
 
+    assert [c["service"] for c in services.calls] == ["turn_on"]
     assert statuses(report) == {
-        "light.plafoniera_soggiorno": Status.NO_RESPONSE,
-        "cover.tapparella_cucina": Status.NO_RESPONSE,
+        "light.cucina": Status.NO_RESPONSE,
+        "light.plafoniera_soggiorno": Status.SKIPPED,
     }
-    assert report.problems(IT) == ["Plafoniera soggiorno e Tapparella cucina non hanno risposto"]
+    assert report.sent == 1
+    assert [dict(step.statuses) for step in report.steps] == [
+        {"light.cucina": Status.NO_RESPONSE},
+        {"light.plafoniera_soggiorno": Status.SKIPPED},
+    ]
+    assert catalog.entities["light.plafoniera_soggiorno"].state == "on"
+    assert not report.worked
 
 
-async def test_already_in_the_wanted_state_is_done_at_once(catalog: Catalog) -> None:
+async def test_each_action_is_verified_before_the_next(catalog: Catalog) -> None:
+    seen: list[str] = []
+
+    class Watching(FakeServices):
+        async def command(self, command_type: str, **payload: Any) -> Any:
+            # When the second command goes out, the first has already been seen working.
+            seen.append(catalog.entities["light.cucina"].state)
+            return await super().command(command_type, **payload)
+
+    plan = Plan(
+        (
+            Action("light", "turn_on", ("light.cucina",)),
+            Action("light", "turn_off", ("light.plafoniera_soggiorno",)),
+        )
+    )
+
+    report = await executor_for(catalog, Watching(catalog)).execute(plan)
+
+    assert seen == ["off", "on"]
+    assert report.ok
+
+
+async def test_already_in_the_wanted_state_is_already_at_once(catalog: Catalog) -> None:
     services = FakeServices(catalog, lambda entity_id, action: None)
     plan = Plan((Action("light", "turn_off", ("light.cucina",)),))  # already off
 
     report = await executor_for(catalog, services, verify_timeout=5).execute(plan)
 
+    assert statuses(report) == {"light.cucina": Status.ALREADY}
+    assert report.ok
+
+
+async def test_a_refusal_on_a_device_already_as_requested_is_not_done(catalog: Catalog) -> None:
+    services = FakeServices(catalog)
+    services.fail_on.add("light.turn_off")
+    plan = Plan((Action("light", "turn_off", ("light.cucina",)),))  # already off
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    # Not "done": nothing was done. But the light is off, as asked.
+    assert statuses(report) == {"light.cucina": Status.ALREADY}
+    assert report.error == "home_assistant_error: light.turn_off failed"
+    assert report.problems(IT) == []
+
+
+async def test_a_device_changed_by_one_action_is_done_even_if_already_for_another(
+    catalog: Catalog,
+) -> None:
+    services = FakeServices(catalog)
+    plan = Plan(
+        (
+            Action("light", "turn_off", ("light.cucina",)),  # already off
+            Action("light", "turn_on", ("light.cucina",)),
+        )
+    )
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    assert [dict(step.statuses) for step in report.steps] == [
+        {"light.cucina": Status.ALREADY},
+        {"light.cucina": Status.DONE},
+    ]
     assert statuses(report) == {"light.cucina": Status.DONE}
 
 
@@ -184,6 +276,7 @@ def test_status_values_are_the_ones_in_the_audit_log() -> None:
     assert [status.value for status in Status] == [
         "done",
         "moving",
+        "already",
         "unverified",
         "no_response",
         "failed",
@@ -276,7 +369,10 @@ async def test_unpredictable_services_are_not_verified(catalog: Catalog) -> None
     report = await executor_for(catalog, services, verify_timeout=5).execute(plan)
 
     assert statuses(report) == {"cover.tapparella_cucina": Status.UNVERIFIED}
-    assert report.ok
+    # It went out without errors, but nobody saw it work.
+    assert report.worked
+    assert not report.ok
+    assert report.problems(IT) == []
 
 
 async def test_a_scene_is_done_when_its_state_changes(catalog: Catalog) -> None:

@@ -19,7 +19,7 @@ class Italian(Language):
     name = "Italian"
 
     yes_words = frozenset(
-        "si certo confermo conferma vai ok okay procedi esatto sicuro fallo perfetto".split()
+        "si certo confermo conferma vai ok okay procedi esatto fallo perfetto".split()
     )
     no_words = frozenset("no annulla stop niente negativo aspetta".split())
     yes_no_phrases = MappingProxyType(
@@ -48,6 +48,27 @@ class Italian(Language):
             "rimetti tutto com era",
             "ripristina",
             "ripristina com era",
+        }
+    )
+    # "Sicuro" is not a yes word: "Sicuro?" is a doubt, and without the
+    # question mark (speech recognition may drop it) it would sound the same.
+    doubt_phrases = frozenset(
+        {
+            "sicuro",
+            "sei sicuro",
+            "ne sei sicuro",
+            "davvero",
+            "sul serio",
+            "come",
+            "cosa",
+            "che cosa",
+            "eh",
+            "scusa",
+            "ripeti",
+            "puoi ripetere",
+            "che hai detto",
+            "cosa hai detto",
+            "non ho capito",
         }
     )
     agent_words = frozenset(
@@ -91,9 +112,27 @@ class Italian(Language):
             "lock.lock": ("chiudo a chiave {names}", "ho chiuso a chiave {names}"),
             "lock.unlock": ("sblocco {names}", "ho sbloccato {names}"),
             "lock.open": ("apro {names}", "ho aperto {names}"),
-            "alarm_control_panel.alarm_arm_home": ("inserisco {names}", "ho inserito {names}"),
-            "alarm_control_panel.alarm_arm_away": ("inserisco {names}", "ho inserito {names}"),
-            "alarm_control_panel.alarm_arm_night": ("inserisco {names}", "ho inserito {names}"),
+            # The mode changes what the alarm watches: the user must hear it.
+            "alarm_control_panel.alarm_arm_home": (
+                "inserisco {names} in modalità casa",
+                "ho inserito {names} in modalità casa",
+            ),
+            "alarm_control_panel.alarm_arm_away": (
+                "inserisco {names} in modalità fuori casa",
+                "ho inserito {names} in modalità fuori casa",
+            ),
+            "alarm_control_panel.alarm_arm_night": (
+                "inserisco {names} in modalità notte",
+                "ho inserito {names} in modalità notte",
+            ),
+            "alarm_control_panel.alarm_arm_vacation": (
+                "inserisco {names} in modalità vacanza",
+                "ho inserito {names} in modalità vacanza",
+            ),
+            "alarm_control_panel.alarm_arm_custom_bypass": (
+                "inserisco {names} in modalità personalizzata",
+                "ho inserito {names} in modalità personalizzata",
+            ),
             "alarm_control_panel.alarm_disarm": ("disattivo {names}", "ho disattivato {names}"),
             "valve.open_valve": ("apro {names}", "ho aperto {names}"),
             "valve.close_valve": ("chiudo {names}", "ho chiuso {names}"),
@@ -139,6 +178,8 @@ class Italian(Language):
     confirm_second_factor = (
         "È un'azione delicata: dopo il tuo sì servirà anche il secondo fattore. Confermi?"
     )
+    not_done_yet = "Non ho ancora fatto niente."
+    answer_yes_or_no = "Rispondi sì o no."
     house_changed = "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
     no_second_factor = "Il secondo fattore non è ancora disponibile, quindi non lo faccio."
     second_factor_denied = "Il secondo fattore non è stato confermato, quindi non lo faccio."
@@ -203,8 +244,8 @@ class Italian(Language):
     foreign_language = "English"
     alias_example = "plafoniera cucina"
 
-    def join_names(self, names: Sequence[str]) -> str:
-        if len(names) > _MAX_NAMES:
+    def join_names(self, names: Sequence[str], *, every: bool = False) -> str:
+        if len(names) > _MAX_NAMES and not every:
             shown = names[: _MAX_NAMES - 1]
             return f"{', '.join(shown)} e altre {len(names) - len(shown)}"
         if len(names) == 1:
@@ -286,6 +327,22 @@ class Italian(Language):
             f"{self.join_names(names)} non {'hanno' if plural else 'ha'} ancora finito: "
             f"controlla che {'arrivino' if plural else 'arrivi'} in fondo"
         )
+
+    def changed_since(self, names: Sequence[str]) -> str:
+        return (
+            f"Non riporto indietro {self.join_names(names)}: "
+            "dopo il mio comando qualcun altro ci ha messo mano."
+        )
+
+    def unverified(self, names: Sequence[str]) -> str:
+        return (
+            f"Ho mandato il comando a {self.join_names(names)}, "
+            "ma non ho potuto verificare che abbia funzionato."
+        )
+
+    def already(self, names: Sequence[str]) -> str:
+        verb = "era" if len(names) == 1 else "erano"
+        return f"{self.join_names(names)} {verb} già come chiedevi."
 
     def rule(self, rule: Rule) -> str:
         match rule.kind:

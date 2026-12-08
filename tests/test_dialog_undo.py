@@ -412,3 +412,48 @@ async def test_english_problems_are_said(catalog: Catalog, clock: Clock) -> None
     )
     [result] = session.conversation.take_pending_results()
     assert result["content"] == "Partly executed: Tapparella cucina didn't respond."
+
+
+async def test_undo_leaves_alone_what_someone_else_changed(catalog: Catalog, clock: Clock) -> None:
+    set_temperature = Plan(
+        (Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 22}),)
+    )
+    thermostat = catalog.entities["climate.termostato"]
+    catalog.update_state(
+        thermostat.entity_id,
+        {"state": "heat", "attributes": {**thermostat.attributes, "temperature": 21}},
+    )
+    brain, _ = make_brain(
+        catalog, simulated(catalog), clock, AgentReply(plan=set_temperature), policy=RELAXED
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "metti il riscaldamento a 22 gradi")
+    await brain.handle(session, "sì")
+    assert catalog.entities["climate.termostato"].attributes["temperature"] == 22
+    # Someone else then switches it to cooling, and later changes the temperature too.
+    thermostat = catalog.entities["climate.termostato"]
+    catalog.update_state(
+        thermostat.entity_id, {"state": "cool", "attributes": thermostat.attributes}
+    )
+
+    turn = await brain.handle(session, "annulla")
+
+    # Only the temperature Bartimaeus set goes back; the mode stays cooling.
+    assert turn.plan is not None
+    assert turn.plan.actions == (
+        Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 21}),
+    )
+    await brain.handle(session, "no")
+
+    thermostat = catalog.entities["climate.termostato"]
+    catalog.update_state(
+        thermostat.entity_id,
+        {"state": "cool", "attributes": {**thermostat.attributes, "temperature": 24}},
+    )
+    turn = await brain.handle(session, "annulla")
+
+    assert turn.plan is None
+    assert turn.speech == (
+        "Non riporto indietro Termostato di casa: "
+        "dopo il mio comando qualcun altro ci ha messo mano."
+    )

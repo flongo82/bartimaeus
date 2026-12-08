@@ -62,6 +62,26 @@ class English(Language):
             "restore it",
         }
     )
+    # "Sure" stays a yes word: in English it is a common yes. "Sure?" is a doubt.
+    doubt_phrases = frozenset(
+        {
+            "sure",
+            "are you sure",
+            "really",
+            "seriously",
+            "what",
+            "huh",
+            "pardon",
+            "sorry",
+            "come again",
+            "say again",
+            "say that again",
+            "repeat",
+            "can you repeat",
+            "what did you say",
+            "i didn t understand",
+        }
+    )
     # "in" is left out: "in the kitchen" is far more common than "in 5 minutes",
     # which the time words catch anyway. "second" too, for "second floor".
     agent_words = frozenset(
@@ -105,9 +125,27 @@ class English(Language):
             "lock.lock": ("I'll lock {names}", "I locked {names}"),
             "lock.unlock": ("I'll unlock {names}", "I unlocked {names}"),
             "lock.open": ("I'll open {names}", "I opened {names}"),
-            "alarm_control_panel.alarm_arm_home": ("I'll arm {names}", "I armed {names}"),
-            "alarm_control_panel.alarm_arm_away": ("I'll arm {names}", "I armed {names}"),
-            "alarm_control_panel.alarm_arm_night": ("I'll arm {names}", "I armed {names}"),
+            # The mode changes what the alarm watches: the user must hear it.
+            "alarm_control_panel.alarm_arm_home": (
+                "I'll arm {names} in home mode",
+                "I armed {names} in home mode",
+            ),
+            "alarm_control_panel.alarm_arm_away": (
+                "I'll arm {names} in away mode",
+                "I armed {names} in away mode",
+            ),
+            "alarm_control_panel.alarm_arm_night": (
+                "I'll arm {names} in night mode",
+                "I armed {names} in night mode",
+            ),
+            "alarm_control_panel.alarm_arm_vacation": (
+                "I'll arm {names} in vacation mode",
+                "I armed {names} in vacation mode",
+            ),
+            "alarm_control_panel.alarm_arm_custom_bypass": (
+                "I'll arm {names} in custom bypass mode",
+                "I armed {names} in custom bypass mode",
+            ),
             "alarm_control_panel.alarm_disarm": ("I'll disarm {names}", "I disarmed {names}"),
             "valve.open_valve": ("I'll open {names}", "I opened {names}"),
             "valve.close_valve": ("I'll close {names}", "I closed {names}"),
@@ -150,6 +188,8 @@ class English(Language):
         "It's a sensitive action: after your yes, the second factor will be needed too. "
         "Shall I go ahead?"
     )
+    not_done_yet = "I haven't done anything yet."
+    answer_yes_or_no = "Please answer yes or no."
     house_changed = "Something changed in the house in the meantime, so I won't do it."
     no_second_factor = "The second factor isn't available yet, so I won't do it."
     second_factor_denied = "The second factor wasn't confirmed, so I won't do it."
@@ -197,8 +237,8 @@ class English(Language):
     foreign_language = ""
     alias_example = "kitchen ceiling light"
 
-    def join_names(self, names: Sequence[str]) -> str:
-        if len(names) > _MAX_NAMES:
+    def join_names(self, names: Sequence[str], *, every: bool = False) -> str:
+        if len(names) > _MAX_NAMES and not every:
             shown = names[: _MAX_NAMES - 1]
             return f"{', '.join(shown)} and {len(names) - len(shown)} more"
         if len(names) == 1:
@@ -265,6 +305,22 @@ class English(Language):
         return (
             f"{self.join_names(names)} haven't finished moving yet: check that they get all the way"
         )
+
+    def changed_since(self, names: Sequence[str]) -> str:
+        pronoun = "it" if len(names) == 1 else "them"
+        return (
+            f"I won't put back {self.join_names(names)}: "
+            f"someone else changed {pronoun} after my command."
+        )
+
+    def unverified(self, names: Sequence[str]) -> str:
+        return (
+            f"I sent the command to {self.join_names(names)}, but I couldn't check that it worked."
+        )
+
+    def already(self, names: Sequence[str]) -> str:
+        verb = "was" if len(names) == 1 else "were"
+        return f"{self.join_names(names)} {verb} already as you asked."
 
     def rule(self, rule: Rule) -> str:
         match rule.kind:

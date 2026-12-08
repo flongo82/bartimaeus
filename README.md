@@ -10,9 +10,9 @@ Agentic voice assistant for Home Assistant: you call it by name, talk to it in t
 - **Agent** (Claude). It understands the request and proposes a plan of actions.
 - **Fast lane.** Simple commands ("turn off the kitchen light", "living room blind to 30%") are recognized by Home Assistant in a few milliseconds, without an LLM. The resulting plan goes through the same policy and the same confirmations as the agent's.
 - **Safety policy** with roles. It decides whether to run, ask for confirmation, or ask for a second factor as well. On sensitive actions it does not go by guesswork: if the agent had to make assumptions, it refuses them. It is configured in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
-- **Spoken confirmations.** "Yes" and "no" are interpreted with fixed rules, without an LLM.
-- **Execution with verification.** Confirmed actions go to Home Assistant, and Bartimaeus checks that every device reacts. At the first error it stops and says what it did and what it did not.
-- **Undo.** "Undo" puts back what the last command changed: it is a plan like the others, which goes through the policy and always asks for confirmation.
+- **Spoken confirmations.** "Yes" and "no" are interpreted with fixed rules, without an LLM. Only an unequivocal answer counts: a question ("Are you sure?") never confirms, and Bartimaeus asks again.
+- **Execution with verification.** Confirmed actions go to Home Assistant one at a time, and Bartimaeus checks that every device reacts before sending the next. At the first error, or the first device that does not react, it stops and says what it did and what it did not. "Done" is said only of what was seen changing.
+- **Undo.** "Undo" puts back what the last command changed, and only that: it is a plan like the others, which goes through the policy and always asks for confirmation.
 - **House check.** `bartimaeus verify` reports what to fix in HA so that Bartimaeus understands well and the policy recognizes the sensitive devices.
 - **Audit log.** Every sentence ends up in a local JSONL file: who, what, plan, policy decision, outcome, and the state of the devices before and after.
 - **Terminal chat.** In dry-run mode it shows what Bartimaeus would do without running anything; with `--execute` it really acts.
@@ -50,9 +50,13 @@ In the chat, `--details` shows the plan, the policy decision with its reasons, t
 
 Connected to Home Assistant, the chat runs nothing until you add `--execute`. With `--execute` it asks at start for a confirmation that names the HA it is connected to, so you don't act on the wrong house. The real second factor (a notification on an adult's phone) is not there yet, so with `--execute` red actions are denied. On the sandbox HA, `--terminal-second-factor` simulates it with a question in the terminal; on the real house it makes no sense, because the one answering would be the same person who just said yes.
 
-After every action Bartimaeus follows HA's events and checks that the state changes as expected, for at most 3 seconds. It does not wait for the end of the travel: a blind that has started closing counts as a success. For locks, doors and gates it says so ("Garage door hasn't finished moving yet: check that it gets all the way"). If a device does not respond or HA refuses a command, it says so ("Kitchen blind didn't respond"). If HA does not answer at all, it says it does not know whether the command arrived. At the first error it stops, so that only part of the plan is not left silently done.
+The actions of a plan go out one at a time. After each one Bartimaeus follows HA's events and checks that the state changes as expected, for at most 3 seconds, before sending the next: the next action may depend on it, and "turn on the kitchen light and turn off the ceiling light" must not leave the room dark. It does not wait for the end of the travel: a blind that has started closing counts as a success. For locks, doors and gates it says so ("Garage door hasn't finished moving yet: check that it gets all the way"). If a device does not respond or HA refuses a command, it says so ("Kitchen blind didn't respond"). If HA does not answer at all, it says it does not know whether the command arrived. At the first error, or the first device that does not react, it stops, so that only part of the plan is not left silently done; such a turn has its own outcome, `partial`.
 
-"Undo", "go back" or "put it back as it was" put back what the last command changed, within 10 minutes. They are fixed phrases, recognized without an LLM. From the state before, Bartimaeus builds a plan like the agent's: it validates it, judges it with the policy and always asks for confirmation. For example "To undo the last command: I'll set Kitchen blind to 80%. Shall I go ahead?". Undoing a locked door means unlocking it, so the second factor is needed. What gets restored: on/off and brightness, positions, modes and temperatures, locks, valves and volume. What cannot be put back is said out loud: a color, a paused track, a script that already ran.
+What HA answered and what was seen are kept apart, in the reply, in the audit log and in what the agent is told. A device that was already as requested shows nothing, whatever HA answers: Bartimaeus says "Kitchen light was already as you asked", not "Done". A service whose effect the state cannot show (stopping a blind, a script) is said as such: "I sent the command to Kitchen blind, but I couldn't check that it worked".
+
+While a plan waits for confirmation, only an unequivocal yes runs it. A question is never an answer, and a doubt ("Are you sure?", "Pardon?") runs nothing and keeps the plan on hold: "I haven't done anything yet. I'll close Kitchen blind. Shall I go ahead? Please answer yes or no."
+
+"Undo", "go back" or "put it back as it was" put back what the last command changed, within 10 minutes. They are fixed phrases, recognized without an LLM. From the state before, Bartimaeus builds a plan like the agent's: it validates it, judges it with the policy and always asks for confirmation. For example "To undo the last command: I'll set Kitchen blind to 80%. Shall I go ahead?". Undoing a locked door means unlocking it, so the second factor is needed. What gets restored: on/off and brightness, positions, modes and temperatures, locks, valves and volume, but only what the command changed. A command that set the thermostat to 22 °C undoes the temperature, not the cooling mode someone chose later from the app. If someone else changed the very thing Bartimaeus commanded, after it, the device is left as it is and Bartimaeus says why. What cannot be put back is said out loud: a color, a paused track, a script that already ran.
 
 ### House check
 
@@ -77,11 +81,17 @@ It is cautious on purpose: any doubt and the agent decides. These go to the agen
 - a name shared by several devices;
 - custom sentences and HA automations.
 
-Then, at the next sentence, the agent is told what was done without it. On the eval set the lane takes about a quarter of the sentences and gets none of them wrong. HA recognizes a device by name only if it is exposed to Assist and its aliases include the name too. `--no-fast-lane` sends everything to the agent, for comparison.
+Then, at the next sentence, the agent is told what was done without it. In a measurement on the sandbox HA (Home Assistant 2026.11.1, the sample house in Italian), the lane took 27 of 103 sentences of the eval set and got none of them wrong. The script for that measurement is not in the repository yet, and `bartimaeus evals` runs without the lane, because the sample house has no HA to recognize sentences: take the number as an indication, not as a result anyone can repeat. HA recognizes a device by name only if it is exposed to Assist and its aliases include the name too. `--no-fast-lane` sends everything to the agent, for comparison.
 
 ### Audit log
 
 Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used and the reason if not. `bartimaeus log` shows the last lines. To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
+
+Codes are never written: a parameter named `code`, `pin`, `password` or `passcode` is masked, in the plan and wherever its value appears in the sentence or the reply.
+
+### What leaves the house
+
+The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
 
 ## Languages
 

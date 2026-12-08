@@ -33,7 +33,8 @@ class Language(ABC):
     # All normalized: lowercase, no accents, punctuation turned into spaces
     # ("d'accordo" becomes "d accordo").
 
-    # A reply made only of these words (and fillers) is a yes, or a no.
+    # A reply made only of these words (and fillers) is a yes, or a no. A
+    # question never is: "sure?" questions the plan, it does not confirm it.
     yes_words: ClassVar[frozenset[str]]
     no_words: ClassVar[frozenset[str]]
     # Multi-word phrases replaced before checking, in order: "va bene" -> "ok".
@@ -43,6 +44,11 @@ class Language(ABC):
     fillers: ClassVar[frozenset[str]]
     # Whole sentences (without fillers) that ask to undo the last command.
     undo_phrases: ClassVar[frozenset[str]]
+    # Whole sentences (without fillers) that, in answer to a confirmation,
+    # doubt it or ask to hear it again ("are you sure", "pardon"): nothing
+    # runs, the plan stays on hold and the question is asked again. Without a
+    # question mark, a yes word wins ("sure" in English).
+    doubt_phrases: ClassVar[frozenset[str]]
     # Words that change what a command means (negations, conditions, times):
     # with any of them the sentence goes to the agent, not the fast lane.
     agent_words: ClassVar[frozenset[str]]
@@ -76,6 +82,9 @@ class Language(ABC):
     cancelled: ClassVar[str]  # the user said no
     confirm: ClassVar[str]  # the question after a plan's description
     confirm_second_factor: ClassVar[str]
+    # Before the plan, when the answer to a confirmation was a doubt.
+    not_done_yet: ClassVar[str]
+    answer_yes_or_no: ClassVar[str]  # after the question asked again
     house_changed: ClassVar[str]  # the plan is no longer valid after the yes
     no_second_factor: ClassVar[str]
     second_factor_denied: ClassVar[str]
@@ -114,8 +123,9 @@ class Language(ABC):
     # --- Grammar: every pack implements these ----------------------------------
 
     @abstractmethod
-    def join_names(self, names: Sequence[str]) -> str:
-        """'A', 'A and B', 'A, B and C'; past four names 'A, B, C and N more'."""
+    def join_names(self, names: Sequence[str], *, every: bool = False) -> str:
+        """'A', 'A and B', 'A, B and C'; past four names 'A, B, C and N more',
+        unless `every` (a confirmation names everything it will touch)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -192,6 +202,21 @@ class Language(ABC):
         """A lock, door or gate that has not finished moving yet."""
         raise NotImplementedError
 
+    @abstractmethod
+    def changed_since(self, names: Sequence[str]) -> str:
+        """A sentence: undo leaves them alone, someone else changed them after the command."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def unverified(self, names: Sequence[str]) -> str:
+        """A sentence: the command went out, but its effect cannot be seen."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def already(self, names: Sequence[str]) -> str:
+        """A sentence: they were already as requested, so nothing changed."""
+        raise NotImplementedError
+
     # Policy reasons.
     @abstractmethod
     def rule(self, rule: Rule) -> str:
@@ -245,8 +270,11 @@ class Language(ABC):
         *,
         done: bool = False,
     ) -> str:
-        """The sentence for one action, as it is proposed or, with `done`, as it was done."""
-        targets = self.join_names(names)
+        """The sentence for one action, as it is proposed or, with `done`, as it was done.
+
+        A proposal names every device: the user must know what they are saying yes to.
+        """
+        targets = self.join_names(names, every=not done)
         if domain in self.domain_nouns:
             singular, plural = self.domain_nouns[domain]
             targets = f"{singular if len(names) == 1 else plural} {targets}"

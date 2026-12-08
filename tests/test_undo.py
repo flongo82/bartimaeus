@@ -3,7 +3,7 @@ from typing import Any
 from bartimaeus.ha.catalog import Catalog, Entity, build_catalog
 from bartimaeus.plan import Action, Plan
 from bartimaeus.simulation import simulate
-from bartimaeus.undo import restore_plan, take_snapshot
+from bartimaeus.undo import Snapshot, restore_plan, take_snapshot
 from tests.conftest import raw_from
 
 
@@ -172,7 +172,7 @@ def test_restore_actions_are_validated(catalog: Catalog) -> None:
 
 
 def test_changes_that_cannot_be_restored_are_said(catalog: Catalog) -> None:
-    lamp = Action("light", "turn_on", ("light.plafoniera_soggiorno",))
+    lamp = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"hs_color": [30, 80]})
     snapshot = take_snapshot(Plan((lamp,)), catalog)
     set_state(catalog, "light.plafoniera_soggiorno", "on", hs_color=[30, 80])
 
@@ -183,7 +183,12 @@ def test_changes_that_cannot_be_restored_are_said(catalog: Catalog) -> None:
 
 
 def test_what_can_be_restored_is_restored_even_if_not_all(catalog: Catalog) -> None:
-    lamp = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness_pct": 10})
+    lamp = Action(
+        "light",
+        "turn_on",
+        ("light.plafoniera_soggiorno",),
+        {"brightness_pct": 10, "hs_color": [30, 80]},
+    )
     snapshot = take_snapshot(Plan((lamp,)), catalog)
     set_state(catalog, "light.plafoniera_soggiorno", "on", brightness=25, hs_color=[30, 80])
 
@@ -216,6 +221,7 @@ def test_each_entity_keeps_its_own_order(house: dict[str, Any]) -> None:
         set_state(catalog, entity_id, "on", volume_level=0.3)
     plan = Plan(
         (
+            Action("media_player", "volume_set", ("media_player.tv_camera",)),
             Action("media_player", "turn_off", ("media_player.tv_camera",)),
             Action("media_player", "volume_set", ("media_player.tv_soggiorno",)),
         )
@@ -234,3 +240,89 @@ def test_each_entity_keeps_its_own_order(house: dict[str, Any]) -> None:
         ("volume_set", ("media_player.tv_soggiorno",)),
         ("volume_set", ("media_player.tv_camera",)),
     ]
+
+
+# --- Only what the command changed ---------------------------------------------------
+
+
+def run(catalog: Catalog, plan: Plan) -> Snapshot:
+    """Take the snapshot, apply the plan and observe the result, as the dialog does."""
+    snapshot = take_snapshot(plan, catalog)
+    apply(catalog, *plan.actions)
+    return snapshot.observed(catalog)
+
+
+def test_a_change_by_someone_else_is_not_undone(catalog: Catalog) -> None:
+    # The thermostat heats at 21 °C; Bartimaeus only sets 22 °C.
+    set_state(catalog, "climate.termostato", "heat", temperature=21)
+    snapshot = run(
+        catalog,
+        Plan((Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 22}),)),
+    )
+    # Later someone switches it to cooling, from the app.
+    set_state(catalog, "climate.termostato", "cool")
+
+    restore = restore_plan(snapshot, catalog)
+
+    # Only the temperature goes back: the mode is someone else's decision.
+    assert restore.plan is not None
+    assert restore.plan.actions == (
+        Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 21}),
+    )
+    assert restore.changed_since == ()
+
+
+def test_what_someone_else_changed_after_the_command_is_left_alone(catalog: Catalog) -> None:
+    set_state(catalog, "climate.termostato", "heat", temperature=21)
+    snapshot = run(
+        catalog,
+        Plan((Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 22}),)),
+    )
+    # Someone else changes the very thing Bartimaeus commanded.
+    set_state(catalog, "climate.termostato", "heat", temperature=24)
+
+    restore = restore_plan(snapshot, catalog)
+
+    assert restore.plan is None
+    assert restore.changed_since == ("Termostato di casa",)
+
+
+def test_rounding_is_not_someone_else(catalog: Catalog) -> None:
+    lamp = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness_pct": 10})
+    snapshot = run(catalog, Plan((lamp,)))
+    brightness = catalog.entities["light.plafoniera_soggiorno"].attributes["brightness"]
+    set_state(catalog, "light.plafoniera_soggiorno", "on", brightness=brightness + 1)
+
+    restore = restore_plan(snapshot, catalog)
+
+    assert restore.changed_since == ()
+    assert restore.plan is not None
+
+
+def test_a_blind_still_moving_after_the_command_is_not_a_conflict(catalog: Catalog) -> None:
+    close = Action("cover", "close_cover", ("cover.tapparella_cucina",))
+    snapshot = take_snapshot(Plan((close,)), catalog)
+    set_state(catalog, "cover.tapparella_cucina", "closing", current_position=60)
+    snapshot = snapshot.observed(catalog)
+    # It got to the bottom on its own: that is still Bartimaeus's command.
+    set_state(catalog, "cover.tapparella_cucina", "closed", current_position=0)
+
+    restore = restore_plan(snapshot, catalog)
+
+    assert restore.changed_since == ()
+    assert restore.plan is not None
+    assert restore.plan.actions == (
+        Action("cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": 80}),
+    )
+
+
+def test_a_color_changed_by_someone_else_is_not_reported(catalog: Catalog) -> None:
+    lamp = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness_pct": 10})
+    snapshot = take_snapshot(Plan((lamp,)), catalog)
+    set_state(catalog, "light.plafoniera_soggiorno", "on", brightness=25, hs_color=[30, 80])
+
+    restore = restore_plan(snapshot, catalog)
+
+    # The brightness goes back; the color was not this command's doing.
+    assert restore.plan is not None
+    assert restore.lost == ()

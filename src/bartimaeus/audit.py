@@ -55,6 +55,31 @@ class AuditLog:
                     yield entry
 
 
+# Parameters whose value is a secret (an alarm or lock code): never written.
+SECRET_PARAMETERS = frozenset({"code", "pin", "password", "passcode"})
+_MASK = "***"
+
+
+def _secrets(turn: Turn | None) -> list[str]:
+    """The secret values in the turn's plan, longest first (see `_mask`)."""
+    if turn is None or turn.plan is None:
+        return []
+    values = {
+        str(value)
+        for action in turn.plan.actions
+        for name, value in action.data.items()
+        if name in SECRET_PARAMETERS and str(value)
+    }
+    return sorted(values, key=len, reverse=True)
+
+
+def _mask(text: str, secrets: list[str]) -> str:
+    """The text with the secrets hidden: a code said aloud stays out of the log too."""
+    for secret in secrets:
+        text = text.replace(secret, _MASK)
+    return text
+
+
 def turn_entry(
     session: Session,
     text: str,
@@ -65,7 +90,13 @@ def turn_entry(
     model: str | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
-    """The audit log line for a sentence; `turn` is None if the sentence ended in an error."""
+    """The audit log line for a sentence; `turn` is None if the sentence ended in an error.
+
+    Secret parameters (`SECRET_PARAMETERS`) are masked, in the plan and
+    wherever their value appears in the text.
+    """
+    secrets = _secrets(turn)
+    text = _mask(text, secrets)
     entry: dict[str, Any] = {
         "time": at.isoformat(timespec="seconds"),
         "session": session.id,
@@ -80,7 +111,7 @@ def turn_entry(
         return entry
     entry["kind"] = turn.kind
     entry["outcome"] = turn.outcome
-    entry["speech"] = turn.speech
+    entry["speech"] = _mask(turn.speech, secrets)
     if turn.plan is not None:
         entry["plan"] = {
             "source": turn.plan.source,
@@ -89,11 +120,14 @@ def turn_entry(
                     "domain": a.domain,
                     "service": a.service,
                     "entity_ids": list(a.entity_ids),
-                    "data": dict(a.data),
+                    "data": {
+                        name: _MASK if name in SECRET_PARAMETERS else value
+                        for name, value in a.data.items()
+                    },
                 }
                 for a in turn.plan.actions
             ],
-            "assumptions": list(turn.plan.assumptions),
+            "assumptions": [_mask(item, secrets) for item in turn.plan.assumptions],
         }
     if turn.decision is not None:
         entry["policy"] = {
@@ -115,6 +149,15 @@ def turn_entry(
                     "status": r.status,
                 }
                 for r in turn.report.results
+            ],
+            # Action by action, in order: what HA answered and what was seen.
+            "steps": [
+                {
+                    "service": f"{step.action.domain}.{step.action.service}",
+                    "statuses": dict(step.statuses),
+                    "error": step.error,
+                }
+                for step in turn.report.steps
             ],
         }
     if turn.fast_lane is not None:

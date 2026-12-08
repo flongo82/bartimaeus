@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 from bartimaeus.agent import AgentReply, Conversation
-from bartimaeus.dialog import Brain, Session, parse_yes_no
-from bartimaeus.execution import DryRunExecutor
+from bartimaeus.dialog import Brain, Session, is_doubt, parse_yes_no
+from bartimaeus.execution import DryRunExecutor, EntityResult, ExecutionReport, Status
 from bartimaeus.ha.catalog import Catalog, build_catalog
 from bartimaeus.languages import Language, get_language
 from bartimaeus.plan import Action, Plan
@@ -166,6 +166,46 @@ async def test_anything_else_cancels_and_becomes_a_new_request(
     assert executor.executed == []
     assert agent.heard[-1] == "sì ma solo a metà"
     assert session.pending is None
+
+
+@pytest.mark.parametrize("doubt", ["Sicuro?", "Sei sicuro?", "sicuro", "Come?", "puoi ripetere?"])
+async def test_a_doubt_runs_nothing_and_asks_again(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, doubt: str
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    turn = await brain.handle(session, doubt)
+
+    assert executor.executed == []
+    assert turn.speech == (
+        "Non ho ancora fatto niente. Chiudo Tapparella cucina. Confermi? Rispondi sì o no."
+    )
+    assert turn.awaiting_reply
+    assert (turn.kind, turn.outcome) == ("confirmation", "confirm")
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+
+    # The plan is still on hold: an unequivocal yes runs it.
+    turn = await brain.handle(session, "sì, confermo")
+    assert turn.executed
+    assert executor.executed == [CLOSE_KITCHEN]
+
+
+async def test_a_doubt_after_expiry_runs_nothing(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    clock.now = 31
+    turn = await brain.handle(session, "Sicuro?")
+
+    assert turn.speech == "La richiesta è scaduta, quindi non ho fatto niente. Se vuoi, ripetila."
+    assert executor.executed == []
+    assert session.pending is None
+    assert agent.heard == ["chiudi la tapparella della cucina"]
 
 
 @pytest.mark.parametrize("answer", ["sì", "no"])
@@ -361,6 +401,13 @@ async def test_quiet_hours_use_the_wall_clock(
         ("accendi la luce", None),
         ("", None),
         ("va benedetto", None),
+        # A question is never an answer: consent must be unequivocal.
+        ("Sicuro?", None),
+        ("sicuro", None),
+        ("Sei sicuro?", None),
+        ("sì?", None),
+        ("no?", None),
+        ("Sì, confermo.", True),
     ],
 )
 def test_parse_yes_no(text: str, expected: bool | None) -> None:
@@ -389,6 +436,10 @@ def test_parse_yes_no(text: str, expected: bool | None) -> None:
         ("yes no", None),
         ("turn on the light", None),
         ("", None),
+        ("sure", True),
+        ("Sure?", None),
+        ("Are you sure?", None),
+        ("yes?", None),
     ],
 )
 def test_parse_yes_no_in_english(text: str, expected: bool | None) -> None:
@@ -477,3 +528,122 @@ async def test_english_late_answer(
     )
     assert executor.executed == []
     assert agent.heard == ["close the kitchen blind"]
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "expected"),
+    [
+        ("Sicuro?", IT, True),
+        ("sei sicuro, Bartimaeus?", IT, True),
+        ("sicuro che è la cucina?", IT, False),
+        ("Sure?", EN, True),
+        ("Are you sure?", EN, True),
+        ("sure you got the right one?", EN, False),
+        ("", IT, False),
+    ],
+)
+def test_is_doubt(text: str, language: Language, expected: bool) -> None:
+    assert is_doubt(text, language) is expected
+
+
+async def test_english_doubt_asks_again(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), language=EN)
+    session = Session(role="adult")
+    first = await brain.handle(session, "close the kitchen blind")
+
+    turn = await brain.handle(session, "Sure?")
+
+    assert executor.executed == []
+    assert turn.speech == (
+        "I haven't done anything yet. "
+        + first.speech.removesuffix(" Shall I go ahead?")
+        + " Shall I go ahead? Please answer yes or no."
+    )
+    assert turn.awaiting_reply
+
+
+# --- What is said after running ----------------------------------------------------
+
+
+class ReportingExecutor:
+    """Returns a prepared report, as `HAExecutor` would after talking to HA."""
+
+    dry_run = False
+
+    def __init__(self, *results: tuple[str, str, Status]) -> None:
+        self.report = ExecutionReport(
+            tuple(EntityResult(e, name, status) for e, name, status in results), dry_run=False
+        )
+
+    async def execute(self, plan: Plan) -> ExecutionReport:
+        return self.report
+
+
+TWO_LIGHTS_OFF = Plan(
+    (Action("light", "turn_off", ("light.plafoniera_soggiorno", "light.cucina")),)
+)
+
+
+async def speech_after(
+    catalog: Catalog, clock: Clock, plan: Plan, *results: tuple[str, str, Status]
+) -> tuple[str, str, str]:
+    """Speech, outcome and what the agent is told, for a plan that ran with `results`."""
+    relaxed = replace(load_policy(), always_confirm=False)
+    brain = Brain(
+        StubAgent(AgentReply(plan=plan)),  # type: ignore[arg-type]
+        lambda: catalog,
+        relaxed,
+        ReportingExecutor(*results),  # type: ignore[arg-type]
+        language=IT,
+        clock=clock,
+    )
+    session = Session(role="adult")
+    turn = await brain.handle(session, "...")
+    return turn.speech, turn.outcome, outcome(session)
+
+
+async def test_unverified_is_not_said_done(catalog: Catalog, clock: Clock) -> None:
+    speech, result, told = await speech_after(
+        catalog, clock, LIGHT_ON, ("light.cucina", "Luce cucina", Status.UNVERIFIED)
+    )
+    assert speech == (
+        "Ho mandato il comando a Luce cucina, ma non ho potuto verificare che abbia funzionato."
+    )
+    assert result == "executed"
+    assert told == "Executed. Sent, but the effect cannot be verified: Luce cucina."
+
+
+async def test_already_as_requested_is_not_said_done(catalog: Catalog, clock: Clock) -> None:
+    speech, _, told = await speech_after(
+        catalog, clock, LIGHT_ON, ("light.cucina", "Luce cucina", Status.ALREADY)
+    )
+    assert speech == "Luce cucina era già come chiedevi."
+    assert told == "Executed. Already as requested, so nothing changed: Luce cucina."
+
+
+async def test_done_names_only_what_changed(catalog: Catalog, clock: Clock) -> None:
+    speech, _, _ = await speech_after(
+        catalog,
+        clock,
+        TWO_LIGHTS_OFF,
+        ("light.plafoniera_soggiorno", "Plafoniera soggiorno", Status.DONE),
+        ("light.cucina", "Luce cucina", Status.ALREADY),
+    )
+    assert speech == "Fatto: ho spento Plafoniera soggiorno. Luce cucina era già come chiedevi."
+
+
+async def test_a_partial_plan_has_its_own_outcome(catalog: Catalog, clock: Clock) -> None:
+    speech, result, told = await speech_after(
+        catalog,
+        clock,
+        TWO_LIGHTS_OFF,
+        ("light.plafoniera_soggiorno", "Plafoniera soggiorno", Status.DONE),
+        ("light.cucina", "Luce cucina", Status.NO_RESPONSE),
+    )
+    assert speech == (
+        "C'è un problema: Luce cucina non ha risposto. Il resto l'ho fatto: Plafoniera soggiorno."
+    )
+    assert result == "partial"
+    assert told == "Partly executed: Luce cucina non ha risposto."

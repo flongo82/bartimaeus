@@ -139,9 +139,29 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
     for position, phrase in ((80, "all'80%"), (8, "all'8%"), (0, "allo 0%"), (100, "al 100%")):
         action = Action("cover", "set_cover_position", covers[:1], {"position": position})
         assert describe_plan(plan(action), catalog, IT) == f"Porto Tapparella soggiorno {phrase}"
+    # A proposal names every device: the garage door must not hide among "2 more".
     assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog, IT) == (
-        "Apro Tapparella soggiorno, Tapparella cucina, Tapparella camera e altre 2"
+        "Apro Tapparella soggiorno, Tapparella cucina, Tapparella camera, "
+        "Tapparella cameretta e Basculante garage"
     )
+    # What was done can be summed up.
+    assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog, IT, done=True) == (
+        "Ho aperto Tapparella soggiorno, Tapparella cucina, Tapparella camera e altre 2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "mode"),
+    [
+        ("alarm_arm_home", "casa"),
+        ("alarm_arm_away", "fuori casa"),
+        ("alarm_arm_night", "notte"),
+        ("alarm_arm_vacation", "vacanza"),
+    ],
+)
+def test_the_alarm_mode_is_said(catalog: Catalog, service: str, mode: str) -> None:
+    sentence = IT.describe_action("alarm_control_panel", service, ["Allarme"], {})
+    assert sentence.endswith(f"Allarme in modalità {mode}")
 
 
 def test_describe_plan_says_every_parameter(catalog: Catalog) -> None:

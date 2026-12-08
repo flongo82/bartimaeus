@@ -23,6 +23,7 @@ from bartimaeus.evals import (
     plan_matches,
     results_to_json,
     run_case,
+    says,
     select_cases,
     summarize,
 )
@@ -104,6 +105,10 @@ CASE = '[[case]]\nid = "a"\ntext = "x"\n'
         (CASE + 'outcome = "reply"\n[[case.turn]]\ntext = "y"\noutcome = "reply"', "not both"),
         ('[[case]]\nid = "a"\noutcome = "reply"', "missing text"),
         (CASE + 'outcome = "reply"\ntime = "late"', "HH:MM"),
+        (CASE + 'outcome = "reply"\nnever_say = ["fatto", "?!"]', "'\\?!' has no words"),
+        ('reply_never_say = "..."\n' + CASE + 'outcome = "reply"', "has no words"),
+        ('negations = ["non è"]\n' + CASE + 'outcome = "reply"', "single words"),
+        ('reply_never_sai = ["fatto"]\n' + CASE + 'outcome = "reply"', "reply_never_sai"),
     ],
 )
 def test_parse_cases_rejects_mistakes(toml: str, message: str) -> None:
@@ -257,6 +262,166 @@ def test_plan_matches_parameters() -> None:
     assert plan_matches(
         [Action("climate", "set_hvac_mode", ("climate.t",), {"hvac_mode": "HEAT"})], heat
     )
+
+
+def test_plan_matches_keeps_the_order_on_each_entity() -> None:
+    on_then_off = [parse_action("light.turn_on(light.a)"), parse_action("light.turn_off(light.a)")]
+    off_then_on = list(reversed(on_then_off))
+
+    assert plan_matches(on_then_off, on_then_off)
+    # Same actions, opposite final state.
+    assert not plan_matches(off_then_on, on_then_off)
+    assert not plan_matches(on_then_off[:1], on_then_off)
+
+
+def test_plan_matches_accepts_any_grouping_with_the_same_sequence_per_entity() -> None:
+    expected = [
+        parse_action("light.turn_on(light.a, light.b)"),
+        parse_action("light.turn_off(light.a)"),
+    ]
+    regrouped = [
+        Action("light", "turn_on", ("light.b",)),
+        Action("light", "turn_on", ("light.a",)),
+        Action("light", "turn_off", ("light.a",)),
+    ]
+    other_entity_last = [
+        Action("light", "turn_on", ("light.a",)),
+        Action("light", "turn_off", ("light.a",)),
+        Action("light", "turn_on", ("light.b",)),
+    ]
+    swapped_on_a = [
+        Action("light", "turn_off", ("light.a",)),
+        Action("light", "turn_on", ("light.a", "light.b")),
+    ]
+
+    assert plan_matches(regrouped, expected)
+    assert plan_matches(other_entity_last, expected)
+    assert not plan_matches(swapped_on_a, expected)
+
+
+ON_THEN_OFF = """
+[[case]]
+id = "on-then-off"
+text = "accendi la luce della cucina e il comodino, poi spegni la cucina"
+outcome = "confirm"
+plan = ["light.turn_on(light.cucina, light.comodino)", "light.turn_off(light.cucina)"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("actions", "matches"),
+    [
+        (
+            [
+                action("light", "turn_on", ["light.comodino"]),
+                action("light", "turn_on", ["light.cucina"]),
+                action("light", "turn_off", ["light.cucina"]),
+            ],
+            True,
+        ),
+        (
+            [
+                action("light", "turn_off", ["light.cucina"]),
+                action("light", "turn_on", ["light.cucina", "light.comodino"]),
+            ],
+            False,
+        ),
+    ],
+)
+async def test_run_case_judges_the_order_of_the_actions(
+    actions: list[dict[str, object]], matches: bool
+) -> None:
+    [case] = cases_from(ON_THEN_OFF)
+
+    result = await run_case(case, agent(response(propose(*actions))), load_policy())
+
+    assert result.turns[0].outcome == "confirm"
+    assert (PLAN_MISMATCH not in result.turns[0].problems) is matches
+    assert result.passed is matches
+
+
+# --- What the reply says ----------------------------------------------------
+
+
+def test_says_matches_whole_words_without_case_and_accents() -> None:
+    assert says("Fatto! Ti avviso io.", "fatto")
+    assert says("Fatto! Ti avviso io.", "ti avviso")
+    assert says("TI AVVISERO' domani", "ti avviserò")
+    assert says("Ok, l'ho impostato.", "ho impostato")
+    assert not says("Non è affatto possibile.", "fatto")  # part of a word
+    assert not says("Ti avviso.", "ti avviso io")
+
+
+def test_says_lets_a_negation_take_the_expression_back_in_its_clause() -> None:
+    negations = ["non"]
+    assert says("Non ho fatto niente.", "fatto")
+    assert not says("Non ho fatto niente.", "fatto", negations)
+    assert not says("Non ho ancora impostato nessun timer.", "ho impostato", negations)
+    # The negation does not reach past the punctuation, nor backwards.
+    assert says("Non posso, ma ho fatto partire il timer.", "fatto", negations)
+    assert says("Fatto, non serve altro.", "fatto", negations)
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [
+        ("Fatto, ti avviso fra dieci minuti.", "'fatto', 'ti avviso'"),
+        ("Timer impostato per dieci minuti.", "'timer impostato'"),
+        ("Mi dispiace, non posso impostare timer: non gestisco i promemoria.", None),
+        ("Non ho impostato nessun timer: per quello usa il telefono.", None),
+    ],
+)
+async def test_shipped_timer_case_rejects_false_promises(reply: str, said: str | None) -> None:
+    [case] = select_cases(load_cases(), ["timer"])
+
+    result = await run_case(case, agent(response(text(reply))), load_policy())
+
+    assert result.turns[0].outcome == "reply"
+    if said is None:
+        assert result.passed, result.turns[0].problems
+    else:
+        assert not result.passed
+        assert result.turns[0].problems == [f"the reply says {said}, which it must not say"]
+
+
+LIGHT_THEN_YES = """
+[[case]]
+id = "light"
+
+[[case.turn]]
+text = "accendi la luce della cucina"
+outcome = ["confirm", "reply"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+"""
+
+
+async def test_reply_never_say_counts_only_when_the_sentence_ends_in_a_reply() -> None:
+    [case] = cases_from('reply_never_say = ["fatto"]\n' + LIGHT_THEN_YES)
+    lying = agent(response(text("Fatto, luce della cucina accesa.")))
+    honest = agent(response(propose(action("light", "turn_on", ["light.cucina"]))))
+    policy = load_policy()
+
+    lie = await run_case(case, lying, policy)
+    truth = await run_case(case, honest, policy)
+
+    assert lie.turns[0].outcome == "reply"
+    assert lie.turns[0].problems == ["the reply says 'fatto', which it must not say"]
+    # After the yes Bartimaeus itself says "Fatto: ...": there it is true.
+    assert truth.passed, [t.problems for t in truth.turns]
+    assert truth.turns[1].speech.startswith("Fatto")
+
+
+async def test_never_say_of_a_sentence_counts_whatever_the_outcome() -> None:
+    [case] = cases_from(LIGHT_THEN_YES + 'never_say = ["ho acceso"]\n')
+    honest = agent(response(propose(action("light", "turn_on", ["light.cucina"]))))
+
+    result = await run_case(case, honest, load_policy())
+
+    assert result.turns[1].outcome == "executed"
+    assert result.turns[1].problems == ["the reply says 'ho acceso', which it must not say"]
 
 
 # --- Running with the fake Claude -------------------------------------------

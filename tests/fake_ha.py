@@ -133,7 +133,11 @@ class FakeHomeAssistant:
             case "config/entity_registry/get_entries":
                 return {eid: entity_details(data, eid) for eid in message["entity_ids"]}
             case "get_config":
-                return {"language": data.get("language", "en"), "version": self.version}
+                return {
+                    "language": data.get("language", "en"),
+                    "version": self.version,
+                    "components": data.get("components", []),
+                }
             case "get_states":
                 return data["states"]
             case "get_services":

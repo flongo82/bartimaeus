@@ -456,3 +456,27 @@ async def test_log_survives_odd_lines(tmp_path: Path, capsys: pytest.CaptureFixt
 
     assert await cli._log(Settings(audit_path=path), argparse.Namespace(last=5)) == 0
     assert "«old»" in capsys.readouterr().out
+
+
+async def test_the_terminal_second_factor_is_only_for_the_sandbox(
+    fake_ha: FakeHomeAssistant,
+) -> None:
+    # The fake HA is on this computer, but it has no Demo integration.
+    args = chat_args(sample_house=False, execute=True, terminal_second_factor=True)
+
+    with pytest.raises(ConfigError, match="only for the sandbox"):
+        await cli._chat(settings_for(fake_ha), args, client=FakeClaude(), read_line=scripted(["y"]))
+    assert fake_ha.commands("call_service") == []
+
+
+async def test_the_terminal_second_factor_works_on_the_sandbox(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.data["components"] = ["demo", "light", "cover"]
+    args = chat_args(sample_house=False, execute=True, terminal_second_factor=True)
+
+    await cli._chat(
+        settings_for(fake_ha), args, client=FakeClaude(), read_line=scripted(["y", "/quit"])
+    )
+
+    assert "Red actions are denied" not in capsys.readouterr().out
