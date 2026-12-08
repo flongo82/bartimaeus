@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bartimaeus",
+        "description": "L'indirizzo su cui ascolta `bartimaeus serve` e il segreto con cui è stato avviato (BARTIMAEUS_SECRET).",
+        "data": {
+          "url": "Indirizzo",
+          "secret": "Segreto"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Bartimaeus ha rifiutato il segreto",
+        "description": "Inserisci il segreto che `bartimaeus serve` usa adesso (BARTIMAEUS_SECRET).",
+        "data": {
+          "secret": "Segreto"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Bartimaeus non risponde a questo indirizzo. `bartimaeus serve` è avviato?",
+      "invalid_auth": "Bartimaeus ha rifiutato il segreto.",
+      "invalid_url": "Scrivi l'indirizzo nella forma http://host:porta.",
+      "not_bartimaeus": "A questo indirizzo risponde qualcosa, ma non è Bartimaeus."
+    },
+    "abort": {
+      "already_configured": "Bartimaeus è già configurato.",
+      "single_instance_allowed": "Bartimaeus è già configurato.",
+      "reauth_successful": "Il nuovo segreto funziona."
+    }
+  }
+}

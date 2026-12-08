@@ -97,3 +97,10 @@ denied_domains = ["lock", "alarm_control_panel"]
 
 [roles.guest]
 max_risk = "green"
+
+[users]
+# Who speaks through Home Assistant (`bartimaeus serve`), by HA user ID:
+# Settings > People > Users, with advanced mode on, or Bartimaeus's log the
+# first time an unknown user speaks. Whoever is not listed gets default_role,
+# and so do voice satellites, which speak for no user.
+# "0123456789abcdef0123456789abcdef" = "adult"

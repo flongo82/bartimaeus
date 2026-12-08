@@ -54,9 +54,11 @@ from bartimaeus.ha.loader import (
     load_catalog,
     sample_house,
 )
-from bartimaeus.languages import UnsupportedLanguage, get_language, resolve_language
+from bartimaeus.languages import Language, UnsupportedLanguage, get_language, resolve_language
 from bartimaeus.plan import Plan
 from bartimaeus.policy import PolicyConfigError, Risk, load_policy
+from bartimaeus.server import DEFAULT_PORT, Service
+from bartimaeus.server import start as start_server
 
 ReadLine = Callable[[str], Awaitable[str]]
 
@@ -122,6 +124,37 @@ def main(argv: list[str] | None = None) -> int:
         help="how long to wait for the yes or no before cancelling (default: 120; "
         "by voice it will be 30)",
     )
+    serve = commands.add_parser(
+        "serve",
+        parents=[source],
+        help="answer Home Assistant's Bartimaeus integration over HTTP (dry run, unless --execute)",
+    )
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address to listen on (default: 127.0.0.1, only this computer)",
+    )
+    serve.add_argument(
+        "--port", type=_port, default=DEFAULT_PORT, help=f"port (default: {DEFAULT_PORT})"
+    )
+    serve.add_argument(
+        "--execute",
+        action="store_true",
+        help="really run confirmed actions on Home Assistant (red ones are denied: "
+        "there is no second factor yet)",
+    )
+    serve.add_argument(
+        "--no-fast-lane",
+        action="store_true",
+        help="send every sentence to the agent, without trying Home Assistant's recognizer first",
+    )
+    serve.add_argument(
+        "--confirm-timeout",
+        type=float,
+        default=30.0,
+        metavar="SECONDS",
+        help="how long to wait for the yes or no before cancelling (default: 30)",
+    )
     log = commands.add_parser("log", help="show the last lines of the audit log")
     log.add_argument(
         "-n",
@@ -174,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         "watch": _watch,
         "verify": _verify,
         "chat": _chat,
+        "serve": _serve,
         "log": _log,
         "evals": _evals,
     }
@@ -377,6 +411,102 @@ async def _chat(
     return 0
 
 
+async def _serve(
+    settings: Settings,
+    args: argparse.Namespace,
+    *,
+    client: Any = None,
+    until: Callable[[str], Awaitable[Any]] | None = None,
+) -> int:
+    """Serve Home Assistant until Ctrl+C, or until the connection with it closes.
+
+    `until` is for the tests: it gets the service's address and, when it
+    returns, the service stops.
+    """
+    secret = settings.require_secret()
+    policy = load_policy(settings.policy_path)
+    if args.execute and args.sample_house:
+        raise ConfigError(
+            "--execute is for Home Assistant: with the sample house, confirmed actions "
+            "are already simulated"
+        )
+    own_client = client is None
+    if own_client:
+        client = _claude_client()
+    audit = AuditLog(settings.audit_path) if settings.audit_path else None
+
+    try:
+        async with _catalog_source(settings, args) as (get_catalog, origin, ha, house_language):
+            language = resolve_language(settings.language, house_language)
+            executor: Executor
+            if args.execute:
+                executor = HAExecutor(ha, get_catalog)
+            elif args.sample_house:
+                executor = SimulatedExecutor(get_catalog)
+            else:
+                executor = DryRunExecutor(get_catalog)
+            fast_lane = ha is not None and not args.no_fast_lane
+
+            def brain_for(lang: Language) -> Brain:
+                return Brain(
+                    Agent(client, lang, model=settings.model, effort=settings.effort),
+                    get_catalog,
+                    policy,
+                    executor,
+                    language=lang,
+                    # No second factor yet: red actions are denied.
+                    second_factor=None,
+                    confirm_timeout=args.confirm_timeout,
+                    audit=audit,
+                    fast_lane=FastLane(ha, lang) if fast_lane and ha is not None else None,
+                )
+
+            service = Service(brain_for, policy, language, dry_run=executor.dry_run)
+            try:
+                runner = await start_server(service, secret, args.host, args.port)
+            except OSError as err:
+                raise ConfigError(
+                    f"Cannot listen on {args.host}:{args.port}: {err.strerror or err}"
+                ) from None
+            try:
+                host, port = runner.addresses[0][:2]
+                address = f"http://{f'[{host}]' if ':' in host else host}:{port}"
+                mode = (
+                    "Bartimaeus: confirmed actions really run."
+                    if args.execute
+                    else "Bartimaeus, dry run: no action really runs."
+                )
+                users = len(policy.users)
+                print(
+                    f"{mode} Red actions are denied: there is no second factor yet.\n"
+                    f"{origin}, model {settings.model} (effort {settings.effort}), "
+                    f"language {language.name} unless Assist asks for another.\n"
+                    f"Roles: {users} Home Assistant user{'s' if users != 1 else ''} in the "
+                    f"policy, everyone else {policy.default_role}.\n"
+                    + (f"Audit log: {settings.audit_path}\n" if audit else "")
+                    + f"Listening on {address} for Home Assistant (Ctrl+C to quit)."
+                )
+                if args.host not in _LOCAL_HOSTS:
+                    print(
+                        "WARNING: listening beyond this computer, and the secret travels "
+                        "unencrypted: only on a network you trust."
+                    )
+                if until is not None:
+                    await until(address)
+                elif ha is not None:
+                    await ha.wait_closed()
+                    print("Connection with Home Assistant closed.", file=sys.stderr)
+                    return 1
+                else:
+                    await asyncio.Event().wait()
+            finally:
+                await runner.cleanup()
+    finally:
+        if own_client:
+            await client.close()
+    return 0
+
+
 async def _evals(
     settings: Settings,
     args: argparse.Namespace,
@@ -540,6 +670,13 @@ def _summary_report(summary: Summary, *, cases: int) -> str:
 
 def _dollars(amount: float) -> str:
     return f"${amount:.4f}" if amount < 0.1 else f"${amount:.2f}"
+
+
+def _port(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError("must be between 1 and 65535")
+    return value
 
 
 def _positive_int(text: str) -> int:

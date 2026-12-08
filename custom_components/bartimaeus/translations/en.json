@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bartimaeus",
+        "description": "Where `bartimaeus serve` listens, and the secret it was started with (BARTIMAEUS_SECRET).",
+        "data": {
+          "url": "Address",
+          "secret": "Secret"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Bartimaeus refused the secret",
+        "description": "Enter the secret `bartimaeus serve` uses now (BARTIMAEUS_SECRET).",
+        "data": {
+          "secret": "Secret"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Bartimaeus does not answer at this address. Is `bartimaeus serve` running?",
+      "invalid_auth": "Bartimaeus refused the secret.",
+      "invalid_url": "Write the address as http://host:port.",
+      "not_bartimaeus": "Something answers at this address, but it is not Bartimaeus."
+    },
+    "abort": {
+      "already_configured": "Bartimaeus is already configured.",
+      "single_instance_allowed": "Bartimaeus is already configured.",
+      "reauth_successful": "The new secret works."
+    }
+  }
+}

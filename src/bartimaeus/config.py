@@ -34,6 +34,8 @@ class Settings:
     audit_path: Path | None = None
     # The language Bartimaeus speaks; None to use the house's.
     language: str | None = None
+    # Shared with Home Assistant's custom component, for `bartimaeus serve`.
+    secret: str | None = None
 
     @property
     def ha_websocket_url(self) -> str:
@@ -48,6 +50,20 @@ class Settings:
                 "(or use --sample-house)."
             )
         return cast(str, self.ha_url), cast(str, self.ha_token)
+
+    def require_secret(self) -> str:
+        """The secret Home Assistant's component must send, or an error that explains it."""
+        if not self.secret:
+            raise ConfigError(
+                "BARTIMAEUS_SECRET missing: put a long random string in the .env file, the "
+                "same one you give the Bartimaeus integration in Home Assistant. To make one: "
+                "python3 -c 'import secrets; print(secrets.token_urlsafe(32))'"
+            )
+        return self.secret
+
+
+# Shorter than this, a secret could be guessed by trying.
+MIN_SECRET_LENGTH = 24
 
 
 def websocket_url(ha_url: str) -> str:
@@ -113,6 +129,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             get_language(language)
         except UnsupportedLanguage as err:
             raise ConfigError(f"BARTIMAEUS_LANGUAGE: {err}") from None
+    secret = env.get("BARTIMAEUS_SECRET", "").strip() or None
+    if secret is not None and len(secret) < MIN_SECRET_LENGTH:
+        raise ConfigError(
+            f"BARTIMAEUS_SECRET is too short: it needs at least {MIN_SECRET_LENGTH} characters"
+        )
     audit = env.get("BARTIMAEUS_AUDIT_LOG", "").strip()
     if audit.lower() in ("no", "off"):
         audit_path = None
@@ -134,4 +155,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         policy_path=Path(policy) if policy else None,
         audit_path=audit_path,
         language=language,
+        secret=secret,
     )

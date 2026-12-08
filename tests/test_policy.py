@@ -438,3 +438,22 @@ def test_reasons_are_grouped_by_rule(catalog: Catalog, policy: PolicyConfig) -> 
         "dominio cover",
         "coinvolge 4 dispositivi",
     )
+
+
+def test_home_assistant_users_get_their_role() -> None:
+    data = tomllib.loads(default_policy_text())
+    assert parse_policy(data).users == {}
+    data["users"] = {"0123abcd": "adult", "4567ef": "teen"}
+    policy = parse_policy(data)
+    assert policy.user_role("0123abcd").name == "adult"
+    assert policy.user_role("4567ef").name == "teen"
+    # Unknown, or nobody (a voice satellite): the default role.
+    assert policy.user_role("stranger").name == "guest"
+    assert policy.user_role(None).name == "guest"
+
+
+def test_a_user_with_an_undefined_role_is_an_error() -> None:
+    data = tomllib.loads(default_policy_text())
+    data["users"] = {"0123abcd": "owner"}
+    with pytest.raises(PolicyConfigError, match=r"users\.0123abcd: the role 'owner'"):
+        parse_policy(data)

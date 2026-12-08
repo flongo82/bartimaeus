@@ -201,6 +201,8 @@ class English(Language):
     already_restored = "Everything is already as it was."
     refusal = "Sorry, I can't help with that request."
     gave_up = "I couldn't work out what to do. Could you say it another way?"
+    unavailable = "Sorry, I can't answer right now. Please try again in a moment."
+    dry_run = "This was only a trial run: nothing really happened."
 
     access_words = MappingProxyType(
         {

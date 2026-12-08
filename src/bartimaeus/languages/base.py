@@ -93,6 +93,8 @@ class Language(ABC):
     already_restored: ClassVar[str]
     refusal: ClassVar[str]  # the model refused the request
     gave_up: ClassVar[str]  # the agent ran out of rounds or said nothing
+    unavailable: ClassVar[str]  # an error: no reply can be given (Claude or HA unreachable)
+    dry_run: ClassVar[str]  # after "done" when nothing really ran (`serve` without --execute)
 
     # --- Vocabulary for `bartimaeus verify` ------------------------------------------
     # Head words of names that suggest access to the house or a sensitive

@@ -99,6 +99,8 @@ class PolicyConfig:
     quiet_hours: QuietHours | None = None
     roles: Mapping[str, Role] = field(default_factory=dict)
     default_role: str = "guest"
+    # Home Assistant user ID -> role name, for requests that come through HA.
+    users: Mapping[str, str] = field(default_factory=dict)
     always_confirm: bool = True
     max_entities_without_confirm: int = 3
     # Past this number of entities the command is denied.
@@ -111,6 +113,10 @@ class PolicyConfig:
         if name is not None and name in self.roles:
             return self.roles[name]
         return self.roles[self.default_role]
+
+    def user_role(self, user_id: str | None) -> Role:
+        """The role of a Home Assistant user ([users]); the default one if unknown."""
+        return self.role(self.users.get(user_id) if user_id else None)
 
 
 @dataclass(frozen=True)
@@ -286,6 +292,10 @@ def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
     default_role = data.get("default_role", "guest")
     if default_role not in roles:
         raise PolicyConfigError(f"The default role {default_role!r} is not defined in [roles]")
+    users = data.get("users", {})
+    for user_id, role in users.items():
+        if role not in roles:
+            raise PolicyConfigError(f"users.{user_id}: the role {role!r} is not defined in [roles]")
     limits: dict[str, tuple[float, float]] = {}
     for key, value in data.get("limits", {}).items():
         if not (isinstance(value, list) and len(value) == 2 and value[0] <= value[1]):
@@ -299,6 +309,7 @@ def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
         quiet_hours=_quiet_hours(data.get("quiet_hours")),
         roles=roles,
         default_role=default_role,
+        users=dict(users),
         always_confirm=bool(data.get("always_confirm", True)),
         max_entities_without_confirm=int(data.get("max_entities_without_confirm", 3)),
         max_entities=int(data.get("max_entities_per_command", 30)),

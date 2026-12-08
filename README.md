@@ -16,6 +16,7 @@ Agentic voice assistant for Home Assistant: you call it by name, talk to it in t
 - **House check.** `bartimaeus verify` reports what to fix in HA so that Bartimaeus understands well and the policy recognizes the sensitive devices.
 - **Audit log.** Every sentence ends up in a local JSONL file: who, what, plan, policy decision, outcome, and the state of the devices before and after.
 - **Terminal chat.** In dry-run mode it shows what Bartimaeus would do without running anything; with `--execute` it really acts.
+- **Home Assistant integration.** Bartimaeus can be the conversation agent of an Assist pipeline: typed in the HA app, or spoken to any Assist client and turned into text by Home Assistant (see [Home Assistant integration](#home-assistant-integration)).
 - **Two languages.** Italian and English; Bartimaeus speaks the language set in Home Assistant (see [Languages](#languages)).
 - **Eval set.** Over 100 cases in Italian, including ambiguous, dangerous or nonsensical sentences, attempts to get around the rules, different roles and multi-turn conversations. It measures a model's correctness, latency and cost.
 
@@ -40,11 +41,12 @@ For the chat, `ANTHROPIC_API_KEY` is enough. To connect to a real Home Assistant
 .venv/bin/bartimaeus verify                                      # what to fix in HA: names, areas, types
 .venv/bin/bartimaeus chat --execute --details                    # really runs on HA (asks for confirmation at start)
 .venv/bin/bartimaeus log -n 20                                   # the last 20 sentences of the audit log
+.venv/bin/bartimaeus serve                                       # answer Home Assistant's Assist (dry run)
 ```
 
 With `--sample-house`, a sample house included in the project ([`sample_house.json`](src/bartimaeus/data/sample_house.json)) is used instead of Home Assistant. It has two floors, blinds, lights, a thermostat, a lock and a garage door, and its names are Italian. Confirmed actions change its simulated state, so later sentences see the updated house; nothing reaches Home Assistant.
 
-In the chat, `--details` shows the plan, the policy decision with its reasons, the timings, the tokens used and the cost. `/quit` (or `/exit`) quits, `/new` starts the conversation over. A request for confirmation expires after 2 minutes (`--confirm-timeout SECONDS` to change it); by voice it will be 30 seconds. `--role` sets who is speaking (`adult`, `teen`, `guest`; default `adult`) and `--area` the room they speak from.
+In the chat, `--details` shows the plan, the policy decision with its reasons, the timings, the tokens used and the cost. `/quit` (or `/exit`) quits, `/new` starts the conversation over. A request for confirmation expires after 2 minutes (`--confirm-timeout SECONDS` to change it); with `serve`, after 30 seconds. `--role` sets who is speaking (`adult`, `teen`, `guest`; default `adult`) and `--area` the room they speak from.
 
 ### Execution, verification and undo
 
@@ -92,6 +94,48 @@ Codes are never written: a parameter named `code`, `pin`, `password` or `passcod
 ### What leaves the house
 
 The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
+
+Bartimaeus never receives audio: through Home Assistant, speech becomes text in the Assist pipeline. With Whisper on your own computer, as in the sandbox, the audio stays in the house; with a cloud speech service it does not. Between Home Assistant and `bartimaeus serve` there is only text, on this computer unless you move the service elsewhere.
+
+## Home Assistant integration
+
+Bartimaeus can be the conversation agent of an Assist pipeline. Whatever reaches Assist, typed in the app or spoken to a phone or a satellite and turned into text by Home Assistant, goes to Bartimaeus as text, and the reply goes back the same way.
+
+```
+client (HA app, satellite, phone) ─► Home Assistant: Assist pipeline, speech to text
+                                       └─► integration custom_components/bartimaeus
+                                             │ HTTP, with the shared secret
+                                             ▼
+                                     bartimaeus serve: plan, policy, confirmations, audit log
+                                             │ WebSocket, with HA_TOKEN
+                                             ▼
+                                     Home Assistant: catalog, commands, checks
+```
+
+The integration decides nothing. It sends `bartimaeus serve` the sentence, the conversation, the language, the HA user who is speaking, the device and its room, and says what Bartimaeus answers. When a question waits for its answer ("Shall I go ahead?"), it tells Assist to keep listening.
+
+```bash
+.venv/bin/bartimaeus serve              # dry run: nothing really runs, and it says so
+.venv/bin/bartimaeus serve --execute    # confirmed actions really run
+```
+
+To set it up:
+
+1. Put a long random secret in `.env` as `BARTIMAEUS_SECRET` (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`) and start `bartimaeus serve`.
+2. Copy [`custom_components/bartimaeus`](custom_components/bartimaeus) into the `custom_components` folder of Home Assistant's configuration, and restart HA.
+3. Settings → Devices & services → Add integration → Bartimaeus: the address (`http://127.0.0.1:8765` if HA runs on the same computer) and the secret.
+4. Settings → Voice assistants: choose Bartimaeus as the conversation agent of a pipeline.
+
+What keeps it safe:
+
+- `serve` listens on 127.0.0.1 unless `--host` says otherwise, and then it warns that the secret travels unencrypted. Every request needs the secret, compared in constant time; without it there is only a 401.
+- Home Assistant says who is speaking, the policy decides what they may do. The role comes from the `[users]` table of the policy, by HA user ID; whoever is not there gets `default_role` (guest), and so do voice satellites, which speak for no user. The first time an unknown user speaks, the log shows their ID.
+- A conversation belongs to the user, device and language that started it: the same conversation ID from anyone else starts another conversation, so nobody can answer someone else's confirmation. It is forgotten after 10 minutes of silence.
+- There is no second factor yet, so red actions are denied. A confirmation expires after 30 seconds (`--confirm-timeout`).
+- The text of a sentence does not go into the service's log, which may be read by more people: it is in the audit log, with the codes masked.
+- If Bartimaeus does not answer, the integration says so; if it refuses the secret, Home Assistant asks for the new one.
+
+Bartimaeus answers in the pipeline's language if it speaks it (Italian, English), otherwise in its own. The integration is tried on the sandbox HA, below; it has no automatic tests, because the project's tests do not install Home Assistant.
 
 ## Languages
 
@@ -153,7 +197,11 @@ It is the right place to try real execution, with fake devices that react like r
 BARTIMAEUS_ENV=.env.sandbox BARTIMAEUS_MODEL=claude-haiku-5-5 .venv/bin/bartimaeus chat --execute --terminal-second-factor --details
 ```
 
-The other commands are `stop`, `status`, `log`, `show` and `remove`; `remove --data` also deletes data, users and tokens. The service does not start by itself at boot. HA's data lives in `~/.local/share/bartimaeus/sandbox` (`BARTIMAEUS_SANDBOX_DATA` to change it), outside the repository.
+`install` also copies Bartimaeus's integration into HA's data folder: after a change to it, `install`, `stop`, `start`. From inside the container, ports 8765 and 10300 of 127.0.0.1 lead to the same ports on this computer, and nothing else does: so in the integration the address is `http://127.0.0.1:8765`. Put `BARTIMAEUS_SECRET` in `.env.sandbox` too, and start the service with `BARTIMAEUS_ENV=.env.sandbox .venv/bin/bartimaeus serve`.
+
+For voice, `install --whisper` also installs Whisper (the Wyoming server of the Home Assistant ecosystem): a second service, `bartimaeus-whisper`, on localhost:10300 only, which starts and stops with HA. The image takes 2.4 GB; at the first start it downloads the model for the language (for Italian, [Fluid Speech Pro](https://huggingface.co/rhasspy/fluid-speech-pro-onnx-int8), about 850 MB, CC BY 4.0) into `~/.local/share/bartimaeus/whisper`, and from then on the audio never leaves this computer. In HA: Settings → Devices & services → Add integration → Wyoming Protocol, host `127.0.0.1`, port `10300`; then a pipeline with Whisper as speech to text.
+
+The other commands are `stop`, `status`, `log` (`log whisper` for Whisper's), `show` and `remove`; `remove --data` also deletes data, users, tokens and models. The service does not start by itself at boot. HA's data lives in `~/.local/share/bartimaeus/sandbox` (`BARTIMAEUS_SANDBOX_DATA` to change it), outside the repository.
 
 ## Eval set
 
@@ -181,7 +229,8 @@ At the end the command sums up:
 The path of a sentence through the code, all under [`src/bartimaeus`](src/bartimaeus):
 
 ```
-cli.py (chat) ─► dialog.py (Brain)
+cli.py (chat)
+server.py (serve, for HA) ─► dialog.py (Brain)
                   ├─ yes / no / undo: fixed phrases of the language pack, no LLM
                   ├─ fast_lane.py: HA's recognizer ─┐
                   ├─ agent.py: Claude, read-only tools ┴─► plan.py: validated against the catalog
@@ -207,9 +256,11 @@ cli.py (chat) ─► dialog.py (Brain)
 | [`verify.py`](src/bartimaeus/verify.py) | `bartimaeus verify`. |
 | [`evals.py`](src/bartimaeus/evals.py) | The eval set, with the cases in [`data/evals.toml`](src/bartimaeus/data/evals.toml). |
 | [`languages/`](src/bartimaeus/languages) | The language packs. |
+| [`server.py`](src/bartimaeus/server.py) | `bartimaeus serve`: the HTTP API for Home Assistant, with secret, roles by HA user and one conversation per speaker. |
 | [`config.py`](src/bartimaeus/config.py), [`cli.py`](src/bartimaeus/cli.py) | Environment variables and terminal commands. |
+| [`custom_components/bartimaeus`](custom_components/bartimaeus) | The Home Assistant integration: a conversation agent that passes sentences to `serve`. |
 
-For a safety review, the places where a mistake costs the most are `policy.py` with `policy.toml`, the confirmations in `dialog.py`, `execution.py`, and the instructions in `agent.py`. The tests replace HA and Claude with [`tests/fake_ha.py`](tests/fake_ha.py) and [`tests/fake_claude.py`](tests/fake_claude.py).
+For a safety review, the places where a mistake costs the most are `policy.py` with `policy.toml`, the confirmations in `dialog.py`, `execution.py`, the instructions in `agent.py`, and `server.py`, which decides who is speaking. The tests replace HA and Claude with [`tests/fake_ha.py`](tests/fake_ha.py) and [`tests/fake_claude.py`](tests/fake_claude.py).
 
 ## Tests
 

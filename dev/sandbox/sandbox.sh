@@ -19,6 +19,17 @@
 #     added them without asking: that is how a real media player got in.
 #     And anyone on the home network could do the onboarding and
 #     become its owner. The sandbox must see only the fake devices.
+#   - From inside the container, 127.0.0.1:8765 and 127.0.0.1:10300 lead
+#     to the same ports on this computer, and nothing else does: there are
+#     `bartimaeus serve` and Whisper. The rest of this computer stays out of
+#     reach.
+#   - Whisper (optional, "install --whisper") turns speech into text for
+#     the Assist pipelines. It is a second service, bartimaeus-whisper, in
+#     its own container, listening on localhost:10300 only. The model is
+#     chosen for the language (Fluid Speech Pro for Italian): the first
+#     start downloads it (about 850 MB) into
+#     ~/.local/share/bartimaeus/whisper. Then the audio never leaves this
+#     computer.
 #   - Right after boot it waits 10 seconds: Podman's first command creates
 #     its pause process (catatonit) and, if systemd reloads its units in the
 #     meantime (the desktop does it at login), the start fails with
@@ -26,13 +37,14 @@
 #     booted.
 #
 # Usage: dev/sandbox/sandbox.sh COMMAND
-#   install         prepare data folder, configuration and service, pull the image (run it again to update)
-#   start           start HA and wait until it answers on http://localhost:8123
-#   stop            stop HA
-#   status          tell whether the service is active and HA answers
-#   log             follow HA's logs (Ctrl+C to quit)
-#   show            print the service file, without changing anything
-#   remove [--data] remove the service; with --data also delete data, users and tokens
+#   install [--whisper] prepare data folder, configuration, Bartimaeus's integration and
+#                       service, pull the image (run it again to update); --whisper adds Whisper
+#   start               start HA (and Whisper) and wait until HA answers on http://localhost:8123
+#   stop                stop HA (and Whisper)
+#   status              tell whether the services are active and answer
+#   log [whisper]       follow HA's logs, or Whisper's (Ctrl+C to quit)
+#   show                print the service files, without changing anything
+#   remove [--data]     remove the services; with --data also delete data, users, tokens and models
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +54,11 @@ URL="http://localhost:8123"
 DATA_DIR="${BARTIMAEUS_SANDBOX_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/sandbox}"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
 UNIT="$UNIT_DIR/$NAME.container"
+WHISPER_NAME="bartimaeus-whisper"
+WHISPER_IMAGE="docker.io/rhasspy/wyoming-whisper:3.11.1"
+WHISPER_DIR="${BARTIMAEUS_WHISPER_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/whisper}"
+WHISPER_UNIT="$UNIT_DIR/$WHISPER_NAME.container"
+WHISPER_PORT=10300
 
 unit_text() {
   # Quadlet wants paths without quotes, and escapes spaces by itself.
@@ -55,7 +72,8 @@ Description=Sandbox Home Assistant for Bartimaeus
 ContainerName=$NAME
 Image=$IMAGE
 # Private network, not the computer's: no discovery of the devices in the house.
-Network=pasta
+# -T: from inside, these ports of 127.0.0.1 lead to this computer's (Bartimaeus, Whisper).
+Network=pasta:-T,8765,-T,$WHISPER_PORT
 PublishPort=127.0.0.1:8123:8123
 Volume=$DATA_DIR:/config
 Timezone=local
@@ -68,6 +86,44 @@ Restart=on-failure
 RestartSec=30
 TimeoutStartSec=300
 EOF
+}
+
+whisper_unit_text() {
+  cat <<EOF
+# Written by Bartimaeus's dev/sandbox/sandbox.sh: run "install --whisper" again
+# to update it, "remove" to remove it.
+[Unit]
+Description=Whisper speech recognition for Bartimaeus's sandbox Home Assistant
+
+[Container]
+ContainerName=$WHISPER_NAME
+Image=$WHISPER_IMAGE
+Network=pasta
+PublishPort=127.0.0.1:$WHISPER_PORT:$WHISPER_PORT
+Volume=$WHISPER_DIR:/data
+# Italian by default: the model for it is downloaded and loaded at start.
+Exec=--language it
+
+[Service]
+ExecStartPre=/bin/sh -c '/usr/bin/pgrep -u %U -x catatonit >/dev/null || /bin/sleep 10'
+Restart=on-failure
+RestartSec=30
+# The first start downloads the model.
+TimeoutStartSec=900
+EOF
+}
+
+whisper_installed() {
+  [ -f "$WHISPER_UNIT" ]
+}
+
+whisper_responding() {
+  # Wyoming is not HTTP: ask it to describe itself. An open port is not enough,
+  # because Podman accepts the connection even before Whisper listens inside.
+  local reply
+  reply="$(timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$WHISPER_PORT \
+    && printf '{\"type\": \"describe\"}\n' >&3 && head -c 200 <&3" 2>/dev/null || true)"
+  [[ "$reply" == *'"info"'* ]]
 }
 
 responding() {
@@ -106,18 +162,39 @@ case "${1:-}" in
       echo "Configuration updated in $DATA_DIR (the previous one is in configuration.yaml.previous)."
       echo "If HA is running, restart it: '$0 stop' and then '$0 start'."
     fi
+    # Bartimaeus's integration (custom_components/bartimaeus): a copy, updated at every install.
+    mkdir -p "$DATA_DIR/custom_components"
+    rm -rf "$DATA_DIR/custom_components/bartimaeus"
+    cp -r "$HERE/../../custom_components/bartimaeus" "$DATA_DIR/custom_components/"
+    find "$DATA_DIR/custom_components/bartimaeus" -name __pycache__ -prune -exec rm -rf {} +
     unit_text > "$UNIT"
     if ! podman image exists "$IMAGE"; then
       echo "Pulling the Home Assistant image (only once, it can take a few minutes)..."
       podman pull "$IMAGE"
     fi
+    if [ "${2:-}" = "--whisper" ]; then
+      mkdir -p "$WHISPER_DIR"
+      whisper_unit_text > "$WHISPER_UNIT"
+      if ! podman image exists "$WHISPER_IMAGE"; then
+        echo "Pulling the Whisper image (about 730 MB, only once)..."
+        podman pull "$WHISPER_IMAGE"
+      fi
+    fi
     systemctl --user daemon-reload
     echo
     echo "Done. The service is called $NAME and does not start by itself at boot."
+    if whisper_installed; then
+      echo "Whisper is installed too ($WHISPER_NAME): it starts and stops with HA."
+    fi
     echo "Start it with: $0 start"
     ;;
   start)
     require_installed
+    if whisper_installed; then
+      # It does not wait for Whisper: the first time, the model takes a while to download.
+      systemctl --user start --no-block "$WHISPER_NAME.service"
+      echo "Starting Whisper in the background (the first time it downloads the model)."
+    fi
     systemctl --user start "$NAME.service"
     echo -n "Starting Home Assistant (the first time it takes a few minutes)"
     for _ in $(seq 1 120); do
@@ -137,6 +214,10 @@ case "${1:-}" in
     require_installed
     systemctl --user stop "$NAME.service"
     echo "Home Assistant stopped."
+    if whisper_installed; then
+      systemctl --user stop "$WHISPER_NAME.service"
+      echo "Whisper stopped."
+    fi
     ;;
   status)
     require_installed
@@ -150,26 +231,44 @@ case "${1:-}" in
       echo "Stopped. Start it with: $0 start"
     fi
     echo "Data: $DATA_DIR"
+    if whisper_installed; then
+      if systemctl --user is-active --quiet "$WHISPER_NAME.service"; then
+        if whisper_responding; then
+          echo "Whisper: active, it answers on localhost:$WHISPER_PORT"
+        else
+          echo "Whisper: active, but it does not answer yet (downloading or loading the model?)."
+        fi
+      else
+        echo "Whisper: stopped."
+      fi
+      echo "Whisper's models: $WHISPER_DIR"
+    fi
     ;;
   log)
     require_installed
-    journalctl --user -u "$NAME.service" -f
+    if [ "${2:-}" = "whisper" ]; then
+      journalctl --user -u "$WHISPER_NAME.service" -f
+    else
+      journalctl --user -u "$NAME.service" -f
+    fi
     ;;
   show)
     unit_text
+    echo
+    whisper_unit_text
     ;;
   remove)
-    systemctl --user stop "$NAME.service" 2>/dev/null || true
-    rm -f "$UNIT"
+    systemctl --user stop "$NAME.service" "$WHISPER_NAME.service" 2>/dev/null || true
+    rm -f "$UNIT" "$WHISPER_UNIT"
     systemctl --user daemon-reload
-    echo "Service $NAME removed."
+    echo "Services $NAME and $WHISPER_NAME removed."
     if [ "${2:-}" = "--data" ]; then
-      rm -rf "$DATA_DIR"
-      echo "Data, users and tokens in $DATA_DIR deleted too."
+      rm -rf "$DATA_DIR" "$WHISPER_DIR"
+      echo "Data, users, tokens and models in $DATA_DIR and $WHISPER_DIR deleted too."
     else
-      echo "The data stays in $DATA_DIR ('--data' deletes it)."
+      echo "The data stays in $DATA_DIR and $WHISPER_DIR ('--data' deletes it)."
     fi
-    echo "The image stays in Podman: 'podman rmi $IMAGE' removes it."
+    echo "The images stay in Podman: 'podman rmi $IMAGE $WHISPER_IMAGE' remove them."
     ;;
   *)
     sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'

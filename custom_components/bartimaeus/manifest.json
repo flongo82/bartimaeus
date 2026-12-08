@@ -1,0 +1,14 @@
+{
+  "domain": "bartimaeus",
+  "name": "Bartimaeus",
+  "codeowners": ["@flongo82"],
+  "config_flow": true,
+  "dependencies": ["conversation"],
+  "documentation": "https://github.com/flongo82/bartimaeus",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/flongo82/bartimaeus/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

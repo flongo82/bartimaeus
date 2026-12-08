@@ -138,3 +138,13 @@ def test_bartimaeus_env_must_name_both_url_and_token(
     os.environ["BARTIMAEUS_ENV"] = ".env.sandbox"
     with pytest.raises(ConfigError, match=f"{missing} missing in .env.sandbox"):
         load_settings()
+
+
+def test_the_secret_for_home_assistant() -> None:
+    assert load_settings({}).secret is None
+    secret = "s" * 24
+    assert load_settings({"BARTIMAEUS_SECRET": f" {secret} "}).secret == secret
+    with pytest.raises(ConfigError, match="BARTIMAEUS_SECRET is too short"):
+        load_settings({"BARTIMAEUS_SECRET": "s" * 23})
+    with pytest.raises(ConfigError, match=r"BARTIMAEUS_SECRET missing.*token_urlsafe"):
+        Settings().require_secret()

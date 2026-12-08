@@ -6,12 +6,15 @@ goes through `main` runs from an empty directory.
 """
 
 import argparse
+import json
+import socket
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import aiohttp
 import pytest
 
 from bartimaeus import cli
@@ -480,3 +483,101 @@ async def test_the_terminal_second_factor_works_on_the_sandbox(
     )
 
     assert "Red actions are denied" not in capsys.readouterr().out
+
+
+# --- bartimaeus serve ---------------------------------------------------------------
+
+SECRET = "a-long-random-secret-for-the-tests-only"
+
+
+def serve_args(**overrides: object) -> argparse.Namespace:
+    values = {
+        "sample_house": True,
+        "host": "127.0.0.1",
+        # Any free port.
+        "port": 0,
+        "execute": False,
+        "no_fast_lane": False,
+        "confirm_timeout": 30.0,
+    }
+    return argparse.Namespace(**(values | overrides))
+
+
+async def post(address: str, body: dict[str, Any], secret: str = SECRET) -> tuple[int, Any]:
+    async with (
+        aiohttp.ClientSession() as http,
+        http.post(
+            f"{address}/api/conversation",
+            json=body,
+            headers={"Authorization": f"Bearer {secret}"},
+        ) as reply,
+    ):
+        return reply.status, await reply.json()
+
+
+async def test_serve_answers_home_assistant(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    claude = FakeClaude(response(text("Ci sono 20 gradi.")))
+    settings = Settings(secret=SECRET, audit_path=tmp_path / "audit.jsonl")
+    replies: list[tuple[int, Any]] = []
+
+    async def until(address: str) -> None:
+        replies.append(await post(address, {"text": "che temperatura c'è?", "user_id": "x"}))
+        replies.append(await post(address, {"text": "ciao"}, secret="wrong"))
+
+    assert await cli._serve(settings, serve_args(), client=claude, until=until) == 0
+
+    [(status, body), refused] = replies
+    assert status == 200
+    assert body["speech"] == "Ci sono 20 gradi."
+    assert (body["outcome"], body["continue_conversation"]) == ("reply", False)
+    assert refused == (401, {"error": "unauthorized"})
+    out = capsys.readouterr().out
+    assert "Bartimaeus, dry run: no action really runs. Red actions are denied" in out
+    assert "Roles: 0 Home Assistant users in the policy, everyone else guest." in out
+    assert "Listening on http://127.0.0.1:" in out
+    [line] = (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["role"] == "guest"
+
+
+async def test_serve_with_home_assistant(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    claude = FakeClaude(response(text("Ciao.")))
+    settings = replace(settings_for(fake_ha), secret=SECRET)
+    replies: list[tuple[int, Any]] = []
+
+    async def until(address: str) -> None:
+        replies.append(await post(address, {"text": "ciao", "language": "it"}))
+
+    args = serve_args(sample_house=False, no_fast_lane=True)
+    assert await cli._serve(settings, args, client=claude, until=until) == 0
+
+    assert replies[0][1]["speech"] == "Ciao."
+    out = capsys.readouterr().out
+    assert f"Home Assistant {fake_ha.version}" in out
+    assert "language Italian unless Assist asks for another" in out
+
+
+async def test_serve_needs_the_secret() -> None:
+    with pytest.raises(ConfigError, match="BARTIMAEUS_SECRET missing"):
+        await cli._serve(Settings(), serve_args(), client=FakeClaude())
+
+
+async def test_serve_execute_is_for_home_assistant() -> None:
+    with pytest.raises(ConfigError, match="--execute is for Home Assistant"):
+        await cli._serve(Settings(secret=SECRET), serve_args(execute=True), client=FakeClaude())
+
+
+async def test_serve_reports_a_busy_port() -> None:
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        with pytest.raises(ConfigError, match=f"Cannot listen on 127.0.0.1:{port}"):
+            await cli._serve(
+                Settings(secret=SECRET, audit_path=None),
+                serve_args(port=port),
+                client=FakeClaude(),
+            )
