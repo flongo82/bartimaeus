@@ -39,7 +39,9 @@ def simulated(catalog: Catalog) -> SimulatedExecutor:
         ("Bartimeus, torna indietro per favore", True),
         ("rimetti com'era", True),
         ("A nulla.", True),  # how Canary writes it
+        ("nulla.", True),  # when the audio starts right on the "a"
         ("non serve a nulla", False),
+        ("non fare nulla", False),
         ("annulla e accendi la luce", False),
         ("annulla la scena buonanotte", False),
         ("chiudi la tapparella", False),

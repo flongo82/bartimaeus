@@ -38,8 +38,11 @@ class Italian(Language):
             # Fluid Speech Pro (Whisper's default for Italian) guesses the
             # language from the audio: a lone "sì" sounds English, the letter C.
             "c": "si",
-            # Canary-1b-v2 splits it.
+            # Canary-1b-v2 splits it...
             "a nulla": "annulla",
+            # ...or, when the audio starts right on the "a" (said straight
+            # after the name), drops it. After "a nulla", in this order.
+            "nulla": "annulla",
         }
     )
     fillers = frozenset("grazie pure dai per favore bartimeus bartimaeus allora beh".split())

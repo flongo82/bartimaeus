@@ -465,6 +465,7 @@ async def test_quiet_hours_use_the_wall_clock(
         ("C?", None),
         ("C no", None),
         ("A nulla.", False),
+        ("nulla.", False),
     ],
 )
 def test_parse_yes_no(text: str, expected: bool | None) -> None:
