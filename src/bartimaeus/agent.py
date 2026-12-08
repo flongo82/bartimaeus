@@ -258,6 +258,16 @@ class Conversation:
         # tool_use rimasti senza risposta: id -> esito da riferire al modello.
         self._pending: dict[str, str] = {}
         self._plan_tool_id: str | None = None
+        self._notes: list[str] = []
+
+    def add_note(self, note: str) -> None:
+        """Un fatto avvenuto senza il modello (es. un annulla), riferito alla frase dopo."""
+        self._notes.append(note)
+
+    def take_notes(self) -> list[dict[str, Any]]:
+        notes = [{"type": "text", "text": f"(Nel frattempo: {note})"} for note in self._notes]
+        self._notes = []
+        return notes
 
     def record_outcome(self, outcome: str) -> None:
         """Esito del piano proposto (eseguito, annullato...), riferito al modello al turno dopo."""
@@ -305,7 +315,7 @@ class Agent:
         started = time.monotonic()
         usage = Usage()
         tools: list[str] = []
-        content = conversation.take_pending_results()
+        content = conversation.take_pending_results() + conversation.take_notes()
         if area:
             content.append({"type": "text", "text": f"(L'utente parla dalla stanza: {area}.)"})
         if states := self._states(catalog):

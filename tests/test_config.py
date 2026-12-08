@@ -47,6 +47,16 @@ def test_load_settings_reads_agent_options() -> None:
     assert settings.policy_path == Path("config/policy.toml")
 
 
+def test_audit_log_location() -> None:
+    assert load_settings({"XDG_STATE_HOME": "/stato"}).audit_path == Path(
+        "/stato/bartimaeus/registro.jsonl"
+    )
+    default = load_settings({}).audit_path
+    assert default == Path.home() / ".local/state/bartimaeus/registro.jsonl"
+    assert load_settings({"BARTIMAEUS_REGISTRO": "~/r.jsonl"}).audit_path == Path.home() / "r.jsonl"
+    assert load_settings({"BARTIMAEUS_REGISTRO": "no"}).audit_path is None
+
+
 def test_home_assistant_is_required_only_when_used() -> None:
     settings = load_settings({"HA_URL": "http://ha:8123"})
     with pytest.raises(ConfigError, match="HA_TOKEN"):

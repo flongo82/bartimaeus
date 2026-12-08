@@ -1,8 +1,9 @@
 import pytest
 
+from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.plan import Action, Plan
-from bartimaeus.simulation import SimulatedExecutor, simulate
+from bartimaeus.simulation import simulate
 
 
 def after(catalog: Catalog, entity_id: str, service: str, **data: object) -> dict[str, object]:

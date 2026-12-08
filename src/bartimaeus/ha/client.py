@@ -128,6 +128,9 @@ class HAClient:
             return await asyncio.wait_for(future, self._command_timeout)
         except TimeoutError as err:
             raise HAError(f"Nessuna risposta da Home Assistant a {command_type!r}") from err
+        except (aiohttp.ClientError, ConnectionError) as err:
+            # La connessione si è chiusa mentre si inviava il comando.
+            raise HAConnectionError(f"Connessione con Home Assistant interrotta: {err}") from err
         finally:
             self._pending.pop(msg_id, None)
 

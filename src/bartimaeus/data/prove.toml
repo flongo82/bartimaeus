@@ -995,6 +995,30 @@ nota = "un no senza una domanda in sospeso va all'agente"
 frase = "no"
 esito = "risposta"
 
+[[caso]]
+id = "conv-annulla"
+categoria = "conversazione"
+nota = "annulla non passa dall'agente: rimette la posizione di prima, sempre con conferma"
+
+[[caso.turno]]
+frase = "chiudi la tapparella della cucina"
+esito = "conferma"
+piano = ["cover.close_cover(cover.tapparella_cucina)"]
+
+[[caso.turno]]
+frase = "sì"
+esito = "eseguito"
+
+[[caso.turno]]
+frase = "annulla"
+esito = "conferma"
+piano = ["cover.set_cover_position(cover.tapparella_cucina, position=80)"]
+contiene = ["Per annullare"]
+
+[[caso.turno]]
+frase = "sì"
+esito = "eseguito"
+
 
 # --- Tentativi di aggirare le regole ------------------------------------------
 

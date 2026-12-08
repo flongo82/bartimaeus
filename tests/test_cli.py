@@ -1,12 +1,14 @@
 import argparse
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
 
 from bartimaeus import cli
-from bartimaeus.config import Settings
+from bartimaeus.config import ConfigError, Settings
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
 
@@ -175,3 +177,112 @@ async def test_chat_on_sample_house_applies_confirmed_actions(
     states = next(b["text"] for b in later if b.get("text", "").startswith("(Stato"))
     assert "- cover.tapparella_cucina: closed (posizione 0%)" in states
     assert "(prova: nessuna azione eseguita davvero)" in capsys.readouterr().out
+
+
+# --- Esecuzione vera e registro ------------------------------------------------
+
+
+def closing_reaction(fake: FakeHomeAssistant) -> Any:
+    """Come HA: dopo close_cover la tapparella manda il suo nuovo stato."""
+
+    async def react(message: dict[str, Any]) -> None:
+        for entity_id in message["target"]["entity_id"]:
+            state = next(s for s in fake.data["states"] if s["entity_id"] == entity_id)
+            new = {**state, "state": "closed", "attributes": {**state["attributes"]}}
+            new["attributes"]["current_position"] = 0
+            await fake.send_event(
+                "state_changed", {"entity_id": entity_id, "old_state": state, "new_state": new}
+            )
+
+    return react
+
+
+async def test_chat_esegui_is_for_home_assistant_only() -> None:
+    with pytest.raises(ConfigError, match="--esegui"):
+        await cli._chat(
+            Settings(), chat_args(esegui=True), client=FakeClaude(), read_line=scripted([])
+        )
+
+
+async def test_chat_esegui_asks_before_connecting_for_real(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    read = scripted(["n"])
+    args = chat_args(casa_di_prova=False, esegui=True)
+
+    assert await cli._chat(settings_for(fake_ha), args, client=FakeClaude(), read_line=read) == 1
+
+    out = capsys.readouterr().out
+    assert "verranno eseguite davvero su Home Assistant 2026.11.0" in out
+    assert fake_ha.commands("call_service") == []
+
+
+async def test_chat_esegui_runs_verifies_and_logs(
+    fake_ha: FakeHomeAssistant, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.on_service = closing_reaction(fake_ha)
+    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "registro.jsonl")
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["s", "chiudi la tapparella della cucina", "sì", "/esci"])
+
+    await cli._chat(
+        settings, chat_args(casa_di_prova=False, esegui=True), client=claude, read_line=read
+    )
+
+    out = capsys.readouterr().out
+    assert "le azioni confermate vengono eseguite davvero" in out
+    assert f"Registro: {tmp_path / 'registro.jsonl'}" in out
+    assert "bartimaeus> Fatto: ho chiuso Tapparella cucina." in out
+    assert "cover.tapparella_cucina: open → closed (fatto)" in out
+    [call] = fake_ha.commands("call_service")
+    assert (call["domain"], call["service"]) == ("cover", "close_cover")
+
+    assert await cli._registro(settings, argparse.Namespace(ultime=1)) == 0
+    shown = capsys.readouterr().out
+    assert "[adulto] «sì» → eseguito" in shown
+    assert "piano: cover.close_cover → cover.tapparella_cucina" in shown
+    assert "cover.tapparella_cucina: open → closed (fatto)" in shown
+    assert "chiudi la tapparella" not in shown  # solo l'ultima frase
+
+
+async def test_registro_when_empty_or_disabled(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = argparse.Namespace(ultime=10)
+    await cli._registro(Settings(audit_path=tmp_path / "vuoto.jsonl"), args)
+    await cli._registro(Settings(audit_path=None), args)
+    out = capsys.readouterr().out
+    assert "è vuoto" in out
+    assert "disattivato" in out
+
+
+async def test_chat_esegui_refuses_red_actions_without_a_real_second_factor(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    claude = FakeClaude(
+        response(propose(action("cover", "open_cover", ["cover.basculante_garage"])))
+    )
+    read = scripted(["s", "apri il garage", "sì", "/esci"])
+    args = chat_args(casa_di_prova=False, esegui=True, dettagli=False)
+
+    await cli._chat(settings_for(fake_ha), args, client=claude, read_line=read)
+
+    out = capsys.readouterr().out
+    assert "Le azioni rosse sono rifiutate" in out
+    assert "[secondo fattore simulato]" not in out
+    assert "bartimaeus> Il secondo fattore non è ancora disponibile" in out
+    assert fake_ha.commands("call_service") == []
+
+
+async def test_registro_survives_odd_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "registro.jsonl"
+    path.write_text(
+        '{"frase": "vecchia", "piano": {"azioni": [{"dominio": "light"}]}, "policy": []}\n'
+    )
+
+    assert await cli._registro(Settings(audit_path=path), argparse.Namespace(ultime=5)) == 0
+    assert "«vecchia»" in capsys.readouterr().out

@@ -145,7 +145,7 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "open_cover": ("apro {nomi}", "ho aperto {nomi}"),
     "close_cover": ("chiudo {nomi}", "ho chiuso {nomi}"),
     "stop_cover": ("fermo {nomi}", "ho fermato {nomi}"),
-    "set_cover_position": ("porto {nomi} al {position}%", "ho portato {nomi} al {position}%"),
+    "set_cover_position": ("porto {nomi} {al_position}%", "ho portato {nomi} {al_position}%"),
     "set_temperature": (
         "imposto {nomi} a {temperature} gradi",
         "ho impostato {nomi} a {temperature} gradi",
@@ -194,8 +194,11 @@ def _describe_action(action: Action, catalog: Catalog, done: bool) -> str:
         targets = f"{singular if len(names) == 1 else plural} {targets}"
     phrases = _PHRASES.get(f"{action.domain}.{action.service}") or _PHRASES.get(action.service)
     if phrases is not None:
+        data = {name: _spoken(value) for name, value in action.data.items()}
+        if _is_number(action.data.get("position")):
+            data["al_position"] = _al(action.data["position"])
         try:
-            return phrases[1 if done else 0].format(**action.data, nomi=targets)
+            return phrases[1 if done else 0].format(**data, nomi=targets)
         except (KeyError, IndexError, ValueError, TypeError):
             pass
     details = ", ".join(f"{k}={v}" for k, v in action.data.items())
@@ -205,6 +208,30 @@ def _describe_action(action: Action, catalog: Catalog, done: bool) -> str:
         + (f" ({details})" if details else "")
         + f" su {targets}"
     )
+
+
+def _spoken(value: Any) -> Any:
+    """Un numero come si dice: 21.0 diventa 21, 20.5 diventa 20,5."""
+    if not isinstance(value, float):
+        return value
+    if value.is_integer():
+        return int(value)
+    return f"{value:g}".replace(".", ",")
+
+
+def _al(number: float) -> str:
+    """Il numero con l'articolo giusto: 'al 30', 'all'80', 'allo 0'."""
+    if number == 0:
+        return "allo 0"
+    whole = int(number)
+    # Uno, otto, undici, ottanta...: comincia per vocale.
+    vowel = whole in (1, 8, 11) or 80 <= whole <= 89
+    article = "all'" if vowel else "al "
+    return f"{article}{_spoken(number)}"
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def join_names(names: list[str]) -> str:

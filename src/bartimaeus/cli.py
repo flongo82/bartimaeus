@@ -7,7 +7,7 @@ import asyncio
 import json
 import logging
 import sys
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,8 +17,10 @@ from urllib.parse import urlsplit
 import anthropic
 
 from bartimaeus.agent import EFFORTS, Agent, AgentError, Usage
+from bartimaeus.audit import AuditLog
 from bartimaeus.config import ConfigError, Settings, load_settings
-from bartimaeus.dialog import Brain, DryRunExecutor, Executor, SecondFactor, Session, Turn
+from bartimaeus.dialog import Brain, SecondFactor, Session, Turn
+from bartimaeus.execution import DryRunExecutor, Executor, HAExecutor, SimulatedExecutor
 from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
 from bartimaeus.ha.client import HAClient, HAError
 from bartimaeus.ha.loader import CatalogManager, catalog_from_snapshot, load_catalog, sample_house
@@ -41,7 +43,6 @@ from bartimaeus.prove import (
     select_cases,
     summarize,
 )
-from bartimaeus.simulation import SimulatedExecutor
 
 ReadLine = Callable[[str], Awaitable[str]]
 
@@ -67,7 +68,20 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument("--dominio", help="dominio HA, es. 'cover' o 'light'")
     commands.add_parser("osserva", help="mostra in tempo reale le modifiche al catalogo")
     chat = commands.add_parser(
-        "chat", parents=[source], help="parla con Bartimaeus da tastiera (modalità prova)"
+        "chat",
+        parents=[source],
+        help="parla con Bartimaeus da tastiera (modalità prova, se non c'è --esegui)",
+    )
+    chat.add_argument(
+        "--esegui",
+        action="store_true",
+        help="esegue davvero su Home Assistant le azioni confermate (chiede conferma all'avvio)",
+    )
+    chat.add_argument(
+        "--secondo-fattore-terminale",
+        action="store_true",
+        help="con --esegui, accetta come secondo fattore una risposta nel terminale "
+        "(solo per l'HA di prova: senza, le azioni rosse sono rifiutate)",
     )
     chat.add_argument("--ruolo", default="adulto", help="ruolo di chi parla (default: adulto)")
     chat.add_argument("--stanza", help="stanza da cui si parla, es. 'soggiorno'")
@@ -80,6 +94,15 @@ def main(argv: list[str] | None = None) -> int:
         default=120.0,
         metavar="SECONDI",
         help="quanto aspettare il sì o il no prima di annullare (default: 120; a voce sarà 30)",
+    )
+    log = commands.add_parser("registro", help="mostra le ultime righe del registro")
+    log.add_argument(
+        "-n",
+        "--ultime",
+        type=_positive_int,
+        default=10,
+        metavar="N",
+        help="quante frasi mostrare (default: 10)",
     )
     trials = commands.add_parser(
         "prove",
@@ -123,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         "cerca": _cerca,
         "osserva": _osserva,
         "chat": _chat,
+        "registro": _registro,
         "prove": _prove,
     }
     try:
@@ -189,32 +213,63 @@ async def _chat(
 ) -> int:
     policy = load_policy(settings.policy_path)
     read = read_line or _read_line
+    execute = getattr(args, "esegui", False)
+    if execute and args.casa_di_prova:
+        raise ConfigError(
+            "--esegui serve con Home Assistant: con la casa di prova le azioni "
+            "confermate sono già simulate"
+        )
     own_client = client is None
     if own_client:
         client = _claude_client()
     agent = Agent(client, model=settings.model, effort=settings.effort)
+    audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
-        async with _catalog_source(settings, args) as (get_catalog, origin):
+        async with _catalog_source(settings, args) as (get_catalog, origin, ha):
             # Con la casa di prova le azioni confermate ne cambiano lo stato;
-            # con Home Assistant non si tocca niente.
-            executor: Executor = (
-                SimulatedExecutor(get_catalog) if args.casa_di_prova else DryRunExecutor()
-            )
+            # con Home Assistant si esegue davvero solo con --esegui.
+            executor: Executor
+            if execute:
+                answer = await read(
+                    f"ATTENZIONE: le azioni confermate verranno eseguite davvero su {origin}. "
+                    "Continuo? (s/N) "
+                )
+                if answer.strip().lower() not in ("s", "si", "sì"):
+                    print("Va bene, non mi collego.")
+                    return 1
+                executor = HAExecutor(ha, get_catalog)
+            elif args.casa_di_prova:
+                executor = SimulatedExecutor(get_catalog)
+            else:
+                executor = DryRunExecutor(get_catalog)
+            # Il secondo fattore nel terminale lo dà chi ha appena detto sì: va bene
+            # per provare, non per la casa vera. Con --esegui serve chiederlo apposta.
+            terminal_factor = not execute or getattr(args, "secondo_fattore_terminale", False)
             brain = Brain(
                 agent,
                 get_catalog,
                 policy,
                 executor,
-                second_factor=_terminal_second_factor(read),
+                second_factor=_terminal_second_factor(read) if terminal_factor else None,
                 confirm_timeout=args.attesa_conferma,
+                audit=audit,
             )
             role = policy.role(args.ruolo).name
+            mode = (
+                "Bartimaeus: le azioni confermate vengono eseguite davvero."
+                if execute
+                else "Bartimaeus, modalità prova: nessuna azione viene eseguita davvero."
+            )
+            if execute and not terminal_factor:
+                mode += " Le azioni rosse sono rifiutate: il secondo fattore non c'è ancora."
             print(
-                f"Bartimaeus, modalità prova: nessuna azione viene eseguita davvero.\n"
+                f"{mode}\n"
                 f"{origin}, modello {settings.model} (effort {settings.effort}), "
                 f"ruolo {role}, stanza {args.stanza or '-'}.\n"
-                "Comandi: /nuova per ricominciare la conversazione, /esci per uscire.\n"
+                + (f"Registro: {settings.audit_path}\n" if audit else "")
+                + "Comandi: /nuova per ricominciare la conversazione, /esci per uscire; "
+                "«annulla» rimette com'era l'ultimo comando.\n"
             )
             session = Session(role=role, area=args.stanza)
             while True:
@@ -233,13 +288,13 @@ async def _chat(
                     continue
                 try:
                     turn = await brain.handle(session, text)
-                except AgentError as err:
+                except (AgentError, HAError) as err:
                     print(f"Errore: {err}\n", file=sys.stderr)
                     continue
                 print(f"bartimaeus> {turn.speech}")
                 if args.dettagli:
                     print(_turn_details(turn, settings.model))
-                elif turn.executed:
+                elif turn.executed and executor.dry_run:
                     print("  (prova: nessuna azione eseguita davvero)")
                 print()
     finally:
@@ -420,18 +475,19 @@ def _positive_int(text: str) -> int:
 @asynccontextmanager
 async def _catalog_source(
     settings: Settings, args: argparse.Namespace
-) -> AsyncIterator[tuple[Callable[[], Catalog], str]]:
-    """Il catalogo da usare: la casa di prova, o quello di HA tenuto aggiornato."""
+) -> AsyncIterator[tuple[Callable[[], Catalog], str, HAClient | None]]:
+    """Il catalogo da usare (la casa di prova, o quello di HA tenuto aggiornato),
+    la sua descrizione e il client di HA (None con la casa di prova)."""
     if args.casa_di_prova:
         catalog = catalog_from_snapshot(sample_house(), settings.exposure)
-        yield (lambda: catalog), "Casa di prova"
+        yield (lambda: catalog), "Casa di prova", None
         return
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         manager = CatalogManager(client, settings.exposure)
         await manager.start()
         try:
-            yield (lambda: manager.catalog), _ha_origin(client, settings)
+            yield (lambda: manager.catalog), _ha_origin(client, settings), client
         finally:
             await manager.stop()
 
@@ -493,8 +549,17 @@ def _turn_details(turn: Turn, model: str) -> str:
     if turn.decision is not None:
         lines.append(f"  policy: {turn.decision.outcome.value}, rischio {turn.decision.risk.label}")
         lines += [f"    - {reason}" for reason in turn.decision.reasons]
-    if turn.executed:
-        lines.append("  esecuzione: solo prova, nessuna azione reale")
+    if turn.report is not None:
+        if turn.report.dry_run:
+            lines.append("  esecuzione: solo prova, nessuna azione reale")
+        else:
+            lines.append("  esecuzione:")
+            lines += [
+                f"    - {r.entity_id}: {r.before} → {r.after} ({r.status})"
+                for r in turn.report.results
+            ]
+            if turn.report.error:
+                lines.append(f"    errore di Home Assistant: {turn.report.error}")
     if turn.agent is not None:
         u = turn.agent.usage
         calls = "1 chiamata" if u.calls == 1 else f"{u.calls} chiamate"
@@ -506,6 +571,57 @@ def _turn_details(turn: Turn, model: str) -> str:
             + (f"; costo {_dollars(cost)}" if cost is not None else "")
             + (f"; strumenti: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
         )
+    return "\n".join(lines)
+
+
+async def _registro(settings: Settings, args: argparse.Namespace) -> int:
+    if settings.audit_path is None:
+        print("Il registro è disattivato (BARTIMAEUS_REGISTRO=no).")
+        return 0
+    entries = deque(AuditLog(settings.audit_path).read(), maxlen=args.ultime)
+    if not entries:
+        print(f"Il registro {settings.audit_path} è vuoto.")
+        return 0
+    for entry in entries:
+        print(_format_entry(entry))
+    return 0
+
+
+def _format_entry(entry: dict[str, Any]) -> str:
+    """Una riga del registro, leggibile. Robusta a righe scritte da versioni diverse."""
+
+    def table(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    who = str(entry.get("ruolo") or "-")
+    if entry.get("stanza"):
+        who += f", {entry['stanza']}"
+    lines = [f"{entry.get('ora', '?')} [{who}] «{entry.get('frase', '')}» → {entry.get('esito')}"]
+    if "errore" in entry:
+        lines.append(f"  errore: {entry['errore']}")
+    if response := entry.get("risposta"):
+        lines.append(f"  risposta: {response}")
+    for item in table(entry.get("piano")).get("azioni") or []:
+        item = table(item)
+        data = f" {item['parametri']}" if item.get("parametri") else ""
+        targets = ", ".join(map(str, item.get("entita") or []))
+        lines.append(f"  piano: {item.get('dominio')}.{item.get('servizio')} → {targets}{data}")
+    if policy := table(entry.get("policy")):
+        reasons = "; ".join(map(str, policy.get("ragioni") or []))
+        lines.append(
+            f"  policy: {policy.get('decisione')}, rischio {policy.get('rischio')}"
+            + (f" ({reasons})" if reasons else "")
+        )
+    execution = table(entry.get("esecuzione"))
+    if execution and not execution.get("prova"):
+        for item in execution.get("entita") or []:
+            item = table(item)
+            lines.append(
+                f"  {item.get('entita')}: {item.get('prima')} → {item.get('dopo')} "
+                f"({item.get('verifica')})"
+            )
+        if execution.get("errore"):
+            lines.append(f"  errore di Home Assistant: {execution['errore']}")
     return "\n".join(lines)
 
 

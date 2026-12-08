@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -124,6 +125,15 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
     assert describe_plan(
         plan(Action("cover", "set_cover_position", covers[:1], {"position": 30})), catalog
     ) == ("Porto Tapparella soggiorno al 30%")
+    temperature = Action(
+        "climate", "set_temperature", ("climate.termostato",), {"temperature": 21.0}
+    )
+    assert describe_plan(plan(temperature), catalog) == "Imposto Termostato di casa a 21 gradi"
+    half = replace(temperature, data={"temperature": 20.5})
+    assert describe_plan(plan(half), catalog) == "Imposto Termostato di casa a 20,5 gradi"
+    for position, phrase in ((80, "all'80%"), (8, "all'8%"), (0, "allo 0%"), (100, "al 100%")):
+        action = Action("cover", "set_cover_position", covers[:1], {"position": position})
+        assert describe_plan(plan(action), catalog) == f"Porto Tapparella soggiorno {phrase}"
     assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog) == (
         "Apro Tapparella soggiorno, Tapparella cucina, Tapparella camera e altre 2"
     )

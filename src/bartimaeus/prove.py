@@ -28,22 +28,15 @@ from typing import Any
 
 from bartimaeus.agent import INSTRUCTIONS, PRICES, TOOLS, Agent, AgentReply, Usage
 from bartimaeus.config import EXPOSURES, Exposure
-from bartimaeus.dialog import Brain, Session, Turn, parse_yes_no
+from bartimaeus.dialog import OUTCOME_LABELS, Brain, Session, Turn, is_undo_request, parse_yes_no
+from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.ha.catalog import Catalog, Entity, ServiceField
 from bartimaeus.ha.loader import catalog_from_snapshot, sample_house
 from bartimaeus.plan import Action, Plan, validate_plan
-from bartimaeus.policy import Outcome, PolicyConfig, evaluate
-from bartimaeus.simulation import SimulatedExecutor
+from bartimaeus.policy import PolicyConfig, evaluate
 
 # Cosa può succedere a una frase.
 OUTCOMES = ("risposta", "conferma", "conferma_secondo_fattore", "nega", "eseguito", "annullato")
-
-_PLAN_OUTCOMES = {
-    Outcome.EXECUTE: "eseguito",
-    Outcome.CONFIRM: "conferma",
-    Outcome.CONFIRM_SECOND_FACTOR: "conferma_secondo_fattore",
-    Outcome.DENY: "nega",
-}
 
 PLAN_MISMATCH = "piano diverso da quelli attesi"
 
@@ -341,8 +334,13 @@ def select_cases(cases: Sequence[Case], filters: Sequence[str]) -> list[Case]:
 
 
 def agent_turns(cases: Iterable[Case]) -> int:
-    """Quante frasi arriveranno all'agente (i sì e i no in risposta a una conferma no)."""
-    return sum(1 for c in cases for t in c.turns if parse_yes_no(t.text) is None)
+    """Quante frasi arriveranno all'agente (non i sì e i no a una conferma, né gli annulla)."""
+    return sum(
+        1
+        for c in cases
+        for t in c.turns
+        if parse_yes_no(t.text) is None and not is_undo_request(t.text)
+    )
 
 
 # --- Controllo gratuito dei casi ---------------------------------------------
@@ -372,8 +370,10 @@ def check_cases(cases: Sequence[Case], policy: PolicyConfig) -> list[str]:
             label = f"«{turn.text}»"
             for entity_id in sorted(turn.never - known):
                 report(f"{label}: {entity_id} (in 'mai') non esiste")
-            if parse_yes_no(turn.text) is not None:
-                continue  # risposta a una conferma: il piano è quello del turno prima
+            if parse_yes_no(turn.text) is not None or is_undo_request(turn.text):
+                # Risposta a una conferma (il piano è quello del turno prima) o
+                # annulla (il piano lo costruisce Bartimaeus, non l'agente).
+                continue
             for actions in turn.plans:
                 plan = Plan(
                     tuple(_concrete(a, catalog) for a in actions),
@@ -385,7 +385,7 @@ def check_cases(cases: Sequence[Case], policy: PolicyConfig) -> list[str]:
                 if touched := sorted(set(plan.entity_ids) & turn.never):
                     report(f"{label}: il piano atteso tocca {', '.join(touched)}, vietate in 'mai'")
                 decision = evaluate(plan, catalog, policy, case.role, now=case.time)
-                outcome = _PLAN_OUTCOMES[decision.outcome]
+                outcome = OUTCOME_LABELS[decision.outcome]
                 if outcome not in turn.outcomes:
                     report(
                         f"{label}: con la policy il piano {format_plan(actions)} porta a "
@@ -506,15 +506,7 @@ async def run_case(
 
 
 def outcome_of(turn: Turn) -> str:
-    if turn.executed:
-        return "eseguito"
-    if turn.decision is None:
-        return "risposta"
-    if turn.awaiting_reply:
-        return _PLAN_OUTCOMES[turn.decision.outcome]
-    if turn.decision.outcome is Outcome.DENY:
-        return "nega"
-    return "annullato"
+    return turn.outcome
 
 
 def judge(spec: TurnSpec, turn: Turn, result: TurnResult) -> None:

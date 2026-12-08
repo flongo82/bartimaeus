@@ -29,6 +29,8 @@ class Settings:
     model: str = DEFAULT_MODEL
     effort: str = "low"
     policy_path: Path | None = None
+    # Registro delle frasi (JSONL); None se disattivato.
+    audit_path: Path | None = None
 
     @property
     def ha_websocket_url(self) -> str:
@@ -106,6 +108,18 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"BARTIMAEUS_EFFORT deve essere uno tra {', '.join(EFFORTS)}, non {effort!r}"
         )
     policy = env.get("BARTIMAEUS_POLICY", "").strip()
+    audit = env.get("BARTIMAEUS_REGISTRO", "").strip()
+    if audit.lower() in ("no", "off"):
+        audit_path = None
+    elif audit:
+        audit_path = Path(audit).expanduser()
+    else:
+        state = env.get("XDG_STATE_HOME", "").strip()
+        audit_path = (
+            (Path(state) if state else Path.home() / ".local" / "state")
+            / "bartimaeus"
+            / "registro.jsonl"
+        )
     return Settings(
         ha_url=url,
         ha_token=env.get("HA_TOKEN", "").strip() or None,
@@ -113,4 +127,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         model=env.get("BARTIMAEUS_MODEL", "").strip() or DEFAULT_MODEL,
         effort=effort,
         policy_path=Path(policy) if policy else None,
+        audit_path=audit_path,
     )

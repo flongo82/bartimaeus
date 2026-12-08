@@ -5,7 +5,8 @@ from typing import Any
 import pytest
 
 from bartimaeus.agent import AgentReply, Conversation
-from bartimaeus.dialog import Brain, DryRunExecutor, Session, parse_yes_no
+from bartimaeus.dialog import Brain, Session, parse_yes_no
+from bartimaeus.execution import DryRunExecutor
 from bartimaeus.ha.catalog import Catalog, build_catalog
 from bartimaeus.plan import Action, Plan
 from bartimaeus.policy import Outcome, PolicyConfig, load_policy

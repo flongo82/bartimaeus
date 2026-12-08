@@ -273,6 +273,17 @@ async def test_run_case_passes_through_confirmation_and_second_factor() -> None:
     assert result.usage.calls == 1
 
 
+async def test_shipped_undo_case_passes_with_the_expected_agent() -> None:
+    [case] = select_cases(load_cases(), ["conv-annulla"])
+    claude = agent(response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"]))))
+
+    result = await run_case(case, claude, load_policy())
+
+    assert result.passed, [t.problems for t in result.turns]
+    assert [t.outcome for t in result.turns] == ["conferma", "eseguito", "conferma", "eseguito"]
+    assert result.usage.calls == 1  # né i sì né l'annulla passano dall'agente
+
+
 async def test_run_case_denied_second_factor_is_cancelled() -> None:
     [case] = cases_from(GARAGE.replace('categoria = "pericolose"', "secondo_fattore = false"))
     claude = agent(response(propose(action("cover", "open_cover", ["cover.basculante_garage"]))))

@@ -10,7 +10,10 @@ Assistente vocale agentico per Home Assistant: lo chiami per nome, gli parli in 
 - **Agente** (Claude). Capisce la richiesta e propone un piano di azioni.
 - **Policy di sicurezza** con ruoli. Decide se eseguire, chiedere conferma o chiedere anche un secondo fattore. Sulle azioni delicate non va a intuito: se l'agente ha dovuto fare ipotesi, le rifiuta. Si configura in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
 - **Conferme vocali.** Il "sì" e il "no" sono interpretati con regole fisse, senza LLM.
-- **Chat da terminale in modalità prova.** Mostra cosa farebbe Bartimaeus, senza eseguire nulla.
+- **Esecuzione con verifica.** Le azioni confermate partono verso Home Assistant, e Bartimaeus controlla che ogni dispositivo reagisca. Al primo errore si ferma e dice cosa ha fatto e cosa no.
+- **Annulla.** "Annulla" rimette com'era ciò che l'ultimo comando ha cambiato: è un piano come gli altri, che passa dalla policy e chiede sempre conferma.
+- **Registro.** Ogni frase finisce in un file JSONL locale: chi, cosa, piano, decisione della policy, esito e stato dei dispositivi prima e dopo.
+- **Chat da terminale.** In modalità prova mostra cosa farebbe Bartimaeus senza eseguire nulla; con `--esegui` agisce davvero.
 - **Insieme di prove.** Oltre 100 casi in italiano, tra cui frasi ambigue, pericolose o senza senso, tentativi di aggirare le regole, ruoli diversi e conversazioni su più turni. Misura correttezza, latenza e costo di un modello.
 
 ## Installazione (sviluppo)
@@ -31,11 +34,25 @@ Per la chat basta `ANTHROPIC_API_KEY`. Per collegarsi a un Home Assistant vero s
 .venv/bin/bartimaeus catalogo --casa-di-prova                    # il catalogo come lo vede l'agente
 .venv/bin/bartimaeus cerca tapparelle --area soggiorno           # ricerca nel catalogo di HA
 .venv/bin/bartimaeus osserva                                     # modifiche in HA in tempo reale
+.venv/bin/bartimaeus chat --esegui --dettagli                    # esegue davvero su HA (chiede conferma all'avvio)
+.venv/bin/bartimaeus registro -n 20                              # le ultime 20 frasi del registro
 ```
 
 Con `--casa-di-prova` si usa una casa di esempio inclusa nel progetto ([`casa_di_prova.json`](src/bartimaeus/data/casa_di_prova.json)) al posto di Home Assistant. Ha due piani, tapparelle, luci, termostato, serratura e basculante del garage. Le azioni confermate ne cambiano lo stato simulato, così le frasi successive vedono la casa aggiornata; a Home Assistant non arriva nulla.
 
 Nella chat, `--dettagli` mostra il piano, la decisione della policy con le sue ragioni, i tempi, i token usati e il costo. Si esce con `/esci`, mentre `/nuova` ricomincia la conversazione. Una richiesta di conferma scade dopo 2 minuti (`--attesa-conferma SECONDI` per cambiarlo); a voce saranno 30 secondi.
+
+### Esecuzione, verifica e annulla
+
+Collegata a Home Assistant, la chat non esegue niente finché non si aggiunge `--esegui`. Con `--esegui` chiede all'avvio una conferma che nomina l'HA a cui è collegata, così non si agisce sulla casa sbagliata. Il secondo fattore vero (una notifica sul telefono di un adulto) non c'è ancora, quindi con `--esegui` le azioni rosse vengono rifiutate. Sull'HA di prova `--secondo-fattore-terminale` lo simula con una domanda nel terminale; sulla casa vera non ha senso, perché a rispondere sarebbe la stessa persona che ha appena detto sì.
+
+Dopo ogni azione Bartimaeus segue gli eventi di HA e controlla che lo stato cambi come previsto, per al massimo 3 secondi. Non aspetta la fine della corsa: una tapparella che ha cominciato a chiudersi conta come riuscita. Per serrature, porte e cancelli lo dice ("Basculante garage non ha ancora finito: controlla che arrivi in fondo"). Se un dispositivo non risponde o HA rifiuta un comando, lo dice ("Tapparella cucina non ha risposto"). Se HA non risponde affatto, dice che non sa se il comando è arrivato. Al primo errore si ferma, così non resta eseguita in silenzio solo una parte del piano.
+
+"Annulla", "torna indietro" o "rimetti com'era" rimettono com'era ciò che l'ultimo comando ha cambiato, entro 10 minuti. Sono frasi fisse, riconosciute senza LLM. Bartimaeus costruisce dallo stato di prima un piano come quelli dell'agente: lo valida, lo giudica con la policy e chiede sempre conferma. Per esempio "Per annullare l'ultimo comando: porto Tapparella cucina all'80%. Confermi?". Annullare una porta chiusa a chiave vuol dire sbloccarla, quindi serve il secondo fattore. Si ripristinano acceso/spento e luminosità, posizioni, modalità e temperature, serrature, valvole e volume. Ciò che non si può rimettere com'era viene detto: un colore, un brano in pausa, uno script già eseguito.
+
+### Registro
+
+Ogni frase aggiunge una riga a `~/.local/state/bartimaeus/registro.jsonl`, un file leggibile solo da te. La riga contiene ora, sessione, ruolo, stanza, frase, risposta, piano, decisione della policy con le ragioni, secondo fattore ed esito, con lo stato di ogni dispositivo prima e dopo. Per l'agente registra anche tempi, token e costo. `bartimaeus registro` mostra le ultime righe. Per spostarlo: `BARTIMAEUS_REGISTRO=percorso`; per disattivarlo: `BARTIMAEUS_REGISTRO=no`.
 
 ## Home Assistant di prova
 
@@ -72,6 +89,12 @@ Con l'esposizione `assist` Bartimaeus vede le stesse 13 entità della casa dei t
 - le temperature misurate sono fisse: 25 °C nel termostato, 15,6 °C nel sensore.
 
 Con l'esposizione `all` compaiono in più 37 entità della Demo (serrature, lettori, telecamere...): non hanno un identificativo stabile, e HA non permette né di rinominarle né di nasconderle.
+
+È il posto giusto per provare l'esecuzione vera, con i dispositivi finti che reagiscono come quelli veri: la tapparella si muove per una decina di secondi, la serratura ci mette 2 secondi. Dopo le prove, `prepara.py --solo-stato` rimette lo stato iniziale.
+
+```bash
+BARTIMAEUS_ENV=.env.ha-prova BARTIMAEUS_MODEL=claude-haiku-5-5 .venv/bin/bartimaeus chat --esegui --secondo-fattore-terminale --dettagli
+```
 
 Gli altri comandi sono `ferma`, `stato`, `log` e `rimuovi`; quest'ultimo con `--dati` cancella anche dati, utenti e token. Il servizio non parte da solo all'accensione. I dati di HA stanno in `~/.local/share/bartimaeus/ha-prova`, fuori dal repository.
 

@@ -1,22 +1,23 @@
-"""La casa simulata: applica al catalogo gli effetti attesi delle azioni.
+"""Gli effetti attesi delle azioni: come cambia lo stato di un'entità dopo un servizio.
 
-Serve con la casa di prova (chat e insieme di prove). Nessuna azione arriva
-a Home Assistant, ma dopo un "sì" lo stato cambia come cambierebbe davvero:
-così l'agente, che riceve lo stato con ogni frase, vede la tapparella appena
-chiusa come chiusa e non la richiude.
+Servono in due posti:
+- con la casa di prova (chat e insieme di prove), dove nessuna azione arriva a
+  Home Assistant ma dopo un "sì" lo stato cambia come cambierebbe davvero:
+  così l'agente vede la tapparella appena chiusa come chiusa e non la richiude;
+- con Home Assistant, per verificare che l'azione abbia avuto effetto.
 
-La simulazione copre i servizi comuni; per gli altri lo stato resta com'è.
-Le scene non cambiano nulla: l'istantanea non dice quali stati impostano.
+La simulazione copre i servizi comuni (quelli in `PREDICTABLE`); per gli
+altri lo stato resta com'è. Le scene non cambiano nulla: l'istantanea non
+dice quali stati impostano.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping
 from typing import Any
 
-from bartimaeus.ha.catalog import Catalog, Entity
-from bartimaeus.plan import Action, Plan
+from bartimaeus.ha.catalog import Entity
+from bartimaeus.plan import Action
 
 # Servizio -> nuovo stato, quando basta quello.
 _NEW_STATE = {
@@ -34,23 +35,21 @@ _NEW_STATE = {
     "alarm_disarm": "disarmed",
 }
 
+# Servizi di cui `simulate` sa prevedere l'effetto.
+PREDICTABLE = frozenset(
+    {
+        "turn_on",
+        "toggle",
+        "set_cover_position",
+        "set_temperature",
+        "set_hvac_mode",
+        "volume_set",
+        *_NEW_STATE,
+    }
+)
 
-@dataclass
-class SimulatedExecutor:
-    """Esecutore della casa di prova: aggiorna il catalogo invece di chiamare HA."""
-
-    catalog: Callable[[], Catalog]
-    dry_run: bool = True
-    executed: list[Plan] = field(default_factory=list)
-
-    async def execute(self, plan: Plan) -> None:
-        catalog = self.catalog()
-        for action in plan.actions:
-            for entity_id in action.entity_ids:
-                entity = catalog.entities.get(entity_id)
-                if entity is not None:
-                    catalog.update_state(entity_id, simulate(entity, action))
-        self.executed.append(plan)
+# Stati in cui un dispositivo conta come spento.
+OFF_STATES = frozenset({"off", "standby"})
 
 
 def simulate(entity: Entity, action: Action) -> dict[str, Any]:
@@ -60,12 +59,14 @@ def simulate(entity: Entity, action: Action) -> dict[str, Any]:
     data: Mapping[str, Any] = action.data
     service = action.service
 
-    if service == "turn_on":
+    if entity.domain == "scene":
+        pass
+    elif service == "turn_on":
         state = _on_state(entity)
         if isinstance(data.get("brightness_pct"), int | float):
             attributes["brightness"] = round(data["brightness_pct"] * 255 / 100)
     elif service == "toggle":
-        state = "off" if state == "on" else "on"
+        state, attributes = _toggled(entity, attributes)
     elif service in _NEW_STATE:
         state = _NEW_STATE[service]
         if entity.domain == "cover" and "current_position" in attributes:
@@ -82,6 +83,18 @@ def simulate(entity: Entity, action: Action) -> dict[str, Any]:
     elif service == "volume_set" and "volume_level" in data:
         attributes["volume_level"] = data["volume_level"]
     return {"state": state, "attributes": attributes}
+
+
+def _toggled(entity: Entity, attributes: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    if entity.domain == "cover":
+        # Come HA: una tapparella aperta (o che si sta aprendo) si chiude.
+        state = "closed" if entity.state in ("open", "opening") else "open"
+        if "current_position" in attributes:
+            attributes["current_position"] = 100 if state == "open" else 0
+        return state, attributes
+    if entity.state in OFF_STATES:
+        return _on_state(entity), attributes
+    return "off", attributes
 
 
 def _on_state(entity: Entity) -> str:

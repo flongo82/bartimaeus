@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -43,6 +44,10 @@ class FakeHomeAssistant:
         self.subscriptions: dict[int, str] = {}
         # Comandi a cui non risponde mai, per provare i timeout.
         self.silent_commands: set[str] = set()
+        # Servizi ("dominio.servizio") che rispondono con un errore.
+        self.failing_services: set[str] = set()
+        # Chiamato a ogni call_service prima di rispondere, es. per mandare eventi.
+        self.on_service: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
@@ -93,6 +98,8 @@ class FakeHomeAssistant:
         self.received.append(message)
         if message["type"] in self.silent_commands:
             return
+        if message["type"] == "call_service" and self.on_service is not None:
+            await self.on_service(message)
         try:
             result = self._result_for(message)
         except CommandError as err:
@@ -130,6 +137,11 @@ class FakeHomeAssistant:
                 if not self.admin:
                     raise CommandError("unauthorized", "Unauthorized")
                 return {"exposed_entities": data["exposed"]}
+            case "call_service":
+                key = f"{message['domain']}.{message['service']}"
+                if key in self.failing_services:
+                    raise CommandError("home_assistant_error", f"{key} non riuscito")
+                return {"context": {"id": "ctx"}, "response": None}
             case "subscribe_events":
                 self.subscriptions[message["id"]] = message.get("event_type", "*")
                 return None
