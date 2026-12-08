@@ -12,6 +12,7 @@ same policy and the same confirmations.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import unicodedata
 import uuid
@@ -234,7 +235,10 @@ class Brain:
                 session.conversation, text, catalog, area=session.area
             )
             if reply.plan is None:
-                return Turn(reply.text or "", agent=reply, fast_lane=fast)
+                speech = reply.text or ""
+                # A question waits for the answer: by voice, the microphone reopens.
+                # Anywhere in the reply, not only at the end: "Which light? I have…".
+                return Turn(speech, agent=reply, fast_lane=fast, awaiting_reply="?" in speech)
             plan = reply.plan
             turn = Turn("", plan, agent=reply, fast_lane=fast)
 
@@ -248,6 +252,9 @@ class Brain:
 
         if decision.outcome is Outcome.DENY:
             self._deny(session, turn, decision, note=note)
+        elif decision.outcome is Outcome.CONFIRM_SECOND_FACTOR and self._second_factor is None:
+            # A yes could not be enough: better not to ask for it.
+            self._no_second_factor(session, turn, note=note)
         elif decision.outcome is Outcome.EXECUTE:
             await self._run(session, turn, catalog, note=note)
         else:
@@ -287,8 +294,7 @@ class Brain:
             return turn
         if Outcome.CONFIRM_SECOND_FACTOR in (decision.outcome, pending.decision.outcome):
             if self._second_factor is None:
-                self._tell(session, "Not executed: second factor not available.", note=pending.note)
-                turn.speech = lang.no_second_factor
+                self._no_second_factor(session, turn, note=pending.note)
                 return turn
             turn.second_factor = await self._second_factor(pending.plan, pending.description)
             if not turn.second_factor:
@@ -357,6 +363,15 @@ class Brain:
             session, "Denied by the safety policy: " + "; ".join(decision.reasons), note=note
         )
         turn.speech = self.language.denied(decision.reasons[0])
+
+    def _no_second_factor(self, session: Session, turn: Turn, *, note: str | None) -> None:
+        self._tell(
+            session,
+            "Not executed: it needs the second factor, which is not available yet, "
+            "so the user's confirmation cannot make it happen.",
+            note=note,
+        )
+        turn.speech = self.language.no_second_factor
 
     def _tell(self, session: Session, outcome: str, *, note: str | None = None) -> None:
         """Tell the agent the outcome of its plan.
@@ -449,13 +464,13 @@ def _only(plan: Plan, entity_ids: Collection[str]) -> Plan:
 
 def is_undo_request(text: str, language: Language) -> bool:
     """True if the sentence asks to undo the last command, and nothing else."""
-    words = [w for w in _normalize(text).split() if w not in language.fillers]
+    words = [w for w in _heard(text, language).split() if w not in language.fillers]
     return " ".join(words) in language.undo_phrases
 
 
 def is_doubt(text: str, language: Language) -> bool:
     """True if the sentence doubts a confirmation or asks to hear it again ("are you sure?")."""
-    words = [w for w in _normalize(text).split() if w not in language.fillers]
+    words = [w for w in _heard(text, language).split() if w not in language.fillers]
     return bool(words) and " ".join(words) in language.doubt_phrases
 
 
@@ -468,7 +483,7 @@ def parse_yes_no(text: str, language: Language) -> bool | None:
     """
     if "?" in text:
         return None
-    padded = f" {_normalize(text)} "
+    padded = f" {_heard(text, language)} "
     for phrase, meaning in language.yes_no_phrases.items():
         padded = padded.replace(f" {phrase} ", f" {meaning} ")
     words = padded.split()
@@ -480,6 +495,14 @@ def parse_yes_no(text: str, language: Language) -> bool | None:
     if all(w in no or w in fillers for w in words) and any(w in no for w in words):
         return False
     return None
+
+
+def _heard(text: str, language: Language) -> str:
+    """The sentence normalized, with the fixed words speech recognition gets wrong put right."""
+    text = _normalize(text)
+    for wrong, right in language.misheard.items():
+        text = re.sub(rf"(?<!\S){re.escape(wrong)}(?!\S)", right, text)
+    return text
 
 
 def _normalize(text: str) -> str:

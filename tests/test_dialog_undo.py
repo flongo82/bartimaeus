@@ -38,6 +38,8 @@ def simulated(catalog: Catalog) -> SimulatedExecutor:
         ("annulla l'ultima azione", True),
         ("Bartimeus, torna indietro per favore", True),
         ("rimetti com'era", True),
+        ("A nulla.", True),  # how Canary writes it
+        ("non serve a nulla", False),
         ("annulla e accendi la luce", False),
         ("annulla la scena buonanotte", False),
         ("chiudi la tapparella", False),

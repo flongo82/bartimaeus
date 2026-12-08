@@ -33,6 +33,15 @@ class Italian(Language):
             "meglio di no": "no",
         }
     )
+    misheard = MappingProxyType(
+        {
+            # Fluid Speech Pro (Whisper's default for Italian) guesses the
+            # language from the audio: a lone "sì" sounds English, the letter C.
+            "c": "si",
+            # Canary-1b-v2 splits it.
+            "a nulla": "annulla",
+        }
+    )
     fillers = frozenset("grazie pure dai per favore bartimeus bartimaeus allora beh".split())
     undo_phrases = frozenset(
         {
@@ -181,7 +190,10 @@ class Italian(Language):
     not_done_yet = "Non ho ancora fatto niente."
     answer_yes_or_no = "Rispondi sì o no."
     house_changed = "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
-    no_second_factor = "Il secondo fattore non è ancora disponibile, quindi non lo faccio."
+    no_second_factor = (
+        "È un'azione delicata e serve il secondo fattore, che non è ancora disponibile: "
+        "non la faccio."
+    )
     second_factor_denied = "Il secondo fattore non è stato confermato, quindi non lo faccio."
     nothing_to_undo = "Non ho niente da annullare."
     undo_too_late = (

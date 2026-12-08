@@ -271,11 +271,19 @@ async def test_dry_run_says_so(catalog: Catalog) -> None:
 
 async def test_red_actions_are_denied_without_a_second_factor(catalog: Catalog) -> None:
     harness = Harness(catalog, AgentReply(plan=OPEN_GARAGE))
-    await harness.say("apri il garage", user_id=ADULT)
-    answer = await harness.say("sì", user_id=ADULT)
+    # At once: a yes could not be enough, so none is asked for.
+    answer = await harness.say("apri il garage", user_id=ADULT)
     assert answer["speech"] == IT.no_second_factor
     assert answer["outcome"] == "cancelled"
+    assert not answer["continue_conversation"]
     assert harness.executor.executed == []
+
+
+async def test_a_question_keeps_the_microphone_open(catalog: Catalog) -> None:
+    harness = Harness(catalog, AgentReply(text="Quale luce? Ho quella della cucina e il comodino."))
+    answer = await harness.say("accendi la luce", user_id=ADULT)
+    assert answer["outcome"] == "reply"
+    assert answer["continue_conversation"]
 
 
 async def test_an_error_is_said_and_the_text_is_not_logged(

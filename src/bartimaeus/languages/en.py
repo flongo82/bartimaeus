@@ -191,7 +191,10 @@ class English(Language):
     not_done_yet = "I haven't done anything yet."
     answer_yes_or_no = "Please answer yes or no."
     house_changed = "Something changed in the house in the meantime, so I won't do it."
-    no_second_factor = "The second factor isn't available yet, so I won't do it."
+    no_second_factor = (
+        "That's a sensitive action and needs the second factor, which isn't available yet, "
+        "so I won't do it."
+    )
     second_factor_denied = "The second factor wasn't confirmed, so I won't do it."
     nothing_to_undo = "I have nothing to undo."
     undo_too_late = (

@@ -15,6 +15,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from string import Formatter
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
@@ -49,6 +50,10 @@ class Language(ABC):
     # runs, the plan stays on hold and the question is asked again. Without a
     # question mark, a yes word wins ("sure" in English).
     doubt_phrases: ClassVar[frozenset[str]]
+    # How speech recognition writes some fixed words, normalized (lower case,
+    # no accents or punctuation): replaced before looking for a yes, a no, an
+    # undo or a doubt, and only there. Only what was really heard.
+    misheard: ClassVar[Mapping[str, str]] = MappingProxyType({})
     # Words that change what a command means (negations, conditions, times):
     # with any of them the sentence goes to the agent, not the fast lane.
     agent_words: ClassVar[frozenset[str]]

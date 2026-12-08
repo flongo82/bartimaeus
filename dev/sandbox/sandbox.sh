@@ -101,8 +101,11 @@ Image=$WHISPER_IMAGE
 Network=pasta
 PublishPort=127.0.0.1:$WHISPER_PORT:$WHISPER_PORT
 Volume=$WHISPER_DIR:/data
-# Italian by default: the model for it is downloaded and loaded at start.
-Exec=--language it
+# Italian by default, with Canary-1b-v2 (int8, about 1 GB, CC BY 4.0), downloaded
+# and loaded at start: it takes the language as part of its prompt. The default
+# for Italian, Fluid Speech Pro, guesses the language from the audio and writes
+# a lone "sì" as the English letter "C".
+Exec=--language it --stt-library onnx-asr --onnx-quantization int8
 
 [Service]
 ExecStartPre=/bin/sh -c '/usr/bin/pgrep -u %U -x catatonit >/dev/null || /bin/sleep 10'

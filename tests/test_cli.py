@@ -476,7 +476,7 @@ async def test_chat_execute_refuses_red_actions_without_a_real_second_factor(
     claude = FakeClaude(
         response(propose(action("cover", "open_cover", ["cover.basculante_garage"])))
     )
-    read = scripted(["y", "apri il garage", "sì", "/quit"])
+    read = scripted(["y", "apri il garage", "/quit"])
     args = chat_args(sample_house=False, execute=True, details=False)
 
     await cli._chat(settings_for(fake_ha), args, client=claude, read_line=read)
@@ -484,7 +484,7 @@ async def test_chat_execute_refuses_red_actions_without_a_real_second_factor(
     out = capsys.readouterr().out
     assert "Red actions are denied" in out
     assert "[simulated second factor]" not in out
-    assert "bartimaeus> Il secondo fattore non è ancora disponibile" in out
+    assert "bartimaeus> È un'azione delicata e serve il secondo fattore" in out
     assert fake_ha.commands("call_service") == []
 
 

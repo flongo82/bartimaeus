@@ -97,6 +97,24 @@ async def test_text_replies_pass_through(
     assert turn.outcome == "reply"
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "In quale stanza?",
+        # The question first, then what can be chosen.
+        "Quale luce vuoi accendere? Ho la luce della cucina e la lampada del comodino.",
+    ],
+)
+async def test_a_question_from_the_agent_waits_for_the_answer(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, question: str
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(text=question))
+    turn = await brain.handle(Session(role="adult"), "accendi la luce")
+    assert turn.speech == question
+    assert turn.awaiting_reply
+    assert turn.outcome == "reply"
+
+
 async def test_green_plan_runs_when_confirmation_is_not_required(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
@@ -276,15 +294,22 @@ async def test_second_factor_missing(
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=OPEN_GARAGE))
     session = Session(role="adult")
 
+    # Refused at once: asking for a yes that cannot be enough would be pointless.
     turn = await brain.handle(session, "apri il garage")
-    assert "secondo fattore" in turn.speech
-    assert turn.outcome == "confirm_second_factor"
-    turn = await brain.handle(session, "sì")
 
-    assert not turn.executed
-    assert "non è ancora disponibile" in turn.speech
+    assert turn.speech == (
+        "È un'azione delicata e serve il secondo fattore, che non è ancora disponibile: "
+        "non la faccio."
+    )
+    assert turn.outcome == "cancelled"
+    assert not turn.awaiting_reply
+    assert session.pending is None
     assert executor.executed == []
-    assert outcome(session) == "Not executed: second factor not available."
+    # The agent knows that a confirmation cannot help.
+    assert outcome(session) == (
+        "Not executed: it needs the second factor, which is not available yet, "
+        "so the user's confirmation cannot make it happen."
+    )
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -408,6 +433,12 @@ async def test_quiet_hours_use_the_wall_clock(
         ("sì?", None),
         ("no?", None),
         ("Sì, confermo.", True),
+        # How speech recognition writes some of them.
+        ("C", True),
+        ("C.", True),
+        ("C?", None),
+        ("C no", None),
+        ("A nulla.", False),
     ],
 )
 def test_parse_yes_no(text: str, expected: bool | None) -> None:
@@ -447,7 +478,7 @@ def test_parse_yes_no_in_english(text: str, expected: bool | None) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "language"), [("yes", IT), ("sure", IT), ("sì", EN), ("certo", EN)]
+    ("text", "language"), [("yes", IT), ("sure", IT), ("sì", EN), ("certo", EN), ("C", EN)]
 )
 def test_a_yes_in_another_language_is_not_an_answer(text: str, language: Language) -> None:
     assert parse_yes_no(text, language) is None
@@ -502,15 +533,34 @@ async def test_english_denial_and_second_factor(
     turn = await brain.handle(Session(role="teen"), "open the garage")
     assert turn.speech == "I can't do that: the 'teen' role only goes up to yellow."
 
+    # Without a second factor there is no point in asking for a yes.
     session = Session(role="adult")
     turn = await brain.handle(session, "open the garage")
+    assert turn.speech == (
+        "That's a sensitive action and needs the second factor, which isn't available yet, "
+        "so I won't do it."
+    )
+    assert not turn.awaiting_reply
+    assert session.pending is None
+    assert executor.executed == []
+
+    async def refuse(plan: Plan, description: str) -> bool:
+        return False
+
+    with_second_factor, _ = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=OPEN_GARAGE),
+        language=EN,
+        second_factor=refuse,
+    )
+    turn = await with_second_factor.handle(Session(role="adult"), "open the garage")
     assert turn.speech == (
         "I'll open Basculante garage. It's a sensitive action: after your yes, "
         "the second factor will be needed too. Shall I go ahead?"
     )
-    turn = await brain.handle(session, "yes")
-    assert turn.speech == "The second factor isn't available yet, so I won't do it."
-    assert executor.executed == []
+    assert turn.awaiting_reply
 
 
 async def test_english_late_answer(

@@ -49,7 +49,8 @@ def test_every_pack_defines_everything(language: Language) -> None:
     assert repr(language) == f"<Language {language.code}>"
     for name in Language.__annotations__:
         value = getattr(language, name)
-        assert value or name in ("foreign_words", "foreign_language"), name
+        # misheard: only what speech recognition was really heard to get wrong.
+        assert value or name in ("foreign_words", "foreign_language", "misheard"), name
     assert set(language.risk_names) == {risk.label for risk in Risk}
     assert language.risk_name(Risk.RED) == language.risk_names["red"]
 
@@ -145,6 +146,13 @@ def test_yes_no_phrases_become_a_yes_a_no_or_a_filler(language: Language) -> Non
         phrase: word for phrase, word in language.yes_no_phrases.items() if word not in known
     } == {}
     assert not language.yes_words & language.no_words
+
+
+@pytest.mark.parametrize("language", PACKS, ids=LANGUAGES)
+def test_misheard_words_are_normalized(language: Language) -> None:
+    # They are compared with the normalized sentence: anything else would never match.
+    words = re.compile(r"[a-z0-9]+( [a-z0-9]+)*")
+    assert [k for k, v in language.misheard.items() if not words.fullmatch(f"{k} {v}")] == []
 
 
 @pytest.mark.parametrize("language", PACKS, ids=LANGUAGES)
