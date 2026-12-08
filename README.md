@@ -64,7 +64,7 @@ While a plan waits for confirmation, only an unequivocal yes runs it. A question
 
 Bartimaeus reads everything from Home Assistant, so it understands the house as well as HA describes it. `bartimaeus verify` reads the catalog without changing anything and reports what is worth fixing, with the remedy:
 
-- **Safety.** Devices whose name suggests something more sensitive than the policy sees. For example a gate driven by a relay registered as a switch, which for the policy is green, or a heater's plug. Then blinds without a type: if one is a garage door or a gate, the policy does not know. For these it proposes the line to add to the policy.
+- **Safety.** Devices whose name suggests something more sensitive than the policy sees. For example a gate driven by a relay registered as a switch, which for the policy is green, or a heater's plug. Then blinds without a type: if one is a garage door or a gate, the policy does not know. For these it proposes the line to add to the policy. Finally, Assist pipelines that use Bartimaeus with **Prefer handling commands locally** on: through them Home Assistant runs the simple commands itself, around the policy.
 - **Understanding.** Devices without an area; names that are hard to say, that is generic ("Light 7"), with the brand ("Shelly 1PM"), with a code, or (in an Italian house) in English; the same name for several devices in the same area or for several areas.
 - **Fast lane.** Entities that Assist does not recognize by name, because the name is missing from the aliases.
 
@@ -124,7 +124,7 @@ To set it up:
 1. Put a long random secret in `.env` as `BARTIMAEUS_SECRET` (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`) and start `bartimaeus serve`.
 2. Copy [`custom_components/bartimaeus`](custom_components/bartimaeus) into the `custom_components` folder of Home Assistant's configuration, and restart HA.
 3. Settings → Devices & services → Add integration → Bartimaeus: the address (`http://127.0.0.1:8765` if HA runs on the same computer) and the secret.
-4. Settings → Voice assistants: choose Bartimaeus as the conversation agent of a pipeline.
+4. Settings → Voice assistants: choose Bartimaeus as the conversation agent of a pipeline, and leave **Prefer handling commands locally** off. With it on, Home Assistant runs the simple commands itself, without Bartimaeus's policy and confirmations: Bartimaeus already has its own fast lane, which goes through them. `bartimaeus verify` reports the pipelines where it is on.
 
 What keeps it safe:
 

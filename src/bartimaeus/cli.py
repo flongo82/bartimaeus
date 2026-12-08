@@ -235,6 +235,8 @@ class _House:
     origin: str
     # The language the house speaks (HA's setting, or the sample house's).
     language: str | None
+    # Assist pipelines; None with the sample house, or when not asked for.
+    pipelines: tuple[verify.Pipeline, ...] | None = None
 
 
 async def _catalog(settings: Settings, args: argparse.Namespace) -> int:
@@ -247,18 +249,25 @@ async def _catalog(settings: Settings, args: argparse.Namespace) -> int:
 async def _verify(settings: Settings, args: argparse.Namespace) -> int:
     """Exits with 1 if there are safety problems, so that scripts can use it."""
     policy = load_policy(settings.policy_path)
-    house = await _load_once(settings, args)
+    house = await _load_once(settings, args, pipelines=True)
     catalog = house.catalog
     language = resolve_language(settings.language, house.language)
-    findings = verify.check(catalog, policy, language)
+    findings = verify.check(catalog, policy, language, house.pipelines or ())
     counts = verify.risk_counts(catalog, policy)
     policy_name = str(settings.policy_path) if settings.policy_path else "default"
     print(
         f"{house.origin}: {len(catalog.entities)} visible entities in "
         f"{len(catalog.areas)} rooms, names in {language.name}.\n"
         f"For the policy ({policy_name}): {counts[Risk.GREEN]} green, "
-        f"{counts[Risk.YELLOW]} yellow, {counts[Risk.RED]} red.\n"
+        f"{counts[Risk.YELLOW]} yellow, {counts[Risk.RED]} red."
     )
+    if house.pipelines is not None:
+        with_bartimaeus = sum(p.uses_bartimaeus for p in house.pipelines)
+        print(
+            f"Assist: {len(house.pipelines)} pipeline{'s' if len(house.pipelines) != 1 else ''}, "
+            f"{with_bartimaeus} with Bartimaeus."
+        )
+    print()
     print(verify.render(findings) or "Nothing to report.")
     return 1 if any(f.group is verify.Group.SAFETY for f in findings) else 0
 
@@ -708,7 +717,9 @@ async def _catalog_source(
             await manager.stop()
 
 
-async def _load_once(settings: Settings, args: argparse.Namespace) -> _House:
+async def _load_once(
+    settings: Settings, args: argparse.Namespace, *, pipelines: bool = False
+) -> _House:
     if args.sample_house:
         snapshot = sample_house()
         catalog = catalog_from_snapshot(snapshot, settings.exposure)
@@ -716,7 +727,12 @@ async def _load_once(settings: Settings, args: argparse.Namespace) -> _House:
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         catalog = await load_catalog(client, settings.exposure)
-        return _House(catalog, _ha_origin(client, settings), await ha_language(client))
+        return _House(
+            catalog,
+            _ha_origin(client, settings),
+            await ha_language(client),
+            tuple(await verify.load_pipelines(client)) if pipelines else None,
+        )
 
 
 def _ha_origin(client: HAClient, settings: Settings) -> str:

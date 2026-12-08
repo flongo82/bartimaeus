@@ -151,6 +151,8 @@ class FakeHomeAssistant:
                 if key in self.failing_services:
                     raise CommandError("home_assistant_error", f"{key} failed")
                 return {"context": {"id": "ctx"}, "response": None}
+            case "assist_pipeline/pipeline/list":
+                return {"pipelines": data.get("pipelines", []), "preferred_pipeline": None}
             case "conversation/agent/homeassistant/debug":
                 return {"results": [self.recognitions.get(t) for t in message["sentences"]]}
             case "subscribe_events":

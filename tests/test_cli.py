@@ -105,6 +105,7 @@ async def test_verify_on_the_sample_house(capsys: pytest.CaptureFixture[str]) ->
     assert "For the policy (default): 4 green, 6 yellow, 3 red." in out
     assert '"switch.presa_caldaia" = "yellow"' in out
     assert '"Tapparella soggiorno" (cover.tapparella_soggiorno): only as' in out
+    assert "Assist:" not in out  # the sample house has no pipelines
 
 
 async def test_verify_on_home_assistant(
@@ -123,8 +124,42 @@ async def test_verify_on_home_assistant(
     # The language comes from Home Assistant's settings.
     assert "names in Italian" in out
     assert f"For the policy ({policy})" in out
+    assert "Assist: 0 pipelines, 0 with Bartimaeus." in out
     assert "Safety" not in out
     assert "Fast lane (1)" in out
+
+
+async def test_verify_finds_pipelines_that_go_around_bartimaeus(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.data["entity_registry"].append(
+        {"entity_id": "conversation.bartimaeus", "device_id": None, "platform": "bartimaeus"}
+    )
+    fake_ha.data["pipelines"] = [
+        {
+            "id": "01a",
+            "name": "Bartimaeus",
+            "conversation_engine": "conversation.bartimaeus",
+            "prefer_local_intents": True,
+        },
+        {
+            "id": "01b",
+            "name": "Home Assistant",
+            "conversation_engine": "conversation.home_assistant",
+        },
+    ]
+
+    # 1: a safety problem.
+    assert await cli._verify(settings_for(fake_ha), argparse.Namespace(sample_house=False)) == 1
+
+    out = capsys.readouterr().out
+    assert "Assist: 2 pipelines, 1 with Bartimaeus." in out
+    # First among the safety problems (the other one is the boiler plug).
+    safety = out.split("Safety (2)\n- ", 1)[1]
+    assert safety.startswith("Assist pipelines with Bartimaeus where Home Assistant runs")
+    assert '    "Bartimaeus"\n' in safety
+    assert '"Home Assistant"' not in safety
+    assert 'turn off "Prefer handling commands locally"' in safety
 
 
 def chat_args(**overrides: object) -> argparse.Namespace:

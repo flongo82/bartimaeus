@@ -7,11 +7,11 @@ import pytest
 
 from bartimaeus import verify
 from bartimaeus.ha.catalog import Area, Catalog, Entity, Floor
-from bartimaeus.ha.client import HAClient
+from bartimaeus.ha.client import HAClient, HACommandError
 from bartimaeus.ha.loader import catalog_from_snapshot, load_catalog
 from bartimaeus.languages import Language, get_language
 from bartimaeus.policy import Risk, load_policy
-from bartimaeus.verify import Finding, Group
+from bartimaeus.verify import Finding, Group, Pipeline
 
 IT = get_language("it")
 EN = get_language("en")
@@ -243,6 +243,64 @@ async def test_assist_name_from_home_assistant(client: HAClient) -> None:
     catalog = await load_catalog(client, "assist")
     assert catalog.entities["light.cucina"].assist_name is True
     assert catalog.entities["cover.tapparella_soggiorno"].assist_name is False
+
+
+# --- Assist pipelines ----------------------------------------------------------------
+
+
+def bartimaeus_agent(entity_id: str = "conversation.bartimaeus") -> dict[str, Any]:
+    """The registry entry of the conversation agent made by Bartimaeus's integration."""
+    return {"entity_id": entity_id, "device_id": None, "area_id": None, "platform": "bartimaeus"}
+
+
+def pipeline(name: str, engine: str, *, prefer_local: bool) -> dict[str, Any]:
+    return {
+        "id": name.lower(),
+        "name": name,
+        "conversation_engine": engine,
+        "prefer_local_intents": prefer_local,
+    }
+
+
+def test_pipelines_where_home_assistant_answers_first() -> None:
+    pipelines = [
+        Pipeline("Bartimaeus", uses_bartimaeus=True, prefer_local_intents=True),
+        Pipeline("Bartimaeus slow", uses_bartimaeus=True, prefer_local_intents=False),
+        # HA's own agent has no policy to go around.
+        Pipeline("Home Assistant", uses_bartimaeus=False, prefer_local_intents=True),
+    ]
+    found = verify.check(house(), POLICY, IT, pipelines)
+
+    assert [(f.group, f.subject) for f in found] == [(Group.SAFETY, '"Bartimaeus"')]
+    assert "Prefer handling commands locally" in found[0].fix
+
+
+async def test_pipelines_from_home_assistant(
+    fake_ha: Any, client: HAClient, house: dict[str, Any]
+) -> None:
+    # The agent was renamed: what counts is the integration that made it.
+    house["entity_registry"].append(bartimaeus_agent("conversation.mago"))
+    house["pipelines"] = [
+        pipeline("Bartimaeus", "conversation.mago", prefer_local=True),
+        pipeline("Home Assistant", "conversation.home_assistant", prefer_local=True),
+        {"id": "01abc", "name": None, "conversation_engine": "conversation.mago"},
+    ]
+
+    assert await verify.load_pipelines(client) == [
+        Pipeline("Bartimaeus", uses_bartimaeus=True, prefer_local_intents=True),
+        Pipeline("Home Assistant", uses_bartimaeus=False, prefer_local_intents=True),
+        Pipeline("01abc", uses_bartimaeus=True, prefer_local_intents=False),
+    ]
+
+
+async def test_no_pipelines_without_assist() -> None:
+    class NoAssist:
+        async def command(self, kind: str, **fields: Any) -> Any:
+            if kind.startswith("assist_pipeline/"):
+                raise HACommandError("unknown_command", "Unknown command.")
+            return [bartimaeus_agent()]
+
+    assert await verify.load_pipelines(NoAssist()) == []  # type: ignore[arg-type]
 
 
 # --- All together ----------------------------------------------------------------

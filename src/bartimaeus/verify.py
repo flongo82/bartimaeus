@@ -5,6 +5,10 @@ And its safety depends on how HA describes the devices: a gate registered as
 a switch is, for the policy, a switch, that is green. This module reads the
 catalog and reports what is worth fixing in HA or in the policy.
 
+It also checks the Assist pipelines that use Bartimaeus: one that lets Home
+Assistant run the simple commands by itself goes around policy and
+confirmations.
+
 These are heuristics: they point at what probably needs fixing, not at what
 is surely wrong. They change nothing, neither in HA nor in the policy. The
 words they look for in names come from the language pack of the house.
@@ -20,6 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from bartimaeus.ha.catalog import Catalog, Entity
+from bartimaeus.ha.client import HAClient, HACommandError
 from bartimaeus.languages import Language, get_language
 from bartimaeus.policy import PolicyConfig, Risk, entity_risk
 
@@ -269,12 +274,64 @@ def _assist_names(catalog: Catalog) -> Iterator[Finding]:
         )
 
 
+# --- Assist pipelines ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    """An Assist pipeline, as far as Bartimaeus's safety is concerned."""
+
+    name: str
+    # Its conversation agent is the Bartimaeus integration.
+    uses_bartimaeus: bool
+    # "Prefer handling commands locally": HA's own sentences first, then the agent.
+    prefer_local_intents: bool
+
+
+async def load_pipelines(client: HAClient) -> list[Pipeline]:
+    """The Assist pipelines of the house; none if Assist is not set up."""
+    registry = await client.command("config/entity_registry/list")
+    try:
+        data = await client.command("assist_pipeline/pipeline/list")
+    except HACommandError:  # unknown command: Assist is not loaded
+        return []
+    # The agent's entity ID can be renamed: the integration that made it cannot.
+    agents = {e["entity_id"] for e in registry if e.get("platform") == "bartimaeus"}
+    return [
+        Pipeline(
+            name=str(p.get("name") or p.get("id")),
+            uses_bartimaeus=p.get("conversation_engine") in agents,
+            prefer_local_intents=bool(p.get("prefer_local_intents")),
+        )
+        for p in data.get("pipelines", [])
+    ]
+
+
+def _local_commands(pipelines: Iterable[Pipeline]) -> Iterator[Finding]:
+    for pipeline in pipelines:
+        if pipeline.uses_bartimaeus and pipeline.prefer_local_intents:
+            yield Finding(
+                Group.SAFETY,
+                "Assist pipelines with Bartimaeus where Home Assistant runs the simple commands "
+                "by itself, without Bartimaeus's policy and confirmations",
+                'In HA, Settings > Voice assistants, turn off "Prefer handling commands '
+                'locally" in them (Bartimaeus has its own fast lane)',
+                f'"{pipeline.name}"',
+            )
+
+
 # --- All together ----------------------------------------------------------------
 
 
-def check(catalog: Catalog, policy: PolicyConfig, language: Language) -> list[Finding]:
+def check(
+    catalog: Catalog,
+    policy: PolicyConfig,
+    language: Language,
+    pipelines: Iterable[Pipeline] = (),
+) -> list[Finding]:
     """Everything worth fixing, most important first."""
     return [
+        *_local_commands(pipelines),
         *_risky_names(catalog, policy, language),
         *_covers_without_type(catalog, policy, language),
         *_without_area(catalog),
