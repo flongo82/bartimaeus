@@ -21,6 +21,9 @@ EN = get_language("en")
 LIGHT_ON = Plan((Action("light", "turn_on", ("light.cucina",)),))
 CLOSE_KITCHEN = Plan((Action("cover", "close_cover", ("cover.tapparella_cucina",)),))
 OPEN_GARAGE = Plan((Action("cover", "open_cover", ("cover.basculante_garage",)),))
+HEAT_TO_30 = Plan(
+    (Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 30}),)
+)
 
 
 class StubAgent:
@@ -208,6 +211,28 @@ async def test_a_doubt_runs_nothing_and_asks_again(
     turn = await brain.handle(session, "sì, confermo")
     assert turn.executed
     assert executor.executed == [CLOSE_KITCHEN]
+
+
+async def test_the_question_says_why_a_value_is_unusual(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=HEAT_TO_30))
+    session = Session(role="adult")
+
+    turn = await brain.handle(session, "metti il termostato a 30 gradi")
+    assert turn.speech == (
+        "Imposto Termostato di casa a 30 gradi. "
+        "Attenzione: 30 è fuori dall'intervallo abituale, da 16 a 26. Confermi?"
+    )
+    assert turn.awaiting_reply
+
+    # Asked again after a doubt, it says it again.
+    turn = await brain.handle(session, "Sicuro?")
+    assert turn.speech == (
+        "Non ho ancora fatto niente. Imposto Termostato di casa a 30 gradi. "
+        "Attenzione: 30 è fuori dall'intervallo abituale, da 16 a 26. "
+        "Confermi? Rispondi sì o no."
+    )
 
 
 async def test_a_doubt_after_expiry_runs_nothing(
@@ -405,6 +430,7 @@ async def test_quiet_hours_use_the_wall_clock(
         )
         turn = await brain.handle(Session(role="adult"), "accendi la tv")
         assert turn.awaiting_reply is awaiting
+        assert ("Siamo nelle ore di silenzio." in turn.speech) is awaiting
 
 
 @pytest.mark.parametrize(
@@ -561,6 +587,14 @@ async def test_english_denial_and_second_factor(
         "the second factor will be needed too. Shall I go ahead?"
     )
     assert turn.awaiting_reply
+
+
+async def test_english_unusual_value(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=HEAT_TO_30), language=EN)
+    turn = await brain.handle(Session(role="adult"), "set the thermostat to 30")
+    assert turn.speech.endswith("Note: 30 is outside the usual range, 16 to 26. Shall I go ahead?")
 
 
 async def test_english_late_answer(

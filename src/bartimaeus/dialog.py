@@ -208,6 +208,7 @@ class Brain:
                         (
                             lang.not_done_yet,
                             f"{pending.description}.",
+                            *pending.decision.notices,
                             turn.speech,
                             lang.answer_yes_or_no,
                         )
@@ -260,7 +261,7 @@ class Brain:
         else:
             pending = PendingConfirmation(plan, decision, description, 0.0, note=note)
             self._ask(session, turn, pending)
-            turn.speech = f"{description}. {turn.speech}"
+            turn.speech = " ".join((f"{description}.", *decision.notices, turn.speech))
         return turn
 
     def _ask(self, session: Session, turn: Turn, pending: PendingConfirmation) -> None:

@@ -358,6 +358,9 @@ class English(Language):
     def assumptions(self, items: Sequence[str]) -> str:
         return "I had to make some assumptions: " + "; ".join(items)
 
+    def misheard_as(self, corrections: Sequence[tuple[str, str]]) -> str:
+        return "I took " + ", ".join(f"“{heard}” for “{meant}”" for heard, meant in corrections)
+
     def too_many(self, count: int, maximum: int) -> str:
         return f"it involves {count} devices, and the maximum for one command is {maximum}"
 
@@ -375,3 +378,11 @@ class English(Language):
 
     def out_of_range(self, name: str, value: Any, low: float, high: float) -> str:
         return f"{name}={value} is outside the usual range {low}–{high}"
+
+    quiet_hours_notice = "It's quiet hours."
+
+    def out_of_range_notice(self, value: Any, low: float, high: float) -> str:
+        return (
+            f"Note: {self.spoken(value)} is outside the usual range, "
+            f"{self.spoken(low)} to {self.spoken(high)}."
+        )

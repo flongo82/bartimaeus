@@ -18,6 +18,13 @@ The lane is cautious on purpose. One doubt and the sentence goes to the agent:
 - entities Bartimaeus cannot see;
 - a slow or unavailable recognizer.
 
+Speech recognition sometimes gets a name wrong ("tappadelle" for
+"tapparelle"). When Home Assistant does not understand part of a sentence, the
+words of that part that are close to a name of the house are put right and
+Home Assistant is asked once more. A plan found that way carries the guess as
+an assumption: the policy then always asks for confirmation, and allows
+nothing red on it.
+
 Sentences without a room ("turn on the light") go to the agent for now:
 Home Assistant resolves them with the room of the device that is
 listening, which will come with the integration (Phase 2).
@@ -31,10 +38,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bartimaeus.execution import is_delicate
@@ -48,6 +57,13 @@ _LOGGER = logging.getLogger(__name__)
 
 RECOGNIZE_COMMAND = "conversation/agent/homeassistant/debug"
 SOURCE = "fast_lane"
+
+# A misheard word is put right only if it is at least this close (difflib's
+# ratio) to a word of the house's names: "tappadelle" and "tapparella" are 0.8,
+# "lampadina" and "lampada" 0.88; "sala" and "salotto" only 0.55.
+CLOSE_ENOUGH = 0.8
+# Shorter words are too easy to take for one another.
+MIN_MISHEARD = 5
 
 # Intent -> domain -> service, as Home Assistant would run it.
 _SERVICES: dict[str, dict[str, str]] = {
@@ -100,6 +116,8 @@ class FastLaneResult:
     reason: str = ""
     # How long the recognizer took.
     elapsed: float = 0.0
+    # Words put right before asking Home Assistant again: (heard, meant).
+    corrections: tuple[tuple[str, str], ...] = ()
 
 
 class FastLane:
@@ -122,13 +140,7 @@ class FastLane:
             return FastLaneResult(None, reason=reason)
         started = self._clock()
         try:
-            response = await asyncio.wait_for(
-                self._client.command(
-                    RECOGNIZE_COMMAND, sentences=[text], language=self._language.code
-                ),
-                self._timeout,
-            )
-            result = response["results"][0]
+            result = await self._recognize(text)
         except Exception as err:
             # It must never stop the sentence: at worst the agent answers.
             _LOGGER.warning("Home Assistant's recognizer is not available: %r", err)
@@ -137,6 +149,33 @@ class FastLane:
                 reason=f"recognizer not available ({type(err).__name__})",
                 elapsed=self._clock() - started,
             )
+        first = self._interpret(result, catalog, started)
+        if first.plan is not None:
+            return first
+
+        corrections = misheard_names(result, catalog, self._language)
+        corrected = _put_right(text, corrections)
+        if corrected == text:
+            return first
+        try:
+            second = self._interpret(await self._recognize(corrected), catalog, started)
+        except Exception as err:
+            _LOGGER.warning("Home Assistant's recognizer is not available: %r", err)
+            return replace(first, elapsed=self._clock() - started)
+        if second.plan is None:
+            return replace(first, elapsed=second.elapsed)
+        # A guess: the policy asks for confirmation and allows nothing red on it.
+        plan = replace(second.plan, assumptions=(self._language.misheard_as(corrections),))
+        return replace(second, plan=plan, corrections=corrections)
+
+    async def _recognize(self, text: str) -> Any:
+        response = await asyncio.wait_for(
+            self._client.command(RECOGNIZE_COMMAND, sentences=[text], language=self._language.code),
+            self._timeout,
+        )
+        return response["results"][0]
+
+    def _interpret(self, result: Any, catalog: Catalog, started: float) -> FastLaneResult:
         elapsed = self._clock() - started
         try:
             plan, intent, reason = interpret(result, catalog)
@@ -146,6 +185,40 @@ class FastLane:
                 None, reason=f"unexpected answer ({type(err).__name__})", elapsed=elapsed
             )
         return FastLaneResult(plan, intent, reason, elapsed)
+
+
+def misheard_names(
+    result: Any, catalog: Catalog, language: Language
+) -> tuple[tuple[str, str], ...]:
+    """Words of the part Home Assistant did not understand that are close to a
+    word of the house's names: (heard, meant)."""
+    unmatched = result.get("unmatched_slots") if isinstance(result, Mapping) else None
+    if not isinstance(unmatched, Mapping):
+        return ()
+    vocabulary = house_words(catalog, language)
+    found: dict[str, str] = {}
+    for part in unmatched.values():
+        for word in _words(str(part)):
+            if len(word) < MIN_MISHEARD or word in vocabulary or word in found:
+                continue
+            if close := get_close_matches(word, vocabulary, n=1, cutoff=CLOSE_ENOUGH):
+                found[word] = close[0]
+    return tuple(found.items())
+
+
+def house_words(catalog: Catalog, language: Language) -> list[str]:
+    """The words of the names of devices, rooms and floors, aliases included,
+    and of what the language calls the kinds of device ("tapparella")."""
+    names = list(language.search_words.values())
+    for item in (*catalog.entities.values(), *catalog.areas.values(), *catalog.floors.values()):
+        names += [item.name, *item.aliases]
+    return sorted({w for name in names for w in _words(name) if len(w) >= MIN_MISHEARD})
+
+
+def _put_right(text: str, corrections: tuple[tuple[str, str], ...]) -> str:
+    for heard, meant in corrections:
+        text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", meant, text, flags=re.IGNORECASE)
+    return text
 
 
 def agent_only(text: str, language: Language) -> str:

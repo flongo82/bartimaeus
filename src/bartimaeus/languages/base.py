@@ -243,6 +243,11 @@ class Language(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def misheard_as(self, corrections: Sequence[tuple[str, str]]) -> str:
+        """The fast lane's guess on misheard words, as an assumption of the plan."""
+        raise NotImplementedError
+
+    @abstractmethod
     def too_many(self, count: int, maximum: int) -> str:
         raise NotImplementedError
 
@@ -261,6 +266,13 @@ class Language(ABC):
 
     @abstractmethod
     def out_of_range(self, name: str, value: Any, low: float, high: float) -> str:
+        raise NotImplementedError
+
+    # Said with the question to confirm (`Decision.notices`): whole sentences.
+    quiet_hours_notice: ClassVar[str]
+
+    @abstractmethod
+    def out_of_range_notice(self, value: Any, low: float, high: float) -> str:
         raise NotImplementedError
 
     # --- Shared logic -------------------------------------------------------------

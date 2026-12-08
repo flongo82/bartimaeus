@@ -179,6 +179,12 @@ def test_out_of_range_values_are_reported(
     decision = judge(plan(heat), catalog, policy)
     assert decision.outcome is outcome
     assert any("fuori dall'intervallo" in r for r in decision.reasons) == (temperature == 30)
+    # Said out loud with the question: the reasons are for the log and the chat.
+    assert decision.notices == (
+        ("Attenzione: 30 è fuori dall'intervallo abituale, da 16 a 26.",)
+        if temperature == 30
+        else ()
+    )
 
 
 def test_teen_cannot_go_beyond_yellow(catalog: Catalog, policy: PolicyConfig) -> None:
@@ -374,6 +380,8 @@ def test_quiet_hours(
     decision = judge(plan(TV_ON, TV_ON), full_catalog, policy, now=now)
     assert decision.outcome is (Outcome.CONFIRM if quiet else Outcome.EXECUTE)
     assert decision.reasons == (("media_player in orario silenzioso",) if quiet else ())
+    # Once, even with two actions.
+    assert decision.notices == (("Siamo nelle ore di silenzio.",) if quiet else ())
 
 
 def test_quiet_hours_within_the_same_day() -> None:

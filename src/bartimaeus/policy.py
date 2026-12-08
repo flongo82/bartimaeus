@@ -125,6 +125,10 @@ class Decision:
     risk: Risk
     # In the user's language: the first one of a denial is said out loud.
     reasons: tuple[str, ...]
+    # Sentences said with the question, before "Shall I go ahead?": what makes
+    # the request unusual and the description does not tell (a value out of
+    # its usual range, quiet hours).
+    notices: tuple[str, ...] = ()
 
 
 def evaluate(
@@ -143,6 +147,7 @@ def evaluate(
     # "Kitchen blind and Bedroom blind: domain cover".
     by_rule: dict[str, list[str]] = {}
     other_reasons: list[str] = []
+    notices: list[str] = []
     red_names: list[str] = []
 
     def raise_to(level: Risk, why: str) -> None:
@@ -159,11 +164,13 @@ def evaluate(
                 by_rule.setdefault(language.rule(rule), []).append(entity.name)
             if level is Risk.RED:
                 red_names.append(entity.name)
-        for why in _out_of_limits(action, config, language):
-            raise_to(Risk.YELLOW, why)
+        for name, value, low, high in _out_of_limits(action, config):
+            raise_to(Risk.YELLOW, language.out_of_range(name, value, low, high))
+            notices.append(language.out_of_range_notice(value, low, high))
         quiet = config.quiet_hours
         if now is not None and quiet and action.domain in quiet.domains and quiet.contains(now):
             raise_to(Risk.YELLOW, language.quiet_hours(action.domain))
+            notices.append(language.quiet_hours_notice)
 
     count = len(plan.entity_ids)
     if count > config.max_entities_without_confirm:
@@ -193,7 +200,7 @@ def evaluate(
         outcome = Outcome.CONFIRM
     else:
         outcome = Outcome.EXECUTE
-    return Decision(outcome, risk, tuple(dict.fromkeys(reasons)))
+    return Decision(outcome, risk, tuple(dict.fromkeys(reasons)), tuple(dict.fromkeys(notices)))
 
 
 def entity_risk(entity: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, Rule]:
@@ -251,16 +258,19 @@ def _scene_risk(scene: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[
     return worst, why
 
 
-def _out_of_limits(action: Action, config: PolicyConfig, language: Language) -> list[str]:
-    reasons = []
+def _out_of_limits(
+    action: Action, config: PolicyConfig
+) -> list[tuple[str, int | float, float, float]]:
+    """The parameters outside their limits: name, value, lowest, highest."""
+    found = []
     for name, value in action.data.items():
         limits = config.limits.get(f"{action.domain}.{action.service}.{name}")
         if limits is None or isinstance(value, bool) or not isinstance(value, int | float):
             continue
         low, high = limits
         if not low <= value <= high:
-            reasons.append(language.out_of_range(name, value, low, high))
-    return reasons
+            found.append((name, value, low, high))
+    return found
 
 
 def default_policy_text() -> str:

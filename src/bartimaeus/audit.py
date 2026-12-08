@@ -168,6 +168,8 @@ def turn_entry(
             "reason": fast.reason or None,
             "seconds": round(fast.elapsed, 3),
         }
+        if fast.corrections:
+            entry["fast_lane"]["corrections"] = [list(pair) for pair in fast.corrections]
     if turn.agent is not None:
         usage = turn.agent.usage
         entry["agent"] = {

@@ -15,7 +15,7 @@ from bartimaeus.ha.catalog import Catalog
 from bartimaeus.languages import Language, get_language
 from bartimaeus.policy import Outcome, load_policy
 from tests.test_dialog import CLOSE_KITCHEN, Clock, make_brain, outcome
-from tests.test_fast_lane import StubClient, recognized
+from tests.test_fast_lane import MISHEARD, UPSTAIRS_BLINDS, BySentence, StubClient, recognized
 
 IT = get_language("it")
 EN = get_language("en")
@@ -273,3 +273,31 @@ class _Sequence(StubClient):
     async def command(self, command_type: str, **payload: Any) -> Any:
         self.sent.append((command_type, payload))
         return {"results": self.answers.pop(0)}
+
+
+async def test_a_misheard_name_is_always_confirmed(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    heard = "Chiudi tutte le tappadelle del piano di sopra."
+    client = BySentence(
+        {heard: MISHEARD, "Chiudi tutte le tapparella del piano di sopra.": UPSTAIRS_BLINDS}
+    )
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    brain, agent = make_brain(
+        catalog,
+        SimulatedExecutor(lambda: catalog),
+        clock,
+        policy=RELAXED,  # even when green actions need no confirmation
+        audit=audit,
+        fast_lane=FastLane(client, IT),
+    )
+    agent.model = "fake-model"  # type: ignore[attr-defined]
+
+    turn = await brain.handle(Session(role="adult"), heard)
+
+    assert agent.heard == []
+    assert turn.speech == "Chiudo Tapparella camera e Tapparella cameretta. Confermi?"
+    assert turn.awaiting_reply
+    (entry,) = audit.read()
+    assert entry["fast_lane"]["corrections"] == [["tappadelle", "tapparella"]]
+    assert "ho inteso «tappadelle» come «tapparella»" in entry["policy"]["reasons"][-1]

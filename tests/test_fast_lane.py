@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from bartimaeus.fast_lane import RECOGNIZE_COMMAND, FastLane, agent_only, interpret
+from bartimaeus.fast_lane import (
+    RECOGNIZE_COMMAND,
+    FastLane,
+    agent_only,
+    house_words,
+    interpret,
+    misheard_names,
+)
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAError
 from bartimaeus.languages import get_language
@@ -358,3 +365,102 @@ async def test_propose_asks_in_the_language_of_the_house(catalog: Catalog) -> No
         (RECOGNIZE_COMMAND, {"sentences": ["turn off the kitchen light"], "language": "en"})
     ]
     assert result.plan is not None
+
+
+# --- Misheard names ----------------------------------------------------------------
+
+# "Chiudi tutte le tappadelle del piano di sopra", as Canary heard it.
+MISHEARD = recognized(
+    "HassTurnOff",
+    [],
+    match=False,
+    unmatched={"device_class": "tappadelle del piano "},
+    floor="sopra",
+    domain="cover",
+)
+# The same sentence with "tapparella": Home Assistant takes it.
+UPSTAIRS_BLINDS = recognized(
+    "HassTurnOff",
+    ["cover.tapparella_camera", "cover.tapparella_cameretta"],
+    device_class="tapparella",
+    floor="piano di sopra",
+    domain="cover",
+)
+
+
+class BySentence:
+    """Answers for the recognizer depending on the sentence."""
+
+    def __init__(self, answers: dict[str, Any]) -> None:
+        self.answers = answers
+        self.sent: list[str] = []
+
+    async def command(self, command_type: str, **payload: Any) -> Any:
+        sentence = payload["sentences"][0]
+        self.sent.append(sentence)
+        return {"results": [self.answers.get(sentence)]}
+
+
+def test_misheard_names(catalog: Catalog) -> None:
+    def misheard(part: str) -> tuple[tuple[str, str], ...]:
+        result = recognized("HassTurnOff", [], match=False, unmatched={"name": part})
+        return misheard_names(result, catalog, IT)
+
+    assert misheard("tappadelle del piano ") == (("tappadelle", "tapparella"),)
+    assert misheard("dampparella della camera al 30%") == (("dampparella", "tapparella"),)
+    # Right words, short words, and words too far from any name stay as they are.
+    assert misheard("camera al 30%") == ()
+    assert misheard("addapparecchio del soggiorno") == ()
+    assert misheard("sala") == ()
+    assert misheard_names(KITCHEN_LIGHT_OFF, catalog, IT) == ()
+    assert misheard_names(None, catalog, IT) == ()
+
+
+def test_house_words(catalog: Catalog) -> None:
+    words = house_words(catalog, IT)
+    # Devices, aliases, rooms, floors and the kinds of device of the language.
+    assert {"plafoniera", "persiana", "soggiorno", "salotto", "sopra", "serranda"} <= set(words)
+    assert all(len(w) >= 5 for w in words)
+
+
+async def test_a_misheard_name_is_put_right(catalog: Catalog) -> None:
+    heard = "Chiudi tutte le tappadelle del piano di sopra."
+    meant = "Chiudi tutte le tapparella del piano di sopra."
+    client = BySentence({heard: MISHEARD, meant: UPSTAIRS_BLINDS})
+
+    result = await FastLane(client, IT).propose(heard, catalog)
+
+    assert client.sent == [heard, meant]
+    assert result.plan is not None
+    assert result.plan.actions == (
+        Action("cover", "close_cover", ("cover.tapparella_camera", "cover.tapparella_cameretta")),
+    )
+    # A guess: the policy will ask for confirmation.
+    assert result.plan.assumptions == ("ho inteso «tappadelle» come «tapparella»",)
+    assert result.corrections == (("tappadelle", "tapparella"),)
+    assert result.reason == ""
+
+
+async def test_nothing_close_means_no_second_try(catalog: Catalog) -> None:
+    heard = "Chiudi l'addapparecchio del soggiorno."
+    client = BySentence(
+        {heard: recognized("HassTurnOn", [], match=False, unmatched={"name": "addapparecchio"})}
+    )
+
+    result = await FastLane(client, IT).propose(heard, catalog)
+
+    assert client.sent == [heard]
+    assert result.plan is None
+    assert result.reason == "only partly recognized (name='addapparecchio')"
+
+
+async def test_a_failed_second_try_keeps_the_first_reason(catalog: Catalog) -> None:
+    heard = "Chiudi tutte le tappadelle del piano di sopra."
+    client = BySentence({heard: MISHEARD})  # the corrected sentence is not recognized
+
+    result = await FastLane(client, IT).propose(heard, catalog)
+
+    assert len(client.sent) == 2
+    assert result.plan is None
+    assert result.reason == "only partly recognized (device_class='tappadelle del piano ')"
+    assert result.corrections == ()
