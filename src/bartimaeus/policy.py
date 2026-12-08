@@ -170,6 +170,11 @@ def evaluate(
     return Decision(outcome, risk, tuple(dict.fromkeys(reasons)))
 
 
+def entity_risk(entity: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, str]:
+    """Il rischio di un dispositivo in sé, a prescindere dall'azione, con la regola che lo dà."""
+    return _action_risk(entity, None, catalog, config)
+
+
 def _action_risk(
     entity: Entity,
     service: str | None,

@@ -24,7 +24,8 @@ def entity_details(data: dict[str, Any], entity_id: str) -> dict[str, Any] | Non
         return None
     return {
         **entry,
-        "aliases": [],
+        # Come HA 2026: None sta per "il nome dell'entità".
+        "aliases": [None],
         "capabilities": None,
         "device_class": None,
         "original_device_class": None,

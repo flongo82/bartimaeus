@@ -9,6 +9,7 @@ import pytest
 
 from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
+from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
 from tests.test_dialog_fast_lane import CLOSE_KITCHEN_SHUTTER
@@ -80,6 +81,36 @@ async def test_cerca_unknown_area(capsys: pytest.CaptureFixture[str]) -> None:
     args = argparse.Namespace(casa_di_prova=True, testo="luci", area="cantina", dominio=None)
     assert await cli._cerca(Settings(), args) == 1
     assert "cantina" in capsys.readouterr().out
+
+
+async def test_verifica_on_the_test_house(capsys: pytest.CaptureFixture[str]) -> None:
+    # 1: c'è un problema di sicurezza (la presa della caldaia è verde).
+    assert await cli._verifica(Settings(), argparse.Namespace(casa_di_prova=True)) == 1
+
+    out = capsys.readouterr().out
+    assert out.startswith("Casa di prova: 13 entità visibili in 7 stanze.\n")
+    assert "Per la policy (predefinita): 4 verdi, 6 gialle, 3 rosse." in out
+    assert '"switch.presa_caldaia" = "giallo"' in out
+    assert "«Tapparella soggiorno» (cover.tapparella_soggiorno): solo come" in out
+
+
+async def test_verifica_on_home_assistant(
+    fake_ha: FakeHomeAssistant, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        default_policy_text().replace(
+            '# "switch.presa_caldaia" = "rosso"', '"switch.presa_caldaia" = "rosso"'
+        )
+    )
+    settings = replace(settings_for(fake_ha), policy_path=policy)
+
+    assert await cli._verifica(settings, argparse.Namespace(casa_di_prova=False)) == 0
+
+    out = capsys.readouterr().out
+    assert f"Per la policy ({policy})" in out
+    assert "Sicurezza" not in out
+    assert "Corsia veloce (1)" in out
 
 
 def chat_args(**overrides: object) -> argparse.Namespace:

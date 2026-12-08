@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import anthropic
 
+from bartimaeus import verifica
 from bartimaeus.agent import EFFORTS, Agent, AgentError, Usage
 from bartimaeus.audit import AuditLog
 from bartimaeus.config import ConfigError, Settings, load_settings
@@ -26,7 +27,7 @@ from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
 from bartimaeus.ha.client import HAClient, HAError
 from bartimaeus.ha.loader import CatalogManager, catalog_from_snapshot, load_catalog, sample_house
 from bartimaeus.plan import Plan
-from bartimaeus.policy import PolicyConfigError, load_policy
+from bartimaeus.policy import PolicyConfigError, Risk, load_policy
 from bartimaeus.prove import (
     PLAN_MISMATCH,
     CaseError,
@@ -68,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument("--area", help="stanza o piano, es. 'soggiorno' o 'primo piano'")
     search.add_argument("--dominio", help="dominio HA, es. 'cover' o 'light'")
     commands.add_parser("osserva", help="mostra in tempo reale le modifiche al catalogo")
+    commands.add_parser(
+        "verifica",
+        parents=[source],
+        help="controlla nomi, stanze e tipi dei dispositivi e segnala cosa sistemare",
+    )
     chat = commands.add_parser(
         "chat",
         parents=[source],
@@ -151,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         "catalogo": _catalogo,
         "cerca": _cerca,
         "osserva": _osserva,
+        "verifica": _verifica,
         "chat": _chat,
         "registro": _registro,
         "prove": _prove,
@@ -170,6 +177,22 @@ async def _catalogo(settings: Settings, args: argparse.Namespace) -> int:
     print(_summary(catalog, origin, settings), end="\n\n")
     print(catalog.render_compact(), end="")
     return 0
+
+
+async def _verifica(settings: Settings, args: argparse.Namespace) -> int:
+    """Esce con 1 se ci sono problemi di sicurezza, così si può usare negli script."""
+    policy = load_policy(settings.policy_path)
+    catalog, origin = await _load_once(settings, args)
+    findings = verifica.check(catalog, policy)
+    counts = verifica.risk_counts(catalog, policy)
+    policy_name = str(settings.policy_path) if settings.policy_path else "predefinita"
+    print(
+        f"{origin}: {len(catalog.entities)} entità visibili in {len(catalog.areas)} stanze.\n"
+        f"Per la policy ({policy_name}): {counts[Risk.GREEN]} verdi, "
+        f"{counts[Risk.YELLOW]} gialle, {counts[Risk.RED]} rosse.\n"
+    )
+    print(verifica.render(findings) or "Niente da segnalare.")
+    return 1 if any(f.group is verifica.Group.SAFETY for f in findings) else 0
 
 
 async def _cerca(settings: Settings, args: argparse.Namespace) -> int:

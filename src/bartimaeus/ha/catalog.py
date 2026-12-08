@@ -51,6 +51,9 @@ class Entity:
     supported_features: int = 0
     state: str = "unknown"
     attributes: Mapping[str, Any] = field(default_factory=dict)
+    # True se Assist la riconosce anche per nome, False se solo per alias
+    # (in HA 2026 il nome è un alias come gli altri), None se non si sa.
+    assist_name: bool | None = None
 
     @property
     def domain(self) -> str:
@@ -350,6 +353,7 @@ def build_catalog(raw: RawHAData) -> Catalog:
         device = devices.get(device_id) if device_id else None
         # L'area impostata sull'entità vince su quella del dispositivo.
         area_id = (entry.get("area_id") if entry else None) or (device.area_id if device else None)
+        raw_aliases = details.get("aliases")
         entities[entity_id] = Entity(
             entity_id=entity_id,
             name=attributes.get("friendly_name") or entity_id,
@@ -362,6 +366,8 @@ def build_catalog(raw: RawHAData) -> Catalog:
             supported_features=int(attributes.get("supported_features") or 0),
             state=state.get("state", "unknown"),
             attributes=attributes,
+            # Tra gli alias, None sta per "il nome dell'entità".
+            assist_name=None in raw_aliases if isinstance(raw_aliases, list) else None,
         )
 
     services = {

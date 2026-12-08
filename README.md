@@ -13,6 +13,7 @@ Assistente vocale agentico per Home Assistant: lo chiami per nome, gli parli in 
 - **Conferme vocali.** Il "sì" e il "no" sono interpretati con regole fisse, senza LLM.
 - **Esecuzione con verifica.** Le azioni confermate partono verso Home Assistant, e Bartimaeus controlla che ogni dispositivo reagisca. Al primo errore si ferma e dice cosa ha fatto e cosa no.
 - **Annulla.** "Annulla" rimette com'era ciò che l'ultimo comando ha cambiato: è un piano come gli altri, che passa dalla policy e chiede sempre conferma.
+- **Verifica della casa.** `bartimaeus verifica` segnala cosa sistemare in HA perché Bartimaeus capisca bene e la policy riconosca i dispositivi delicati.
 - **Registro.** Ogni frase finisce in un file JSONL locale: chi, cosa, piano, decisione della policy, esito e stato dei dispositivi prima e dopo.
 - **Chat da terminale.** In modalità prova mostra cosa farebbe Bartimaeus senza eseguire nulla; con `--esegui` agisce davvero.
 - **Insieme di prove.** Oltre 100 casi in italiano, tra cui frasi ambigue, pericolose o senza senso, tentativi di aggirare le regole, ruoli diversi e conversazioni su più turni. Misura correttezza, latenza e costo di un modello.
@@ -35,6 +36,7 @@ Per la chat basta `ANTHROPIC_API_KEY`. Per collegarsi a un Home Assistant vero s
 .venv/bin/bartimaeus catalogo --casa-di-prova                    # il catalogo come lo vede l'agente
 .venv/bin/bartimaeus cerca tapparelle --area soggiorno           # ricerca nel catalogo di HA
 .venv/bin/bartimaeus osserva                                     # modifiche in HA in tempo reale
+.venv/bin/bartimaeus verifica                                    # cosa sistemare in HA: nomi, stanze, tipi
 .venv/bin/bartimaeus chat --esegui --dettagli                    # esegue davvero su HA (chiede conferma all'avvio)
 .venv/bin/bartimaeus registro -n 20                              # le ultime 20 frasi del registro
 ```
@@ -50,6 +52,16 @@ Collegata a Home Assistant, la chat non esegue niente finché non si aggiunge `-
 Dopo ogni azione Bartimaeus segue gli eventi di HA e controlla che lo stato cambi come previsto, per al massimo 3 secondi. Non aspetta la fine della corsa: una tapparella che ha cominciato a chiudersi conta come riuscita. Per serrature, porte e cancelli lo dice ("Basculante garage non ha ancora finito: controlla che arrivi in fondo"). Se un dispositivo non risponde o HA rifiuta un comando, lo dice ("Tapparella cucina non ha risposto"). Se HA non risponde affatto, dice che non sa se il comando è arrivato. Al primo errore si ferma, così non resta eseguita in silenzio solo una parte del piano.
 
 "Annulla", "torna indietro" o "rimetti com'era" rimettono com'era ciò che l'ultimo comando ha cambiato, entro 10 minuti. Sono frasi fisse, riconosciute senza LLM. Bartimaeus costruisce dallo stato di prima un piano come quelli dell'agente: lo valida, lo giudica con la policy e chiede sempre conferma. Per esempio "Per annullare l'ultimo comando: porto Tapparella cucina all'80%. Confermi?". Annullare una porta chiusa a chiave vuol dire sbloccarla, quindi serve il secondo fattore. Si ripristinano acceso/spento e luminosità, posizioni, modalità e temperature, serrature, valvole e volume. Ciò che non si può rimettere com'era viene detto: un colore, un brano in pausa, uno script già eseguito.
+
+### Verifica della casa
+
+Bartimaeus legge tutto da Home Assistant, quindi capisce la casa tanto bene quanto HA la descrive. `bartimaeus verifica` legge il catalogo senza cambiare niente e segnala cosa conviene sistemare, con il rimedio:
+
+- **Sicurezza.** Dispositivi il cui nome fa pensare a qualcosa di più delicato di come li vede la policy. Per esempio un cancello comandato da un relè registrato come interruttore, che per la policy è verde, o la presa di una stufa. Poi tapparelle senza tipo: se una è un garage o un cancello, la policy non lo sa. Per questi casi propone la riga da aggiungere alla policy.
+- **Comprensione.** Dispositivi senza stanza; nomi difficili da dire, cioè generici ("Luce 7"), con la marca ("Shelly 1PM"), con un codice o in inglese; lo stesso nome per più dispositivi della stessa stanza o per più stanze.
+- **Corsia veloce.** Entità che Assist non riconosce per nome, perché tra gli alias manca il nome.
+
+Sono euristiche: segnalano ciò che probabilmente va sistemato. Le eccezioni già scritte nella policy contano come decisioni prese, e non vengono più segnalate. Esce con codice 1 se c'è qualcosa da sistemare per la sicurezza. Con `--casa-di-prova` lavora sulla casa di esempio.
 
 ### Corsia veloce
 
