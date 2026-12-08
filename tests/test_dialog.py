@@ -1,3 +1,5 @@
+"""The dialog: plans, policy, confirmations and expiry, in Italian and in English."""
+
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -8,9 +10,13 @@ from bartimaeus.agent import AgentReply, Conversation
 from bartimaeus.dialog import Brain, Session, parse_yes_no
 from bartimaeus.execution import DryRunExecutor
 from bartimaeus.ha.catalog import Catalog, build_catalog
+from bartimaeus.languages import Language, get_language
 from bartimaeus.plan import Action, Plan
 from bartimaeus.policy import Outcome, PolicyConfig, load_policy
 from tests.conftest import raw_from
+
+IT = get_language("it")
+EN = get_language("en")
 
 LIGHT_ON = Plan((Action("light", "turn_on", ("light.cucina",)),))
 CLOSE_KITCHEN = Plan((Action("cover", "close_cover", ("cover.tapparella_cucina",)),))
@@ -18,7 +24,7 @@ OPEN_GARAGE = Plan((Action("cover", "open_cover", ("cover.basculante_garage",)),
 
 
 class StubAgent:
-    """Restituisce risposte preparate, come farebbe l'agente vero."""
+    """Returns prepared replies, as the real agent would."""
 
     def __init__(self, *replies: AgentReply) -> None:
         self.replies = list(replies)
@@ -44,7 +50,7 @@ class Clock:
 
 
 def outcome(session: Session) -> str:
-    """L'esito che verrebbe riferito al modello al turno successivo."""
+    """The outcome the model would be told on the next turn."""
     [result] = session.conversation.take_pending_results()
     return result["content"]
 
@@ -65,6 +71,7 @@ def make_brain(
     clock: Clock,
     *replies: AgentReply,
     policy: PolicyConfig | None = None,
+    language: Language = IT,
     **kwargs: Any,
 ) -> tuple[Brain, StubAgent]:
     agent = StubAgent(*replies)
@@ -73,6 +80,7 @@ def make_brain(
         lambda: catalog,
         policy or load_policy(),
         executor,
+        language=language,
         clock=clock,
         **kwargs,
     )
@@ -83,9 +91,10 @@ async def test_text_replies_pass_through(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
     brain, _ = make_brain(catalog, executor, clock, AgentReply(text="Ci sono 20 gradi."))
-    turn = await brain.handle(Session(role="adulto"), "che temperatura c'è?")
+    turn = await brain.handle(Session(role="adult"), "che temperatura c'è?")
     assert turn.speech == "Ci sono 20 gradi."
     assert not turn.awaiting_reply
+    assert turn.outcome == "reply"
 
 
 async def test_green_plan_runs_when_confirmation_is_not_required(
@@ -93,45 +102,49 @@ async def test_green_plan_runs_when_confirmation_is_not_required(
 ) -> None:
     relaxed = replace(load_policy(), always_confirm=False)
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=LIGHT_ON), policy=relaxed)
-    session = Session(role="adulto")
+    session = Session(role="adult")
 
     turn = await brain.handle(session, "accendi la luce in cucina")
 
     assert turn.speech == "Fatto: ho acceso Luce cucina."
     assert turn.executed
+    assert turn.outcome == "executed"
     assert executor.executed == [LIGHT_ON]
-    assert outcome(session) == "Eseguito in modalità prova (nessuna azione reale)."
+    assert outcome(session) == "Executed in dry-run mode (no real action)."
 
 
 async def test_confirm_then_yes(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:
     brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
-    session = Session(role="adulto")
+    session = Session(role="adult")
 
     turn = await brain.handle(session, "chiudi la tapparella della cucina")
     assert turn.speech == "Chiudo Tapparella cucina. Confermi?"
     assert turn.awaiting_reply
     assert turn.decision is not None and turn.decision.outcome is Outcome.CONFIRM
+    assert (turn.kind, turn.outcome) == ("command", "confirm")
     assert executor.executed == []
 
     turn = await brain.handle(session, "sì, grazie")
     assert turn.speech == "Fatto: ho chiuso Tapparella cucina."
     assert turn.executed
+    assert (turn.kind, turn.outcome) == ("confirmation", "executed")
     assert executor.executed == [CLOSE_KITCHEN]
-    # Il "sì" è gestito senza disturbare l'agente.
+    # The "yes" is handled without bothering the agent.
     assert agent.heard == ["chiudi la tapparella della cucina"]
 
 
 async def test_confirm_then_no(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
     turn = await brain.handle(session, "no, lascia stare")
 
     assert turn.speech == "Va bene, non faccio niente."
     assert not turn.executed
+    assert turn.outcome == "cancelled"
     assert executor.executed == []
-    assert outcome(session) == "Annullato dall'utente."
+    assert outcome(session) == "Cancelled by the user."
 
 
 async def test_anything_else_cancels_and_becomes_a_new_request(
@@ -144,7 +157,7 @@ async def test_anything_else_cancels_and_becomes_a_new_request(
         AgentReply(plan=CLOSE_KITCHEN),
         AgentReply(text="Va bene, solo a metà allora?"),
     )
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
     turn = await brain.handle(session, "sì ma solo a metà")
@@ -160,7 +173,7 @@ async def test_a_late_yes_or_no_is_not_sent_to_the_agent(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock, answer: str
 ) -> None:
     brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
     clock.now = 31
@@ -169,7 +182,7 @@ async def test_a_late_yes_or_no_is_not_sent_to_the_agent(
     assert turn.speech == "La richiesta è scaduta, quindi non ho fatto niente. Se vuoi, ripetila."
     assert executor.executed == []
     assert agent.heard == ["chiudi la tapparella della cucina"]
-    assert outcome(session) == "Annullato: l'utente non ha confermato in tempo."
+    assert outcome(session) == "Cancelled: the user did not confirm in time."
 
 
 async def test_after_expiry_a_new_request_goes_to_the_agent(
@@ -178,7 +191,7 @@ async def test_after_expiry_a_new_request_goes_to_the_agent(
     brain, agent = make_brain(
         catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Ciao!")
     )
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
     clock.now = 31
@@ -190,13 +203,14 @@ async def test_after_expiry_a_new_request_goes_to_the_agent(
 
 async def test_denied_by_role(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=OPEN_GARAGE))
-    session = Session(role="ragazzo")
+    session = Session(role="teen")
 
     turn = await brain.handle(session, "apri il garage")
 
-    assert turn.speech.startswith("Non posso farlo: il ruolo 'ragazzo'")
+    assert turn.speech.startswith("Non posso farlo: il ruolo 'teen'")
     assert not turn.awaiting_reply
-    assert outcome(session).startswith("Negato dalla policy di sicurezza")
+    assert turn.outcome == "denied"
+    assert outcome(session).startswith("Denied by the safety policy")
 
 
 async def test_a_red_guess_is_refused_with_a_reason(
@@ -204,7 +218,7 @@ async def test_a_red_guess_is_refused_with_a_reason(
 ) -> None:
     guess = replace(OPEN_GARAGE, assumptions=("non c'è un cancello: intendo il garage",))
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=guess))
-    session = Session(role="adulto")
+    session = Session(role="adult")
 
     turn = await brain.handle(session, "apri il cancello")
 
@@ -220,15 +234,17 @@ async def test_second_factor_missing(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=OPEN_GARAGE))
-    session = Session(role="adulto")
+    session = Session(role="adult")
 
     turn = await brain.handle(session, "apri il garage")
     assert "secondo fattore" in turn.speech
+    assert turn.outcome == "confirm_second_factor"
     turn = await brain.handle(session, "sì")
 
     assert not turn.executed
     assert "non è ancora disponibile" in turn.speech
     assert executor.executed == []
+    assert outcome(session) == "Not executed: second factor not available."
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -244,7 +260,7 @@ async def test_second_factor(
     brain, _ = make_brain(
         catalog, executor, clock, AgentReply(plan=OPEN_GARAGE), second_factor=second_factor
     )
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "apri il garage")
     turn = await brain.handle(session, "confermo")
 
@@ -262,19 +278,20 @@ async def test_confirmation_rechecks_a_changed_house(
         lambda: current["catalog"],
         load_policy(),
         executor,
+        language=IT,
         clock=clock,
     )
-    session = Session(role="adulto")
+    session = Session(role="adult")
     await brain.handle(session, "chiudi la tapparella della cucina")
 
-    # Prima del "sì" la tapparella sparisce dal catalogo (es. non è più esposta).
+    # Before the "yes" the blind disappears from the catalog (e.g. it is no longer exposed).
     entities = {k: v for k, v in catalog.entities.items() if k != "cover.tapparella_cucina"}
     current["catalog"] = replace(catalog, entities=entities)
     turn = await brain.handle(session, "sì")
 
     assert not turn.executed
     assert turn.speech == "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
-    assert outcome(session).startswith("Non eseguito: nel frattempo la casa è cambiata")
+    assert outcome(session).startswith("Not executed: the house changed in the meantime")
 
 
 async def test_confirmation_applies_the_stricter_decision(
@@ -286,13 +303,14 @@ async def test_confirmation_applies_the_stricter_decision(
         lambda: current["catalog"],
         load_policy(),
         executor,
+        language=IT,
         clock=clock,
     )
-    session = Session(role="adulto")
+    session = Session(role="adult")
     turn = await brain.handle(session, "chiudi la tapparella della cucina")
     assert turn.decision is not None and turn.decision.outcome is Outcome.CONFIRM
 
-    # Prima del "sì" qualcuno cambia il tipo dell'entità in "garage".
+    # Before the "yes" someone changes the entity's type to "garage".
     shutter = catalog.entities["cover.tapparella_cucina"]
     entities = {**catalog.entities, shutter.entity_id: replace(shutter, device_class="garage")}
     current["catalog"] = replace(catalog, entities=entities)
@@ -305,9 +323,9 @@ async def test_confirmation_applies_the_stricter_decision(
 
 
 async def test_quiet_hours_use_the_wall_clock(
-    casa: dict[str, Any], executor: DryRunExecutor, clock: Clock
+    house: dict[str, Any], executor: DryRunExecutor, clock: Clock
 ) -> None:
-    full = build_catalog(raw_from(casa, exposure="all"))
+    full = build_catalog(raw_from(house, exposure="all"))
     tv = Plan((Action("media_player", "turn_on", ("media_player.tv_soggiorno",)),))
     relaxed = replace(load_policy(), always_confirm=False)
 
@@ -320,7 +338,7 @@ async def test_quiet_hours_use_the_wall_clock(
             policy=relaxed,
             wall_clock=lambda hour=hour: datetime(2026, 11, 8, hour, 30),
         )
-        turn = await brain.handle(Session(role="adulto"), "accendi la tv")
+        turn = await brain.handle(Session(role="adult"), "accendi la tv")
         assert turn.awaiting_reply is awaiting
 
 
@@ -346,4 +364,116 @@ async def test_quiet_hours_use_the_wall_clock(
     ],
 )
 def test_parse_yes_no(text: str, expected: bool | None) -> None:
-    assert parse_yes_no(text) is expected
+    assert parse_yes_no(text, IT) is expected
+
+
+# --- In English ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("yes", True),
+        ("Yes, please.", True),
+        ("yeah sure", True),
+        ("go ahead", True),
+        ("OK, do it", True),
+        ("all right, thanks Bartimaeus", True),
+        ("no", False),
+        ("No thanks.", False),
+        ("never mind", False),
+        ("don't do it", False),
+        ("cancel", False),
+        ("yes but only in the kitchen", None),
+        ("no, just the kitchen", None),
+        ("yes no", None),
+        ("turn on the light", None),
+        ("", None),
+    ],
+)
+def test_parse_yes_no_in_english(text: str, expected: bool | None) -> None:
+    assert parse_yes_no(text, EN) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "language"), [("yes", IT), ("sure", IT), ("sì", EN), ("certo", EN)]
+)
+def test_a_yes_in_another_language_is_not_an_answer(text: str, language: Language) -> None:
+    assert parse_yes_no(text, language) is None
+
+
+async def test_english_confirm_then_yes(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), language=EN)
+    session = Session(role="adult")
+
+    turn = await brain.handle(session, "close the kitchen blind")
+    assert turn.speech == "I'll close Tapparella cucina. Shall I go ahead?"
+    assert turn.awaiting_reply
+    assert turn.outcome == "confirm"
+
+    turn = await brain.handle(session, "yes, please")
+    assert turn.speech == "Done: I closed Tapparella cucina."
+    assert turn.executed
+    assert executor.executed == [CLOSE_KITCHEN]
+    assert agent.heard == ["close the kitchen blind"]
+    assert outcome(session) == "Executed in dry-run mode (no real action)."
+
+
+async def test_english_confirm_then_no(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), language=EN)
+    session = Session(role="adult")
+    await brain.handle(session, "close the kitchen blind")
+
+    turn = await brain.handle(session, "no, never mind")
+
+    assert turn.speech == "All right, I won't do anything."
+    assert turn.outcome == "cancelled"
+    assert executor.executed == []
+    assert outcome(session) == "Cancelled by the user."
+
+
+async def test_english_denial_and_second_factor(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=OPEN_GARAGE),
+        AgentReply(plan=OPEN_GARAGE),
+        language=EN,
+    )
+
+    turn = await brain.handle(Session(role="teen"), "open the garage")
+    assert turn.speech == "I can't do that: the 'teen' role only goes up to yellow."
+
+    session = Session(role="adult")
+    turn = await brain.handle(session, "open the garage")
+    assert turn.speech == (
+        "I'll open Basculante garage. It's a sensitive action: after your yes, "
+        "the second factor will be needed too. Shall I go ahead?"
+    )
+    turn = await brain.handle(session, "yes")
+    assert turn.speech == "The second factor isn't available yet, so I won't do it."
+    assert executor.executed == []
+
+
+async def test_english_late_answer(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), language=EN)
+    session = Session(role="adult")
+    await brain.handle(session, "close the kitchen blind")
+
+    clock.now = 31
+    turn = await brain.handle(session, "yes")
+
+    assert turn.speech == (
+        "The request has expired, so I didn't do anything. Say it again if you like."
+    )
+    assert executor.executed == []
+    assert agent.heard == ["close the kitchen blind"]

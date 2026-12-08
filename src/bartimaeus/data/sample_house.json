@@ -1,4 +1,5 @@
 {
+  "language": "it",
   "floors": [
     {"floor_id": "piano_terra", "name": "Piano terra", "level": 0, "aliases": [], "icon": null, "created_at": 0, "modified_at": 0},
     {"floor_id": "primo_piano", "name": "Primo piano", "level": 1, "aliases": ["sopra", "piano di sopra"], "icon": null, "created_at": 0, "modified_at": 0}

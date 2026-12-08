@@ -7,6 +7,7 @@ import pytest
 
 from bartimaeus.execution import (
     DryRunExecutor,
+    EntityResult,
     ExecutionReport,
     HAExecutor,
     Status,
@@ -16,17 +17,20 @@ from bartimaeus.execution import (
 from bartimaeus.ha.catalog import Catalog, Entity, build_catalog
 from bartimaeus.ha.client import HAClient, HACommandError
 from bartimaeus.ha.loader import CatalogManager
+from bartimaeus.languages import get_language
 from bartimaeus.plan import Action, Plan
 from bartimaeus.simulation import simulate
 from tests.conftest import raw_from
 from tests.fake_ha import FakeHomeAssistant
 
-# Come reagisce la casa finta a un servizio: entity_id -> nuovo stato (o None: nessuna reazione).
+IT = get_language("it")
+
+# How the fake house reacts to a service: entity_id -> new state (or None: no reaction).
 Reaction = Callable[[str, Action], Mapping[str, Any] | None]
 
 
 class FakeServices:
-    """HA finto minimale: riceve call_service e aggiorna il catalogo come farebbero gli eventi."""
+    """Minimal fake HA: receives call_service and updates the catalog as the events would."""
 
     def __init__(self, catalog: Catalog, reaction: Reaction | None = None) -> None:
         self.catalog = catalog
@@ -45,7 +49,7 @@ class FakeServices:
         if key in self.hang_on:
             await asyncio.sleep(10)
         if key in self.fail_on:
-            raise HACommandError("home_assistant_error", f"{key} non riuscito")
+            raise HACommandError("home_assistant_error", f"{key} failed")
         action = Action(
             payload["domain"],
             payload["service"],
@@ -88,7 +92,7 @@ async def test_calls_the_service_and_verifies(catalog: Catalog) -> None:
     assert result.name == "Plafoniera soggiorno"
     assert report.ok
     assert not report.dry_run
-    assert report.problems() == []
+    assert report.problems(IT) == []
 
 
 async def test_a_moving_shutter_counts_as_a_reaction(catalog: Catalog) -> None:
@@ -101,7 +105,7 @@ async def test_a_moving_shutter_counts_as_a_reaction(catalog: Catalog) -> None:
 
     report = await executor_for(catalog, services, verify_timeout=5).execute(plan)
 
-    # Non aspetta i 5 secondi: la tapparella si muove nella direzione giusta.
+    # It does not wait the 5 seconds: the blind is moving the right way.
     assert statuses(report) == {"cover.tapparella_cucina": Status.MOVING}
     assert report.ok
 
@@ -136,12 +140,12 @@ async def test_no_reaction_is_reported(catalog: Catalog) -> None:
         "light.plafoniera_soggiorno": Status.NO_RESPONSE,
         "cover.tapparella_cucina": Status.NO_RESPONSE,
     }
-    assert report.problems() == ["Plafoniera soggiorno e Tapparella cucina non hanno risposto"]
+    assert report.problems(IT) == ["Plafoniera soggiorno e Tapparella cucina non hanno risposto"]
 
 
 async def test_already_in_the_wanted_state_is_done_at_once(catalog: Catalog) -> None:
     services = FakeServices(catalog, lambda entity_id, action: None)
-    plan = Plan((Action("light", "turn_off", ("light.cucina",)),))  # già spenta
+    plan = Plan((Action("light", "turn_off", ("light.cucina",)),))  # already off
 
     report = await executor_for(catalog, services, verify_timeout=5).execute(plan)
 
@@ -167,13 +171,59 @@ async def test_stops_at_the_first_error_and_says_what_it_did_not_do(catalog: Cat
         "cover.tapparella_cucina": Status.FAILED,
         "switch.presa_caldaia": Status.SKIPPED,
     }
-    assert report.error == "home_assistant_error: cover.close_cover non riuscito"
-    assert report.problems() == [
+    assert report.error == "home_assistant_error: cover.close_cover failed"
+    assert report.problems(IT) == [
         "non sono riuscito a comandare Tapparella cucina",
         "per questo mi sono fermato e non ho toccato Presa caldaia",
     ]
     assert not report.ok
     assert catalog.entities["switch.presa_caldaia"].state == "on"
+
+
+def test_status_values_are_the_ones_in_the_audit_log() -> None:
+    assert [status.value for status in Status] == [
+        "done",
+        "moving",
+        "unverified",
+        "no_response",
+        "failed",
+        "uncertain",
+        "skipped",
+        "dry_run",
+    ]
+
+
+def test_the_report_speaks_the_language_asked_for() -> None:
+    def result(entity_id: str, name: str, status: Status, **kwargs: Any) -> EntityResult:
+        return EntityResult(entity_id, name, status, **kwargs)
+
+    report = ExecutionReport(
+        (
+            result("cover.garage", "Garage door", Status.MOVING, delicate=True),
+            result("cover.gate", "Gate", Status.MOVING, delicate=True),
+            result("cover.kitchen", "Kitchen blind", Status.MOVING),
+            result("light.kitchen", "Kitchen light", Status.FAILED),
+            result("light.hall", "Hall light", Status.UNCERTAIN),
+            result("light.porch", "Porch light", Status.NO_RESPONSE),
+            result("switch.fan", "Fan", Status.SKIPPED),
+        ),
+        dry_run=False,
+    )
+    english = get_language("en")
+
+    assert report.problems(english) == [
+        "I couldn't control Kitchen light",
+        "Home Assistant didn't answer, so I don't know whether Hall light got the command",
+        "Porch light didn't respond",
+        "so I stopped and didn't touch Fan",
+    ]
+    # Only delicate entities are mentioned: a blind on its way is no news.
+    assert report.notes(english) == [
+        "Garage door and Gate haven't finished moving yet: check that they get all the way"
+    ]
+    assert report.notes(IT) == [
+        "Garage door e Gate non hanno ancora finito: controlla che arrivino in fondo"
+    ]
 
 
 async def test_a_call_that_never_returns_is_uncertain(catalog: Catalog) -> None:
@@ -184,8 +234,8 @@ async def test_a_call_that_never_returns_is_uncertain(catalog: Catalog) -> None:
     report = await executor_for(catalog, services, call_timeout=0.05).execute(plan)
 
     assert statuses(report) == {"light.plafoniera_soggiorno": Status.UNCERTAIN}
-    assert report.error == "nessuna risposta da Home Assistant"
-    assert report.problems() == [
+    assert report.error == "no answer from Home Assistant"
+    assert report.problems(IT) == [
         "Home Assistant non ha risposto, quindi non so se Plafoniera soggiorno abbia ricevuto "
         "il comando"
     ]
@@ -194,7 +244,7 @@ async def test_a_call_that_never_returns_is_uncertain(catalog: Catalog) -> None:
 async def test_a_dropped_connection_is_uncertain_not_a_crash(catalog: Catalog) -> None:
     class Dropping(FakeServices):
         async def command(self, command_type: str, **payload: Any) -> Any:
-            raise ConnectionResetError("chiusa")
+            raise ConnectionResetError("closed")
 
     plan = Plan((Action("light", "turn_off", ("light.plafoniera_soggiorno",)),))
 
@@ -216,7 +266,7 @@ async def test_a_timed_out_command_that_worked_anyway_is_done(catalog: Catalog) 
     report = await executor_for(catalog, SlowButDone(catalog), call_timeout=0.05).execute(plan)
 
     assert statuses(report) == {"light.plafoniera_soggiorno": Status.DONE}
-    assert report.problems() == []
+    assert report.problems(IT) == []
 
 
 async def test_unpredictable_services_are_not_verified(catalog: Catalog) -> None:
@@ -267,7 +317,7 @@ async def test_an_entity_changed_before_the_error_is_not_untouched(catalog: Cata
     report = await executor_for(catalog, services).execute(plan)
 
     assert statuses(report) == {
-        "light.cucina": Status.DONE,  # acceso dalla prima azione, non "non toccato"
+        "light.cucina": Status.DONE,  # turned on by the first action, not "untouched"
         "cover.tapparella_cucina": Status.FAILED,
         "light.comodino": Status.SKIPPED,
     }
@@ -281,7 +331,7 @@ async def test_part_of_a_failed_action_may_have_worked(catalog: Catalog) -> None
             self.catalog.update_state(
                 light.entity_id, {"state": "off", "attributes": dict(light.attributes)}
             )
-            raise HACommandError("home_assistant_error", "Luce cucina non raggiungibile")
+            raise HACommandError("home_assistant_error", "Luce cucina unreachable")
 
     plan = Plan((Action("light", "turn_off", ("light.plafoniera_soggiorno", "light.comodino")),))
     lamp = catalog.entities["light.comodino"]
@@ -295,8 +345,8 @@ async def test_part_of_a_failed_action_may_have_worked(catalog: Catalog) -> None
     }
 
 
-async def test_a_delicate_entity_still_moving_is_mentioned(casa: dict[str, Any]) -> None:
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+async def test_a_delicate_entity_still_moving_is_mentioned(house: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(house, exposure="all"))
     door = catalog.entities["lock.porta_ingresso"]
     catalog.update_state(door.entity_id, {"state": "unlocked", "attributes": door.attributes})
 
@@ -309,16 +359,18 @@ async def test_a_delicate_entity_still_moving_is_mentioned(casa: dict[str, Any])
 
     assert statuses(report) == {"lock.porta_ingresso": Status.MOVING}
     assert report.ok
-    assert report.notes() == ["Porta ingresso non ha ancora finito: controlla che arrivi in fondo"]
+    assert report.notes(IT) == [
+        "Porta ingresso non ha ancora finito: controlla che arrivi in fondo"
+    ]
 
 
-# --- Attese -----------------------------------------------------------------
+# --- Expectations -----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("entity_id", "services", "actual", "status"),
     [
-        # Acceso, poi un'altra azione: basta che sia acceso, in qualunque modo.
+        # Turned on, then another action: it is enough that it is on, in any way.
         ("climate.termostato", ["turn_on", "set_temperature"], "heat_cool", Status.DONE),
         ("climate.termostato", ["turn_on", "set_hvac_mode"], "heat_cool", None),
         ("switch.presa_caldaia", ["turn_off", "turn_on"], "on", Status.DONE),
@@ -337,7 +389,7 @@ def test_turn_on_followed_by_other_actions(
 
 
 def test_unmodeled_parameters_are_not_verified(catalog: Catalog) -> None:
-    lamp = catalog.entities["light.plafoniera_soggiorno"]  # già accesa
+    lamp = catalog.entities["light.plafoniera_soggiorno"]  # already on
     brightness = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness": 20})
     transition = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"transition": 2})
     assert expectation(lamp, [brightness]) is None
@@ -408,13 +460,13 @@ def test_brightness_is_checked_with_tolerance(catalog: Catalog) -> None:
 def test_cover_movement_direction(
     catalog: Catalog, service: str, data: dict[str, Any], moving: set[str]
 ) -> None:
-    kitchen = catalog.entities["cover.tapparella_cucina"]  # aperta all'80%
+    kitchen = catalog.entities["cover.tapparella_cucina"]  # open at 80%
     exp = expectation(kitchen, [Action("cover", service, ("cover.tapparella_cucina",), data)])
     assert exp is not None
     assert exp.moving == moving
 
 
-# --- Con il protocollo vero, attraverso il client WebSocket -------------------
+# --- With the real protocol, through the WebSocket client --------------------
 
 
 async def test_end_to_end_with_events(fake_ha: FakeHomeAssistant, client: HAClient) -> None:

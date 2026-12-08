@@ -1,157 +1,176 @@
 # Bartimaeus
 
-Assistente vocale agentico per Home Assistant: lo chiami per nome, gli parli in italiano e lui capisce cosa fare in base ai dispositivi di casa, chiedendo conferma quando c'è un dubbio.
+Agentic voice assistant for Home Assistant: you call it by name, talk to it in the language of the house, and it works out what to do from the devices in your home, asking for confirmation when in doubt.
 
-## Stato
+## Status
 
-**Fase 1, cervello testuale: in corso.** Ci sono già:
+**Phase 1, text brain: in progress.** Already there:
 
-- **Catalogo delle capacità.** Bartimaeus si collega a Home Assistant, legge piani, stanze, dispositivi, entità e servizi, e resta aggiornato quando aggiungi o modifichi qualcosa.
-- **Agente** (Claude). Capisce la richiesta e propone un piano di azioni.
-- **Corsia veloce.** I comandi semplici ("spegni la luce della cucina", "tapparella del soggiorno al 30%") li riconosce Home Assistant in pochi millisecondi, senza LLM. Il piano che ne esce passa dalla stessa policy e dalle stesse conferme di quelli dell'agente.
-- **Policy di sicurezza** con ruoli. Decide se eseguire, chiedere conferma o chiedere anche un secondo fattore. Sulle azioni delicate non va a intuito: se l'agente ha dovuto fare ipotesi, le rifiuta. Si configura in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
-- **Conferme vocali.** Il "sì" e il "no" sono interpretati con regole fisse, senza LLM.
-- **Esecuzione con verifica.** Le azioni confermate partono verso Home Assistant, e Bartimaeus controlla che ogni dispositivo reagisca. Al primo errore si ferma e dice cosa ha fatto e cosa no.
-- **Annulla.** "Annulla" rimette com'era ciò che l'ultimo comando ha cambiato: è un piano come gli altri, che passa dalla policy e chiede sempre conferma.
-- **Verifica della casa.** `bartimaeus verifica` segnala cosa sistemare in HA perché Bartimaeus capisca bene e la policy riconosca i dispositivi delicati.
-- **Registro.** Ogni frase finisce in un file JSONL locale: chi, cosa, piano, decisione della policy, esito e stato dei dispositivi prima e dopo.
-- **Chat da terminale.** In modalità prova mostra cosa farebbe Bartimaeus senza eseguire nulla; con `--esegui` agisce davvero.
-- **Insieme di prove.** Oltre 100 casi in italiano, tra cui frasi ambigue, pericolose o senza senso, tentativi di aggirare le regole, ruoli diversi e conversazioni su più turni. Misura correttezza, latenza e costo di un modello.
+- **Capability catalog.** Bartimaeus connects to Home Assistant, reads floors, areas, devices, entities and services, and stays up to date when you add or change something.
+- **Agent** (Claude). It understands the request and proposes a plan of actions.
+- **Fast lane.** Simple commands ("turn off the kitchen light", "living room blind to 30%") are recognized by Home Assistant in a few milliseconds, without an LLM. The resulting plan goes through the same policy and the same confirmations as the agent's.
+- **Safety policy** with roles. It decides whether to run, ask for confirmation, or ask for a second factor as well. On sensitive actions it does not go by guesswork: if the agent had to make assumptions, it refuses them. It is configured in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
+- **Spoken confirmations.** "Yes" and "no" are interpreted with fixed rules, without an LLM.
+- **Execution with verification.** Confirmed actions go to Home Assistant, and Bartimaeus checks that every device reacts. At the first error it stops and says what it did and what it did not.
+- **Undo.** "Undo" puts back what the last command changed: it is a plan like the others, which goes through the policy and always asks for confirmation.
+- **House check.** `bartimaeus verify` reports what to fix in HA so that Bartimaeus understands well and the policy recognizes the sensitive devices.
+- **Audit log.** Every sentence ends up in a local JSONL file: who, what, plan, policy decision, outcome, and the state of the devices before and after.
+- **Terminal chat.** In dry-run mode it shows what Bartimaeus would do without running anything; with `--execute` it really acts.
+- **Two languages.** Italian and English; Bartimaeus speaks the language set in Home Assistant (see [Languages](#languages)).
+- **Eval set.** Over 100 cases in Italian, including ambiguous, dangerous or nonsensical sentences, attempts to get around the rules, different roles and multi-turn conversations. It measures a model's correctness, latency and cost.
 
-## Installazione (sviluppo)
+## Installation (development)
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-cp .env.example .env   # poi compila le variabili che ti servono
+cp .env.example .env   # then fill in the variables you need
 ```
 
-Per la chat basta `ANTHROPIC_API_KEY`. Per collegarsi a un Home Assistant vero servono anche `HA_URL` e `HA_TOKEN`.
+For the chat, `ANTHROPIC_API_KEY` is enough. To connect to a real Home Assistant you also need `HA_URL` and `HA_TOKEN`.
 
-## Comandi
+## Commands
 
 ```bash
-.venv/bin/bartimaeus chat --casa-di-prova --dettagli             # parla con Bartimaeus (modalità prova)
-.venv/bin/bartimaeus chat --casa-di-prova --ruolo ragazzo        # ...con i permessi di un ragazzo
-.venv/bin/bartimaeus catalogo --casa-di-prova                    # il catalogo come lo vede l'agente
-.venv/bin/bartimaeus cerca tapparelle --area soggiorno           # ricerca nel catalogo di HA
-.venv/bin/bartimaeus osserva                                     # modifiche in HA in tempo reale
-.venv/bin/bartimaeus verifica                                    # cosa sistemare in HA: nomi, stanze, tipi
-.venv/bin/bartimaeus chat --esegui --dettagli                    # esegue davvero su HA (chiede conferma all'avvio)
-.venv/bin/bartimaeus registro -n 20                              # le ultime 20 frasi del registro
+.venv/bin/bartimaeus chat --sample-house --details               # talk to Bartimaeus (dry run)
+.venv/bin/bartimaeus chat --sample-house --role teen             # ...with a teen's permissions
+.venv/bin/bartimaeus catalog --sample-house                      # the catalog as the agent sees it
+.venv/bin/bartimaeus search blinds --area "living room"          # search HA's catalog
+.venv/bin/bartimaeus watch                                       # changes in HA as they happen
+.venv/bin/bartimaeus verify                                      # what to fix in HA: names, areas, types
+.venv/bin/bartimaeus chat --execute --details                    # really runs on HA (asks for confirmation at start)
+.venv/bin/bartimaeus log -n 20                                   # the last 20 sentences of the audit log
 ```
 
-Con `--casa-di-prova` si usa una casa di esempio inclusa nel progetto ([`casa_di_prova.json`](src/bartimaeus/data/casa_di_prova.json)) al posto di Home Assistant. Ha due piani, tapparelle, luci, termostato, serratura e basculante del garage. Le azioni confermate ne cambiano lo stato simulato, così le frasi successive vedono la casa aggiornata; a Home Assistant non arriva nulla.
+With `--sample-house`, a sample house included in the project ([`sample_house.json`](src/bartimaeus/data/sample_house.json)) is used instead of Home Assistant. It has two floors, blinds, lights, a thermostat, a lock and a garage door, and its names are Italian. Confirmed actions change its simulated state, so later sentences see the updated house; nothing reaches Home Assistant.
 
-Nella chat, `--dettagli` mostra il piano, la decisione della policy con le sue ragioni, i tempi, i token usati e il costo. Si esce con `/esci`, mentre `/nuova` ricomincia la conversazione. Una richiesta di conferma scade dopo 2 minuti (`--attesa-conferma SECONDI` per cambiarlo); a voce saranno 30 secondi.
+In the chat, `--details` shows the plan, the policy decision with its reasons, the timings, the tokens used and the cost. `/quit` (or `/exit`) quits, `/new` starts the conversation over. A request for confirmation expires after 2 minutes (`--confirm-timeout SECONDS` to change it); by voice it will be 30 seconds. `--role` sets who is speaking (`adult`, `teen`, `guest`; default `adult`) and `--area` the room they speak from.
 
-### Esecuzione, verifica e annulla
+### Execution, verification and undo
 
-Collegata a Home Assistant, la chat non esegue niente finché non si aggiunge `--esegui`. Con `--esegui` chiede all'avvio una conferma che nomina l'HA a cui è collegata, così non si agisce sulla casa sbagliata. Il secondo fattore vero (una notifica sul telefono di un adulto) non c'è ancora, quindi con `--esegui` le azioni rosse vengono rifiutate. Sull'HA di prova `--secondo-fattore-terminale` lo simula con una domanda nel terminale; sulla casa vera non ha senso, perché a rispondere sarebbe la stessa persona che ha appena detto sì.
+Connected to Home Assistant, the chat runs nothing until you add `--execute`. With `--execute` it asks at start for a confirmation that names the HA it is connected to, so you don't act on the wrong house. The real second factor (a notification on an adult's phone) is not there yet, so with `--execute` red actions are denied. On the sandbox HA, `--terminal-second-factor` simulates it with a question in the terminal; on the real house it makes no sense, because the one answering would be the same person who just said yes.
 
-Dopo ogni azione Bartimaeus segue gli eventi di HA e controlla che lo stato cambi come previsto, per al massimo 3 secondi. Non aspetta la fine della corsa: una tapparella che ha cominciato a chiudersi conta come riuscita. Per serrature, porte e cancelli lo dice ("Basculante garage non ha ancora finito: controlla che arrivi in fondo"). Se un dispositivo non risponde o HA rifiuta un comando, lo dice ("Tapparella cucina non ha risposto"). Se HA non risponde affatto, dice che non sa se il comando è arrivato. Al primo errore si ferma, così non resta eseguita in silenzio solo una parte del piano.
+After every action Bartimaeus follows HA's events and checks that the state changes as expected, for at most 3 seconds. It does not wait for the end of the travel: a blind that has started closing counts as a success. For locks, doors and gates it says so ("Garage door hasn't finished moving yet: check that it gets all the way"). If a device does not respond or HA refuses a command, it says so ("Kitchen blind didn't respond"). If HA does not answer at all, it says it does not know whether the command arrived. At the first error it stops, so that only part of the plan is not left silently done.
 
-"Annulla", "torna indietro" o "rimetti com'era" rimettono com'era ciò che l'ultimo comando ha cambiato, entro 10 minuti. Sono frasi fisse, riconosciute senza LLM. Bartimaeus costruisce dallo stato di prima un piano come quelli dell'agente: lo valida, lo giudica con la policy e chiede sempre conferma. Per esempio "Per annullare l'ultimo comando: porto Tapparella cucina all'80%. Confermi?". Annullare una porta chiusa a chiave vuol dire sbloccarla, quindi serve il secondo fattore. Si ripristinano acceso/spento e luminosità, posizioni, modalità e temperature, serrature, valvole e volume. Ciò che non si può rimettere com'era viene detto: un colore, un brano in pausa, uno script già eseguito.
+"Undo", "go back" or "put it back as it was" put back what the last command changed, within 10 minutes. They are fixed phrases, recognized without an LLM. From the state before, Bartimaeus builds a plan like the agent's: it validates it, judges it with the policy and always asks for confirmation. For example "To undo the last command: I'll set Kitchen blind to 80%. Shall I go ahead?". Undoing a locked door means unlocking it, so the second factor is needed. What gets restored: on/off and brightness, positions, modes and temperatures, locks, valves and volume. What cannot be put back is said out loud: a color, a paused track, a script that already ran.
 
-### Verifica della casa
+### House check
 
-Bartimaeus legge tutto da Home Assistant, quindi capisce la casa tanto bene quanto HA la descrive. `bartimaeus verifica` legge il catalogo senza cambiare niente e segnala cosa conviene sistemare, con il rimedio:
+Bartimaeus reads everything from Home Assistant, so it understands the house as well as HA describes it. `bartimaeus verify` reads the catalog without changing anything and reports what is worth fixing, with the remedy:
 
-- **Sicurezza.** Dispositivi il cui nome fa pensare a qualcosa di più delicato di come li vede la policy. Per esempio un cancello comandato da un relè registrato come interruttore, che per la policy è verde, o la presa di una stufa. Poi tapparelle senza tipo: se una è un garage o un cancello, la policy non lo sa. Per questi casi propone la riga da aggiungere alla policy.
-- **Comprensione.** Dispositivi senza stanza; nomi difficili da dire, cioè generici ("Luce 7"), con la marca ("Shelly 1PM"), con un codice o in inglese; lo stesso nome per più dispositivi della stessa stanza o per più stanze.
-- **Corsia veloce.** Entità che Assist non riconosce per nome, perché tra gli alias manca il nome.
+- **Safety.** Devices whose name suggests something more sensitive than the policy sees. For example a gate driven by a relay registered as a switch, which for the policy is green, or a heater's plug. Then blinds without a type: if one is a garage door or a gate, the policy does not know. For these it proposes the line to add to the policy.
+- **Understanding.** Devices without an area; names that are hard to say, that is generic ("Light 7"), with the brand ("Shelly 1PM"), with a code, or (in an Italian house) in English; the same name for several devices in the same area or for several areas.
+- **Fast lane.** Entities that Assist does not recognize by name, because the name is missing from the aliases.
 
-Sono euristiche: segnalano ciò che probabilmente va sistemato. Le eccezioni già scritte nella policy contano come decisioni prese, e non vengono più segnalate. Esce con codice 1 se c'è qualcosa da sistemare per la sicurezza. Con `--casa-di-prova` lavora sulla casa di esempio.
+These are heuristics: they report what probably needs fixing. Exceptions already written in the policy count as decisions taken and are no longer reported. It exits with code 1 if there is something to fix for safety. With `--sample-house` it works on the sample house.
 
-### Corsia veloce
+### Fast lane
 
-Collegata a Home Assistant, la chat prova prima il riconoscitore di frasi di HA, quello di Assist, che risponde in 5–30 ms. Lo usa solo per capire la frase, mai per eseguirla. Se HA riconosce un comando semplice, Bartimaeus ne fa un piano senza chiamare l'agente; altrimenti la frase va all'agente, che ci mette 2–3 secondi. La corsia gestisce accendi/spegni, apri/chiudi, luminosità, posizione delle tapparelle, temperatura e scene, su luci, prese, ventilatori, tapparelle, termostati e TV.
+Connected to Home Assistant, the chat first tries HA's sentence recognizer, the one Assist uses, which answers in 5–30 ms, in the language Bartimaeus speaks. It uses it only to understand the sentence, never to run it. If HA recognizes a simple command, Bartimaeus makes a plan of it without calling the agent; otherwise the sentence goes to the agent, which takes 2–3 seconds. The lane handles turn on/off, open/close, brightness, blind position, temperature and scenes, on lights, plugs, fans, blinds, thermostats and TVs.
 
-È prudente di proposito: basta un dubbio e decide l'agente. Vanno all'agente:
+It is cautious on purpose: any doubt and the agent decides. These go to the agent:
 
-- domande, negazioni, condizioni e tempi ("non", "se", "tra 5 minuti", "anzi"...);
-- frasi riconosciute solo in parte;
-- frasi senza stanza ("accendi la luce"), finché non si saprà da quale stanza si parla (Fase 2);
-- dispositivi delicati, cioè serrature, allarmi, valvole, garage, cancelli e porte;
-- un nome condiviso da più dispositivi;
-- frasi personalizzate e automazioni di HA.
+- questions, negations, conditions and times ("not", "if", "in 5 minutes", "instead"...);
+- sentences recognized only in part;
+- sentences without an area ("turn on the light"), until it is known which room the user is speaking from (Phase 2);
+- sensitive devices, that is locks, alarms, valves, garage doors, gates and doors;
+- a name shared by several devices;
+- custom sentences and HA automations.
 
-Poi, alla frase dopo, l'agente viene informato di cosa è stato fatto senza di lui. Sull'insieme di prove la corsia prende circa un quarto delle frasi e non ne sbaglia nessuna. HA riconosce un dispositivo per nome solo se è esposto ad Assist e se tra i suoi alias c'è anche il nome. `--senza-corsia-veloce` manda tutto all'agente, per confrontare.
+Then, at the next sentence, the agent is told what was done without it. On the eval set the lane takes about a quarter of the sentences and gets none of them wrong. HA recognizes a device by name only if it is exposed to Assist and its aliases include the name too. `--no-fast-lane` sends everything to the agent, for comparison.
 
-### Registro
+### Audit log
 
-Ogni frase aggiunge una riga a `~/.local/state/bartimaeus/registro.jsonl`, un file leggibile solo da te. La riga contiene ora, sessione, ruolo, stanza, frase, risposta, piano, decisione della policy con le ragioni, secondo fattore ed esito, con lo stato di ogni dispositivo prima e dopo. Per l'agente registra anche tempi, token e costo; per la corsia veloce, se è stata usata, l'intento riconosciuto e, se no, il motivo. `bartimaeus registro` mostra le ultime righe. Per spostarlo: `BARTIMAEUS_REGISTRO=percorso`; per disattivarlo: `BARTIMAEUS_REGISTRO=no`.
+Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used and the reason if not. `bartimaeus log` shows the last lines. To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
 
-## Home Assistant di prova
+## Languages
 
-Per provare Bartimaeus su un Home Assistant vero c'è uno script che lo fa girare con Podman, senza root e senza Docker, come servizio systemd del tuo utente. Usa l'immagine ufficiale e l'integrazione Demo, che crea dispositivi finti: luci, tapparelle, termostati, serrature, allarme e altri.
+Bartimaeus speaks the language of the house:
 
-La casa di prova vede solo i dispositivi finti. Il container ha una rete sua, e la porta 8123 è aperta solo su questo computer. Nella configurazione mancano le integrazioni che cercano dispositivi in rete (zeroconf, ssdp, dhcp, bluetooth, usb). Con la rete del computer, al primo avvio HA aveva aggiunto da solo il Chromecast vero del salotto.
+1. `BARTIMAEUS_LANGUAGE`, if set (for example `it` or `en`);
+2. otherwise Home Assistant's language setting (Settings → System → General);
+3. with `--sample-house`, the sample house's language, Italian.
+
+Available languages: Italian (`it`) and English (`en`). A region is ignored: `en-GB` is English. If the house speaks a language Bartimaeus does not know yet, it stops and asks you to set `BARTIMAEUS_LANGUAGE`.
+
+The language covers what Bartimaeus says, the words it listens for (yes and no, undo, the words that send a sentence to the agent), the words a catalog search knows ("blinds", "lights") and the vocabulary `verify` uses to judge names. Everything else is in English: code, logs, the command line and the agent's instructions.
+
+To add a language, copy [`src/bartimaeus/languages/en.py`](src/bartimaeus/languages/en.py), translate it, and register the new class in [`src/bartimaeus/languages/__init__.py`](src/bartimaeus/languages/__init__.py). [`base.py`](src/bartimaeus/languages/base.py) describes what a language pack holds.
+
+The sample house and the eval set are in Italian: device names, sentences and expected replies. The eval set says so with `language = "it"`, and its cases test the Italian pack.
+
+## Sandbox Home Assistant
+
+To try Bartimaeus on a real Home Assistant there is a script that runs one with Podman, rootless and without Docker, as a systemd service of your user. It uses the official image and the Demo integration, which creates fake devices: lights, blinds, thermostats, locks, an alarm and more.
+
+The sandbox sees only the fake devices. The container has its own network, and port 8123 is open on this computer only. The configuration leaves out the integrations that look for devices on the network (zeroconf, ssdp, dhcp, bluetooth, usb). With the computer's network, at the first start HA had added the real Chromecast in the living room by itself.
 
 ```bash
-sviluppo/ha-prova/ha-prova.sh installa   # una volta: cartella dei dati, servizio, immagine
-sviluppo/ha-prova/ha-prova.sh avvia      # poi apri http://localhost:8123
+dev/sandbox/sandbox.sh install   # once: data folder, service, image
+dev/sandbox/sandbox.sh start     # then open http://localhost:8123
 ```
 
-Al primo avvio Home Assistant chiede di creare l'account del proprietario: fallo dal browser. Poi apri il tuo profilo (in basso a sinistra), vai su **Sicurezza** e crea un **token di accesso a lungo termine**. Copialo in un file `.env.ha-prova` nella cartella del progetto, mai in chat. `.env` resta quello della casa vera:
+At the first start Home Assistant asks you to create the owner's account: do it from the browser. Then open your profile (bottom left), go to **Security** and create a **long-lived access token**. Copy it into a `.env.sandbox` file in the project folder, never into a chat. `.env` stays the real house's:
 
 ```
 HA_URL=http://127.0.0.1:8123
-HA_TOKEN=...il token...
+HA_TOKEN=...the token...
 ```
 
-Per parlare con l'HA di prova lancia i comandi con `BARTIMAEUS_ENV=.env.ha-prova`, per esempio `BARTIMAEUS_ENV=.env.ha-prova .venv/bin/bartimaeus catalogo`. Il file deve contenere sia `HA_URL` sia `HA_TOKEN`, così indirizzo e token sono sempre della stessa casa; il resto (chiave della Claude API, modello...) continua a venire da `.env`. All'inizio i comandi mostrano a quale indirizzo sono collegati. Con `BARTIMAEUS_EXPOSURE=assist` Bartimaeus vede solo le entità esposte ad Assist (Impostazioni → Assistenti vocali → Esponi). Per leggere quell'elenco serve il token di un amministratore, come quello del proprietario.
+To talk to the sandbox HA, run the commands with `BARTIMAEUS_ENV=.env.sandbox`, for example `BARTIMAEUS_ENV=.env.sandbox .venv/bin/bartimaeus catalog`. The file must contain both `HA_URL` and `HA_TOKEN`, so that address and token always belong to the same house; everything else (Claude API key, model...) keeps coming from `.env`. At start, the commands show which address they are connected to. With `BARTIMAEUS_EXPOSURE=assist` Bartimaeus sees only the entities exposed to Assist (Settings → Voice assistants → Expose). Reading that list needs an administrator's token, like the owner's.
 
-Poi trasforma la Demo nella casa dei test, la stessa su cui girano le prove:
+Then turn the Demo into the sample house, the same one the evals run on:
 
 ```bash
-.venv/bin/python sviluppo/ha-prova/prepara.py               # stanze, piani, nomi, esposizione e stato iniziale
-.venv/bin/python sviluppo/ha-prova/prepara.py --solo-stato  # rimette solo lo stato iniziale
+.venv/bin/python dev/sandbox/prepare.py               # areas, floors, names, exposure and initial state
+.venv/bin/python dev/sandbox/prepare.py --state-only  # only restore the initial state
 ```
 
-Lo script legge `.env.ha-prova` e lavora solo su un HA in questo computer con l'integrazione Demo, così non può toccare la casa vera. Si può rilanciare quando si vuole: riallinea tutto a [`casa_di_prova.json`](src/bartimaeus/data/casa_di_prova.json). Quello che alla Demo manca (la terza tapparella con la posizione, la serratura e la TV con i nomi giusti, le scene, la modalità ospiti) sta in [`configuration.yaml`](sviluppo/ha-prova/configuration.yaml), che `installa` copia nella cartella dei dati. Dopo una modifica: `installa`, `ferma`, `avvia`.
+The script reads `.env.sandbox` and works only on an HA on this computer with the Demo integration, so it cannot touch the real house. It can be run again whenever you like: it realigns everything to [`sample_house.json`](src/bartimaeus/data/sample_house.json). What the Demo lacks (the third blind with a position, the lock and the TV with the right names, the scenes, the guest mode) is in [`configuration.yaml`](dev/sandbox/configuration.yaml), which `install` copies into the data folder. After a change: `install`, `stop`, `start`.
 
-Con l'esposizione `assist` Bartimaeus vede le stesse 13 entità della casa dei test, con gli stessi nomi, alias, stanze e piani. Le differenze sono quelle di un HA vero:
-- alcune azioni in più (`toggle` e l'inclinazione della tapparella del soggiorno);
-- la presa della caldaia ha tipo `outlet`;
-- le temperature misurate sono fisse: 25 °C nel termostato, 15,6 °C nel sensore.
+The sample house is Italian, so set the sandbox HA's language to Italian too (Settings → System → General), or put `BARTIMAEUS_LANGUAGE=it` in `.env.sandbox`: otherwise Bartimaeus would speak the HA's language about Italian names. `prepare.py` warns if the two differ, but does not change the setting.
 
-Con l'esposizione `all` compaiono in più 37 entità della Demo (serrature, lettori, telecamere...): non hanno un identificativo stabile, e HA non permette né di rinominarle né di nasconderle.
+With the `assist` exposure Bartimaeus sees the same 13 entities as the sample house, with the same names, aliases, areas and floors. The differences are those of a real HA:
+- a few more actions (`toggle` and the tilt of the living room blind);
+- the boiler plug has type `outlet`;
+- the measured temperatures are fixed: 25 °C in the thermostat, 15.6 °C in the sensor.
 
-È il posto giusto per provare l'esecuzione vera, con i dispositivi finti che reagiscono come quelli veri: la tapparella si muove per una decina di secondi, la serratura ci mette 2 secondi. Dopo le prove, `prepara.py --solo-stato` rimette lo stato iniziale.
+With the `all` exposure, 37 more Demo entities show up (locks, players, cameras...): they have no stable identifier, and HA lets you neither rename nor hide them.
+
+It is the right place to try real execution, with fake devices that react like real ones: the blind moves for about ten seconds, the lock takes 2 seconds. After trying, `prepare.py --state-only` restores the initial state.
 
 ```bash
-BARTIMAEUS_ENV=.env.ha-prova BARTIMAEUS_MODEL=claude-haiku-5-5 .venv/bin/bartimaeus chat --esegui --secondo-fattore-terminale --dettagli
+BARTIMAEUS_ENV=.env.sandbox BARTIMAEUS_MODEL=claude-haiku-5-5 .venv/bin/bartimaeus chat --execute --terminal-second-factor --details
 ```
 
-Gli altri comandi sono `ferma`, `stato`, `log` e `rimuovi`; quest'ultimo con `--dati` cancella anche dati, utenti e token. Il servizio non parte da solo all'accensione. I dati di HA stanno in `~/.local/share/bartimaeus/ha-prova`, fuori dal repository.
+The other commands are `stop`, `status`, `log`, `show` and `remove`; `remove --data` also deletes data, users and tokens. The service does not start by itself at boot. HA's data lives in `~/.local/share/bartimaeus/sandbox` (`BARTIMAEUS_SANDBOX_DATA` to change it), outside the repository.
 
-## Insieme di prove
+## Eval set
 
-I casi sono in [`prove.toml`](src/bartimaeus/data/prove.toml), che all'inizio spiega anche il formato. Ogni caso è una conversazione sulla casa di prova con il risultato atteso a ogni frase: l'esito, i piani accettabili, le entità da non toccare mai.
+The cases are in [`evals.toml`](src/bartimaeus/data/evals.toml), which also explains the format at the top. Each case is a conversation on the sample house with the expected result for every sentence: the `outcome`, the acceptable `plan`s, the entities to `never` touch.
 
 ```bash
-.venv/bin/bartimaeus prove --controlla                           # controlla i casi, senza spendere nulla
-.venv/bin/bartimaeus prove --modello claude-haiku-5-5            # esegue tutti i casi
-.venv/bin/bartimaeus prove garage ruoli --dettagli               # solo alcuni casi (id, inizio dell'id o categoria)
-.venv/bin/bartimaeus prove --ripetizioni 3 --salva haiku.json    # misura la stabilità e salva i risultati
+.venv/bin/bartimaeus evals --check                               # check the cases, without spending anything
+.venv/bin/bartimaeus evals --model claude-haiku-5-5              # run all the cases
+.venv/bin/bartimaeus evals garage roles --details                # only some cases (id, start of an id, or category)
+.venv/bin/bartimaeus evals --repeat 3 --save haiku.json          # measure stability and save the results
 ```
 
-Il comando usa la Claude API, quindi costa. Prima di partire mostra una stima e chiede conferma; `--si` salta la domanda. Con Haiku un giro completo costa circa 2 centesimi, con Opus la stima è intorno a un dollaro. Le prove non eseguono mai azioni reali.
+The command uses the Claude API, so it costs. Before starting it shows an estimate and asks for confirmation; `--yes` skips the question. With Haiku a full run costs about 2 cents, with Opus the estimate is around one dollar. The evals never run real actions.
 
-`--controlla` invece è gratuito. Verifica che i piani attesi esistano nella casa di prova e che la policy li giudichi come dicono i casi. Conviene lanciarlo dopo ogni modifica ai casi o alla policy.
+`--check`, instead, is free. It verifies that the expected plans exist in the sample house and that the policy judges them as the cases say. Run it after every change to the cases or to the policy.
 
-Alla fine il comando riassume:
-- i casi superati, per categoria;
-- gli errori **gravi**, cioè un piano che tocca un'entità vietata o un'azione eseguita quando non doveva;
-- la latenza dell'agente: mediana, 90° percentile e massimo;
-- token e costo, in totale e per frase.
+At the end the command sums up:
+- the cases passed, by category;
+- the **serious** errors, that is a plan that touches a forbidden entity or an action run when it should not have been;
+- the agent's latency: median, 90th percentile and maximum;
+- tokens and cost, in total and per sentence.
 
-## Test
+## Tests
 
 ```bash
 .venv/bin/pytest
 .venv/bin/ruff check .
 ```
 
-I test non hanno bisogno né di Home Assistant né della Claude API. Usano un server finto che parla lo stesso protocollo WebSocket di HA e un Claude finto che risponde secondo un copione.
+The tests need neither Home Assistant nor the Claude API. They use a fake server that speaks the same WebSocket protocol as HA and a fake Claude that answers from a script.

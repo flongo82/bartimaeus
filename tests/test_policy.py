@@ -7,35 +7,54 @@ from typing import Any
 import pytest
 
 from bartimaeus.ha.catalog import Catalog, build_catalog
+from bartimaeus.languages import get_language
 from bartimaeus.plan import Action, Plan
 from bartimaeus.policy import (
+    Decision,
     Outcome,
     PolicyConfig,
     PolicyConfigError,
     QuietHours,
     Risk,
+    Rule,
     default_policy_text,
+    entity_risk,
     evaluate,
     load_policy,
     parse_policy,
 )
 from tests.conftest import raw_from
 
+IT = get_language("it")
+EN = get_language("en")
+
 
 @pytest.fixture
 def policy() -> PolicyConfig:
-    # Come la predefinita, ma senza "conferma sempre" per vedere anche il verde.
+    # Like the default one, but without "always confirm", so that green shows too.
     return replace(load_policy(), always_confirm=False)
 
 
 @pytest.fixture
-def full_catalog(casa: dict[str, Any]) -> Catalog:
-    """Il catalogo con tutte le entità, serratura compresa."""
-    return build_catalog(raw_from(casa, exposure="all"))
+def full_catalog(house: dict[str, Any]) -> Catalog:
+    """The catalog with every entity, the lock included."""
+    return build_catalog(raw_from(house, exposure="all"))
 
 
 def plan(*actions: Action, assumptions: tuple[str, ...] = ()) -> Plan:
     return Plan(actions, assumptions)
+
+
+def judge(
+    plan: Plan,
+    catalog: Catalog,
+    config: PolicyConfig,
+    role: str | None = "adult",
+    *,
+    now: time | None = None,
+) -> Decision:
+    """`evaluate` in Italian, the sample house's language."""
+    return evaluate(plan, catalog, config, role, language=IT, now=now)
 
 
 LIGHT_ON = Action("light", "turn_on", ("light.cucina",))
@@ -44,108 +63,108 @@ OPEN_GARAGE = Action("cover", "open_cover", ("cover.basculante_garage",))
 
 
 def test_green_action_runs(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(plan(LIGHT_ON), catalog, policy, "adulto")
+    decision = judge(plan(LIGHT_ON), catalog, policy)
     assert decision.outcome is Outcome.EXECUTE
     assert decision.risk is Risk.GREEN
 
 
 def test_default_policy_always_confirms(catalog: Catalog) -> None:
-    decision = evaluate(plan(LIGHT_ON), catalog, load_policy(), "adulto")
+    decision = judge(plan(LIGHT_ON), catalog, load_policy())
     assert decision.outcome is Outcome.CONFIRM
     assert decision.risk is Risk.GREEN
 
 
 def test_shutters_need_confirmation(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(plan(CLOSE_KITCHEN), catalog, policy, "adulto")
+    decision = judge(plan(CLOSE_KITCHEN), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM
     assert decision.reasons == ("Tapparella cucina: dominio cover",)
 
 
 def test_garage_door_needs_second_factor(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(plan(OPEN_GARAGE), catalog, policy, "adulto")
+    decision = judge(plan(OPEN_GARAGE), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
     assert decision.reasons == ("Basculante garage: tipo cover.garage",)
 
 
 def test_lock_is_red(full_catalog: Catalog, policy: PolicyConfig) -> None:
     unlock = Action("lock", "unlock", ("lock.porta_ingresso",))
-    assert evaluate(plan(unlock), full_catalog, policy, "adulto").risk is Risk.RED
+    assert judge(plan(unlock), full_catalog, policy).risk is Risk.RED
 
 
 def test_unclassified_domain_is_red(catalog: Catalog, policy: PolicyConfig) -> None:
     without_lights = replace(
         policy, domain_risk={k: v for k, v in policy.domain_risk.items() if k != "light"}
     )
-    decision = evaluate(plan(LIGHT_ON), catalog, without_lights, "adulto")
+    decision = judge(plan(LIGHT_ON), catalog, without_lights)
     assert decision.risk is Risk.RED
     assert "non classificato" in decision.reasons[0]
 
 
 def test_entity_override_wins(catalog: Catalog, policy: PolicyConfig) -> None:
     boiler = Action("switch", "turn_off", ("switch.presa_caldaia",))
-    assert evaluate(plan(boiler), catalog, policy, "adulto").outcome is Outcome.EXECUTE
+    assert judge(plan(boiler), catalog, policy).outcome is Outcome.EXECUTE
     strict = replace(policy, entity_risk={"switch.presa_caldaia": Risk.RED})
-    assert evaluate(plan(boiler), catalog, strict, "adulto").risk is Risk.RED
+    decision = judge(plan(boiler), catalog, strict)
+    assert decision.risk is Risk.RED
+    assert decision.reasons == ("Presa caldaia: livello rosso (impostato per questa entità)",)
 
 
 def test_many_entities_need_confirmation(catalog: Catalog, policy: PolicyConfig) -> None:
     all_lights = Action("light", "turn_off", ("light.cucina", "light.comodino"))
-    assert evaluate(plan(all_lights), catalog, policy, "adulto").outcome is Outcome.EXECUTE
+    assert judge(plan(all_lights), catalog, policy).outcome is Outcome.EXECUTE
     few = replace(policy, max_entities_without_confirm=1)
-    decision = evaluate(plan(all_lights), catalog, few, "adulto")
+    decision = judge(plan(all_lights), catalog, few)
     assert decision.outcome is Outcome.CONFIRM
     assert decision.reasons == ("coinvolge 2 dispositivi",)
 
 
 def test_assumptions_raise_caution(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(
-        plan(LIGHT_ON, assumptions=("intende la cucina",)), catalog, policy, "adulto"
-    )
+    decision = judge(plan(LIGHT_ON, assumptions=("intende la cucina",)), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM
     assert "intende la cucina" in decision.reasons[0]
 
 
 def test_no_red_actions_on_a_guess(catalog: Catalog, policy: PolicyConfig) -> None:
     guess = ("non c'è un cancello: intendo il garage",)
-    decision = evaluate(plan(OPEN_GARAGE, assumptions=guess), catalog, policy, "adulto")
+    decision = judge(plan(OPEN_GARAGE, assumptions=guess), catalog, policy)
     assert decision.outcome is Outcome.DENY
     assert decision.reasons[0] == (
         "su un'azione delicata (Basculante garage) non vado a intuito, chiedimelo in modo esplicito"
     )
     assert f"ho dovuto fare delle ipotesi: {guess[0]}" in decision.reasons
-    # Senza ipotesi la stessa azione chiede conferma e secondo fattore.
-    clear = evaluate(plan(OPEN_GARAGE), catalog, policy, "adulto")
+    # Without assumptions the same action asks for confirmation and the second factor.
+    clear = judge(plan(OPEN_GARAGE), catalog, policy)
     assert clear.outcome is Outcome.CONFIRM_SECOND_FACTOR
 
 
 def test_a_red_scene_on_a_guess_is_denied_by_name(catalog: Catalog, policy: PolicyConfig) -> None:
     leaving = Action("scene", "turn_on", ("scene.esco_di_casa",))
-    decision = evaluate(plan(leaving, assumptions=("x",)), catalog, policy, "adulto")
+    decision = judge(plan(leaving, assumptions=("x",)), catalog, policy)
     assert decision.outcome is Outcome.DENY
     assert "(Esco di casa)" in decision.reasons[0]
 
 
 def test_assumptions_never_lower_the_risk(catalog: Catalog, policy: PolicyConfig) -> None:
-    # Il verde con ipotesi chiede conferma anche senza "conferma sempre".
-    light = evaluate(plan(LIGHT_ON, assumptions=("x",)), catalog, policy, "adulto")
+    # Green with assumptions asks for confirmation even without "always confirm".
+    light = judge(plan(LIGHT_ON, assumptions=("x",)), catalog, policy)
     assert light.outcome is Outcome.CONFIRM
-    kitchen = evaluate(plan(CLOSE_KITCHEN, assumptions=("x",)), catalog, policy, "adulto")
+    kitchen = judge(plan(CLOSE_KITCHEN, assumptions=("x",)), catalog, policy)
     assert kitchen.outcome is Outcome.CONFIRM
-    # Chi consente il rosso con ipotesi ottiene comunque il secondo fattore.
+    # Whoever allows red with assumptions still gets the second factor.
     lenient = replace(policy, red_with_assumptions=True)
-    garage = evaluate(plan(OPEN_GARAGE, assumptions=("x",)), catalog, lenient, "adulto")
+    garage = judge(plan(OPEN_GARAGE, assumptions=("x",)), catalog, lenient)
     assert garage.outcome is Outcome.CONFIRM_SECOND_FACTOR
 
 
 def test_role_denial_comes_before_the_guess_rule(catalog: Catalog, policy: PolicyConfig) -> None:
-    decision = evaluate(plan(OPEN_GARAGE, assumptions=("x",)), catalog, policy, "ragazzo")
-    assert decision.reasons[0].startswith("il ruolo 'ragazzo'")
+    decision = judge(plan(OPEN_GARAGE, assumptions=("x",)), catalog, policy, "teen")
+    assert decision.reasons[0].startswith("il ruolo 'teen'")
 
 
 def test_red_with_assumptions_is_configurable() -> None:
     assert load_policy().red_with_assumptions is False
     data = tomllib.loads(
-        default_policy_text().replace("rosso_con_ipotesi = false", "rosso_con_ipotesi = true")
+        default_policy_text().replace("red_with_assumptions = false", "red_with_assumptions = true")
     )
     assert parse_policy(data).red_with_assumptions is True
 
@@ -157,50 +176,60 @@ def test_out_of_range_values_are_reported(
     heat = Action(
         "climate", "set_temperature", ("climate.termostato",), {"temperature": temperature}
     )
-    decision = evaluate(plan(heat), catalog, policy, "adulto")
+    decision = judge(plan(heat), catalog, policy)
     assert decision.outcome is outcome
     assert any("fuori dall'intervallo" in r for r in decision.reasons) == (temperature == 30)
 
 
-def test_child_cannot_go_beyond_yellow(catalog: Catalog, policy: PolicyConfig) -> None:
-    assert evaluate(plan(CLOSE_KITCHEN), catalog, policy, "ragazzo").outcome is Outcome.CONFIRM
-    decision = evaluate(plan(OPEN_GARAGE), catalog, policy, "ragazzo")
+def test_teen_cannot_go_beyond_yellow(catalog: Catalog, policy: PolicyConfig) -> None:
+    assert judge(plan(CLOSE_KITCHEN), catalog, policy, "teen").outcome is Outcome.CONFIRM
+    decision = judge(plan(OPEN_GARAGE), catalog, policy, "teen")
     assert decision.outcome is Outcome.DENY
-    assert "ragazzo" in decision.reasons[0]
+    assert decision.reasons[0] == "il ruolo 'teen' arriva al massimo al livello giallo"
 
 
 def test_denied_domains(full_catalog: Catalog, policy: PolicyConfig) -> None:
     lock = Action("lock", "lock", ("lock.porta_ingresso",))
-    decision = evaluate(plan(lock), full_catalog, policy, "ragazzo")
+    decision = judge(plan(lock), full_catalog, policy, "teen")
     assert decision.outcome is Outcome.DENY
-    assert decision.reasons[0] == "il ruolo 'ragazzo' non può usare: lock"
+    assert decision.reasons[0] == "il ruolo 'teen' non può usare: lock"
 
 
 def test_unknown_people_get_the_default_role(catalog: Catalog, policy: PolicyConfig) -> None:
-    assert evaluate(plan(LIGHT_ON), catalog, policy, None).outcome is Outcome.EXECUTE
-    for role in (None, "sconosciuto"):
-        assert evaluate(plan(CLOSE_KITCHEN), catalog, policy, role).outcome is Outcome.DENY
+    assert judge(plan(LIGHT_ON), catalog, policy, None).outcome is Outcome.EXECUTE
+    for role in (None, "stranger"):
+        decision = judge(plan(CLOSE_KITCHEN), catalog, policy, role)
+        assert decision.outcome is Outcome.DENY
+        assert decision.reasons[0] == "il ruolo 'guest' arriva al massimo al livello verde"
+
+
+def test_reasons_are_in_the_language_asked_for(catalog: Catalog, policy: PolicyConfig) -> None:
+    decision = evaluate(plan(OPEN_GARAGE), catalog, policy, "teen", language=EN)
+    assert decision.reasons == (
+        "the 'teen' role only goes up to yellow",
+        "Basculante garage: type cover.garage",
+    )
 
 
 def test_load_custom_policy(tmp_path: Path) -> None:
     path = tmp_path / "policy.toml"
     path.write_text(
         """
-conferma_sempre = false
-ruolo_predefinito = "tutti"
+always_confirm = false
+default_role = "everyone"
 
-[rischio.domini]
-light = "giallo"
+[risk.domains]
+light = "yellow"
 
-[rischio.entita]
-"switch.presa_caldaia" = "rosso"
+[risk.entities]
+"switch.presa_caldaia" = "red"
 
-[limiti]
+[limits]
 "climate.set_temperature.temperature" = [18, 24]
 
-[ruoli.tutti]
-rischio_massimo = "rosso"
-domini_vietati = ["lock"]
+[roles.everyone]
+max_risk = "red"
+denied_domains = ["lock"]
 """,
         encoding="utf-8",
     )
@@ -215,10 +244,12 @@ domini_vietati = ["lock"]
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        ('[rischio.domini]\nlight = "viola"\n[ruoli.ospite]\nrischio_massimo = "verde"', "viola"),
-        ('ruolo_predefinito = "nessuno"', "nessuno"),
-        ('[limiti]\n"x.y.z" = [5, 1]\n[ruoli.ospite]\nrischio_massimo = "verde"', "limiti.x.y.z"),
-        ("non è toml", "non valida"),
+        ('[risk.domains]\nlight = "purple"\n[roles.guest]\nmax_risk = "green"', "purple"),
+        # The Italian values of the old policy files are not accepted any more.
+        ('[risk.domains]\nlight = "verde"\n[roles.guest]\nmax_risk = "green"', "verde"),
+        ('default_role = "nobody"', "nobody"),
+        ('[limits]\n"x.y.z" = [5, 1]\n[roles.guest]\nmax_risk = "green"', "limits.x.y.z"),
+        ("this is not toml", "Invalid policy"),
     ],
 )
 def test_invalid_policy_files(tmp_path: Path, content: str, message: str) -> None:
@@ -229,11 +260,11 @@ def test_invalid_policy_files(tmp_path: Path, content: str, message: str) -> Non
 
 
 def test_missing_policy_file(tmp_path: Path) -> None:
-    with pytest.raises(PolicyConfigError, match="Impossibile leggere"):
-        load_policy(tmp_path / "manca.toml")
+    with pytest.raises(PolicyConfigError, match="Cannot read the policy"):
+        load_policy(tmp_path / "missing.toml")
 
 
-# --- Direzione, scene, orari, tetto ---------------------------------------------
+# --- Direction, scenes, quiet hours, cap ------------------------------------------
 
 TV_ON = Action("media_player", "turn_on", ("media_player.tv_soggiorno",))
 
@@ -241,8 +272,8 @@ TV_ON = Action("media_player", "turn_on", ("media_player.tv_soggiorno",))
 def test_lock_risk_depends_on_direction(full_catalog: Catalog, policy: PolicyConfig) -> None:
     lock = Action("lock", "lock", ("lock.porta_ingresso",))
     unlock = Action("lock", "unlock", ("lock.porta_ingresso",))
-    assert evaluate(plan(lock), full_catalog, policy, "adulto").outcome is Outcome.CONFIRM
-    decision = evaluate(plan(unlock), full_catalog, policy, "adulto")
+    assert judge(plan(lock), full_catalog, policy).outcome is Outcome.CONFIRM
+    decision = judge(plan(unlock), full_catalog, policy)
     assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
     assert decision.reasons == ("Porta ingresso: azione lock.unlock",)
 
@@ -250,21 +281,21 @@ def test_lock_risk_depends_on_direction(full_catalog: Catalog, policy: PolicyCon
 def test_device_class_wins_over_service_rules(catalog: Catalog, policy: PolicyConfig) -> None:
     lenient = replace(policy, service_risk={**policy.service_risk, "cover.close_cover": Risk.GREEN})
     close = Action("cover", "close_cover", ("cover.tapparella_cucina", "cover.basculante_garage"))
-    decision = evaluate(plan(close), catalog, lenient, "adulto")
+    decision = judge(plan(close), catalog, lenient)
     assert decision.risk is Risk.RED
     assert decision.reasons == ("Basculante garage: tipo cover.garage",)
 
 
 def test_scene_is_as_risky_as_what_it_controls(catalog: Catalog, policy: PolicyConfig) -> None:
     good_night = Action("scene", "turn_on", ("scene.buonanotte",))
-    decision = evaluate(plan(good_night), catalog, policy, "adulto")
+    decision = judge(plan(good_night), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM
     assert decision.reasons == ("Buonanotte: dominio scene",)
 
 
 def test_scene_with_invisible_devices_is_red(catalog: Catalog, policy: PolicyConfig) -> None:
     leaving = Action("scene", "turn_on", ("scene.esco_di_casa",))
-    decision = evaluate(plan(leaving), catalog, policy, "adulto")
+    decision = judge(plan(leaving), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
     assert decision.reasons == (
         "Esco di casa: comanda lock.porta_ingresso, che Bartimaeus non vede",
@@ -273,14 +304,14 @@ def test_scene_with_invisible_devices_is_red(catalog: Catalog, policy: PolicyCon
 
 def test_scene_with_a_lock_is_red(full_catalog: Catalog, policy: PolicyConfig) -> None:
     leaving = Action("scene", "turn_on", ("scene.esco_di_casa",))
-    decision = evaluate(plan(leaving), full_catalog, policy, "adulto")
+    decision = judge(plan(leaving), full_catalog, policy)
     assert decision.risk is Risk.RED
     assert decision.reasons == ("Esco di casa: comanda Porta ingresso (livello rosso)",)
 
 
 def test_deleting_a_harmless_scene_is_red(catalog: Catalog, policy: PolicyConfig) -> None:
     delete = Action("scene", "delete", ("scene.buonanotte",))
-    decision = evaluate(plan(delete), catalog, policy, "adulto")
+    decision = judge(plan(delete), catalog, policy)
     assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
     assert decision.reasons == ("Buonanotte: azione scene.delete",)
 
@@ -289,6 +320,42 @@ def test_scripts_and_automations_are_red_by_default() -> None:
     config = load_policy()
     assert config.domain_risk["script"] is Risk.RED
     assert config.domain_risk["automation"] is Risk.RED
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "expected"),
+    [
+        ("light.cucina", (Risk.GREEN, Rule("domain", "light"))),
+        ("cover.basculante_garage", (Risk.RED, Rule("type", "cover.garage"))),
+        # Whatever the action: the lock's own domain, not the direction.
+        ("lock.porta_ingresso", (Risk.RED, Rule("domain", "lock"))),
+        ("scene.buonanotte", (Risk.YELLOW, Rule("domain", "scene"))),
+        (
+            "scene.esco_di_casa",
+            (Risk.RED, Rule("scene_member", "Porta ingresso", Risk.RED)),
+        ),
+    ],
+)
+def test_entity_risk_says_the_rule(
+    full_catalog: Catalog, entity_id: str, expected: tuple[Risk, Rule]
+) -> None:
+    entity = full_catalog.entities[entity_id]
+    assert entity_risk(entity, full_catalog, load_policy()) == expected
+
+
+def test_entity_risk_of_an_exception_and_of_an_unclassified_domain(
+    catalog: Catalog, policy: PolicyConfig
+) -> None:
+    boiler = catalog.entities["switch.presa_caldaia"]
+    strict = replace(policy, entity_risk={"switch.presa_caldaia": Risk.YELLOW})
+    assert entity_risk(boiler, catalog, strict) == (
+        Risk.YELLOW,
+        Rule("entity", "switch.presa_caldaia", Risk.YELLOW),
+    )
+    no_switches = replace(
+        policy, domain_risk={k: v for k, v in policy.domain_risk.items() if k != "switch"}
+    )
+    assert entity_risk(boiler, catalog, no_switches) == (Risk.RED, Rule("unclassified", "switch"))
 
 
 @pytest.mark.parametrize(
@@ -304,7 +371,7 @@ def test_scripts_and_automations_are_red_by_default() -> None:
 def test_quiet_hours(
     full_catalog: Catalog, policy: PolicyConfig, now: time | None, quiet: bool
 ) -> None:
-    decision = evaluate(plan(TV_ON, TV_ON), full_catalog, policy, "adulto", now=now)
+    decision = judge(plan(TV_ON, TV_ON), full_catalog, policy, now=now)
     assert decision.outcome is (Outcome.CONFIRM if quiet else Outcome.EXECUTE)
     assert decision.reasons == (("media_player in orario silenzioso",) if quiet else ())
 
@@ -318,7 +385,7 @@ def test_quiet_hours_within_the_same_day() -> None:
 
 def test_too_many_entities_are_refused(catalog: Catalog, policy: PolicyConfig) -> None:
     lights = Action("light", "turn_off", ("light.cucina", "light.comodino"))
-    decision = evaluate(plan(lights), catalog, replace(policy, max_entities=1), "adulto")
+    decision = judge(plan(lights), catalog, replace(policy, max_entities=1))
     assert decision.outcome is Outcome.DENY
     assert decision.reasons[0] == "coinvolge 2 dispositivi, il massimo per un comando è 1"
 
@@ -327,18 +394,18 @@ def test_load_services_quiet_hours_and_cap(tmp_path: Path) -> None:
     path = tmp_path / "policy.toml"
     path.write_text(
         """
-max_entita_per_comando = 5
+max_entities_per_command = 5
 
-[rischio.servizi]
-"lock.lock" = "verde"
+[risk.services]
+"lock.lock" = "green"
 
-[orari_silenziosi]
-inizio = 21:00:00
-fine = "06:30"
-domini = ["vacuum"]
+[quiet_hours]
+start = 21:00:00
+end = "06:30"
+domains = ["vacuum"]
 
-[ruoli.ospite]
-rischio_massimo = "verde"
+[roles.guest]
+max_risk = "green"
 """,
         encoding="utf-8",
     )
@@ -351,11 +418,10 @@ rischio_massimo = "verde"
 def test_invalid_quiet_hours(tmp_path: Path) -> None:
     path = tmp_path / "policy.toml"
     path.write_text(
-        '[orari_silenziosi]\ninizio = "tardi"\nfine = "07:00"\n'
-        '[ruoli.ospite]\nrischio_massimo = "verde"\n',
+        '[quiet_hours]\nstart = "late"\nend = "07:00"\n[roles.guest]\nmax_risk = "green"\n',
         encoding="utf-8",
     )
-    with pytest.raises(PolicyConfigError, match="orari_silenziosi"):
+    with pytest.raises(PolicyConfigError, match="quiet_hours"):
         load_policy(path)
 
 
@@ -366,7 +432,7 @@ def test_reasons_are_grouped_by_rule(catalog: Catalog, policy: PolicyConfig) -> 
         "cover.tapparella_camera",
         "cover.tapparella_cameretta",
     )
-    decision = evaluate(plan(Action("cover", "close_cover", shutters)), catalog, policy, "adulto")
+    decision = judge(plan(Action("cover", "close_cover", shutters)), catalog, policy)
     assert decision.reasons == (
         "Tapparella soggiorno, Tapparella cucina, Tapparella camera e Tapparella cameretta: "
         "dominio cover",

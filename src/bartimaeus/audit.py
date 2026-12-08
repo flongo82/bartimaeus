@@ -1,9 +1,9 @@
-"""Registro: una riga JSON per ogni frase, con piano, decisione della policy ed esito.
+"""Audit log: one JSON line per sentence, with plan, policy decision and outcome.
 
-Resta in casa, in un file leggibile solo dal proprietario. Serve per il
-debug, per migliorare il prompt e come traccia di sicurezza: chi ha chiesto
-cosa, cosa ha deciso la policy e perché, cosa è stato eseguito e con quale
-effetto su ogni entità (stato prima e dopo).
+It stays in the house, in a file only its owner can read. It is for
+debugging, for improving the prompt and as a safety trail: who asked for
+what, what the policy decided and why, what ran and with what effect on
+each entity (state before and after).
 """
 
 from __future__ import annotations
@@ -27,22 +27,22 @@ class AuditLog:
         self.path = path
 
     def write(self, entry: Mapping[str, Any]) -> None:
-        """Aggiunge una riga. Un errore finisce nel log e non ferma Bartimaeus: quando
-        si scrive, l'azione è già stata eseguita."""
+        """Append a line. An error goes to the log and does not stop Bartimaeus: by
+        the time it is written, the action has already run."""
         try:
             line = json.dumps(entry, ensure_ascii=False, default=str) + "\n"
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            # Anche un file creato prima, con altri permessi, resta solo del proprietario.
+            # Even a file created earlier, with other permissions, stays the owner's only.
             os.fchmod(fd, 0o600)
-            # Testo non codificabile (es. byte sbagliati dal terminale): scritto come \\u....
+            # Text that cannot be encoded (e.g. bad bytes from the terminal): written as \\u....
             with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as file:
                 file.write(line)
         except Exception:
-            _LOGGER.exception("Impossibile scrivere nel registro %s", self.path)
+            _LOGGER.exception("Cannot write to the audit log %s", self.path)
 
     def read(self) -> Iterator[dict[str, Any]]:
-        """Le righe del registro, dalla più vecchia; salta quelle illeggibili."""
+        """The log's lines, oldest first; unreadable ones are skipped."""
         if not self.path.exists():
             return
         with self.path.open(encoding="utf-8", errors="replace") as file:
@@ -61,76 +61,83 @@ def turn_entry(
     turn: Turn | None,
     *,
     at: datetime,
+    language: str | None = None,
     model: str | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
-    """La riga del registro per una frase; `turn` è None se la frase è finita in errore."""
+    """The audit log line for a sentence; `turn` is None if the sentence ended in an error."""
     entry: dict[str, Any] = {
-        "ora": at.isoformat(timespec="seconds"),
-        "sessione": session.id,
-        "ruolo": session.role,
-        "stanza": session.area,
-        "frase": text,
+        "time": at.isoformat(timespec="seconds"),
+        "session": session.id,
+        "role": session.role,
+        "area": session.area,
+        "language": language,
+        "text": text,
     }
     if turn is None:
-        entry["esito"] = "errore"
-        entry["errore"] = error
+        entry["outcome"] = "error"
+        entry["error"] = error
         return entry
-    entry["tipo"] = turn.kind
-    entry["esito"] = turn.outcome
-    entry["risposta"] = turn.speech
+    entry["kind"] = turn.kind
+    entry["outcome"] = turn.outcome
+    entry["speech"] = turn.speech
     if turn.plan is not None:
-        entry["piano"] = {
-            "fonte": turn.plan.source,
-            "azioni": [
+        entry["plan"] = {
+            "source": turn.plan.source,
+            "actions": [
                 {
-                    "dominio": a.domain,
-                    "servizio": a.service,
-                    "entita": list(a.entity_ids),
-                    "parametri": dict(a.data),
+                    "domain": a.domain,
+                    "service": a.service,
+                    "entity_ids": list(a.entity_ids),
+                    "data": dict(a.data),
                 }
                 for a in turn.plan.actions
             ],
-            "ipotesi": list(turn.plan.assumptions),
+            "assumptions": list(turn.plan.assumptions),
         }
     if turn.decision is not None:
         entry["policy"] = {
-            "decisione": turn.decision.outcome.value,
-            "rischio": turn.decision.risk.label,
-            "ragioni": list(turn.decision.reasons),
+            "decision": turn.decision.outcome.value,
+            "risk": turn.decision.risk.label,
+            "reasons": list(turn.decision.reasons),
         }
     if turn.second_factor is not None:
-        entry["secondo_fattore"] = turn.second_factor
+        entry["second_factor"] = turn.second_factor
     if turn.report is not None:
-        entry["esecuzione"] = {
-            "prova": turn.report.dry_run,
-            "errore": turn.report.error,
-            "entita": [
-                {"entita": r.entity_id, "prima": r.before, "dopo": r.after, "verifica": r.status}
+        entry["execution"] = {
+            "dry_run": turn.report.dry_run,
+            "error": turn.report.error,
+            "entities": [
+                {
+                    "entity_id": r.entity_id,
+                    "before": r.before,
+                    "after": r.after,
+                    "status": r.status,
+                }
                 for r in turn.report.results
             ],
         }
     if turn.fast_lane is not None:
         fast = turn.fast_lane
-        entry["corsia_veloce"] = {
-            "usata": fast.plan is not None,
-            "intento": fast.intent,
-            "motivo": fast.reason or None,
-            "secondi": round(fast.elapsed, 3),
+        entry["fast_lane"] = {
+            "used": fast.plan is not None,
+            "intent": fast.intent,
+            "reason": fast.reason or None,
+            "seconds": round(fast.elapsed, 3),
         }
     if turn.agent is not None:
         usage = turn.agent.usage
-        entry["agente"] = {
-            "modello": model,
-            "secondi": round(turn.agent.elapsed, 2),
-            "chiamate": usage.calls,
-            "token": {
+        entry["agent"] = {
+            "model": model,
+            "seconds": round(turn.agent.elapsed, 2),
+            "calls": usage.calls,
+            "tokens": {
                 "input": usage.input_tokens,
-                "cache_letti": usage.cache_read_tokens,
-                "cache_scritti": usage.cache_write_tokens,
+                "cache_read": usage.cache_read_tokens,
+                "cache_write": usage.cache_write_tokens,
                 "output": usage.output_tokens,
             },
-            "costo": usage.cost(model) if model else None,
-            "strumenti": list(turn.agent.tools),
+            "cost": usage.cost(model) if model else None,
+            "tools": list(turn.agent.tools),
         }
     return entry

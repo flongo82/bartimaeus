@@ -1,4 +1,4 @@
-"""Claude finto: restituisce risposte preparate e registra le richieste."""
+"""Fake Claude: returns prepared responses and records the requests."""
 
 from __future__ import annotations
 
@@ -21,15 +21,15 @@ def tool_use(name: str, arguments: dict[str, Any], tool_id: str | None = None) -
 
 def action(domain: str, service: str, entities: list[str], **parameters: Any) -> dict[str, Any]:
     return {
-        "dominio": domain,
-        "servizio": service,
-        "entita": entities,
-        "parametri": [{"nome": k, "valore": v} for k, v in parameters.items()],
+        "domain": domain,
+        "service": service,
+        "entity_ids": entities,
+        "parameters": [{"name": k, "value": v} for k, v in parameters.items()],
     }
 
 
 def propose(*actions: dict[str, Any], assumptions: tuple[str, ...] = ()) -> SimpleNamespace:
-    return tool_use("proponi_piano", {"azioni": list(actions), "assunzioni": list(assumptions)})
+    return tool_use("propose_plan", {"actions": list(actions), "assumptions": list(assumptions)})
 
 
 def response(*content: SimpleNamespace, stop_reason: str | None = None) -> SimpleNamespace:
@@ -48,7 +48,7 @@ def response(*content: SimpleNamespace, stop_reason: str | None = None) -> Simpl
 
 
 class FakeClaude:
-    """Si comporta come `AsyncAnthropic` per quel che serve all'agente."""
+    """Behaves like `AsyncAnthropic`, as far as the agent needs."""
 
     def __init__(self, *responses: SimpleNamespace | Exception) -> None:
         self.responses = list(responses)
@@ -56,10 +56,10 @@ class FakeClaude:
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
     async def _create(self, **kwargs: Any) -> SimpleNamespace:
-        # Copia della lista: l'agente continua ad aggiungere messaggi dopo la chiamata.
+        # A copy of the list: the agent keeps adding messages after the call.
         self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
         if not self.responses:
-            raise AssertionError("FakeClaude: nessuna risposta preparata per questa richiesta")
+            raise AssertionError("FakeClaude: no response prepared for this request")
         next_response = self.responses.pop(0)
         if isinstance(next_response, Exception):
             raise next_response

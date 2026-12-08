@@ -1,99 +1,99 @@
-# Policy di sicurezza di Bartimaeus: valori predefiniti.
-# Per personalizzarla, copia questo file e indica il percorso della copia
-# in BARTIMAEUS_POLICY (nel file .env).
+# Bartimaeus safety policy: default values.
+# To customize it, copy this file and put the copy's path in
+# BARTIMAEUS_POLICY (in the .env file).
 #
-# Classi di rischio:
-#   verde  = esegue e riferisce
-#   giallo = elenca e chiede conferma
-#   rosso  = chiede conferma più un secondo fattore (es. telefono di un adulto)
+# Risk classes:
+#   green  = runs it and reports
+#   yellow = lists it and asks for confirmation
+#   red    = asks for confirmation plus a second factor (e.g. an adult's phone)
 
-# Fase iniziale: chiede conferma anche per le azioni verdi.
-conferma_sempre = true
+# Early phase: asks for confirmation even for green actions.
+always_confirm = true
 
-# Con più entità di così in un solo comando serve comunque conferma.
-max_entita_senza_conferma = 3
+# With more entities than this in one command, confirmation is needed anyway.
+max_entities_without_confirm = 3
 
-# Con più entità di così il comando viene rifiutato.
-max_entita_per_comando = 30
+# With more entities than this, the command is denied.
+max_entities_per_command = 30
 
-# Ruolo assegnato a chi non viene riconosciuto.
-ruolo_predefinito = "ospite"
+# Role given to whoever is not recognized.
+default_role = "guest"
 
-# Se l'agente ha dovuto fare ipotesi (es. "apri il cancello" quando c'è solo
-# il garage), le azioni rosse vengono rifiutate: Bartimaeus chiede di
-# ripetere la richiesta in modo esplicito invece di andare a intuito.
-rosso_con_ipotesi = false
+# If the agent had to make assumptions (e.g. "open the gate" when there is
+# only the garage), red actions are denied: Bartimaeus asks for the request
+# to be made explicitly instead of going by guesswork.
+red_with_assumptions = false
 
-[rischio.domini]
-# Chiave "dominio" oppure "dominio.device_class".
-# Tutto ciò che non è classificato in nessuna sezione è rosso.
+[risk.domains]
+# Key "domain" or "domain.device_class".
+# Anything not classified in any section is red.
 #
-# Precedenza, dalla più forte: [rischio.entita], "dominio.device_class",
-# [rischio.servizi], "dominio". Una regola su un servizio quindi non
-# rende verde il portone del garage, che è classificato per tipo.
-light = "verde"
-switch = "verde"
-fan = "verde"
-media_player = "verde"
-input_boolean = "verde"
-cover = "giallo"
-climate = "giallo"
-water_heater = "giallo"
-humidifier = "giallo"
-vacuum = "giallo"
-# Una scena vale quanto il più rischioso dei dispositivi che comanda,
-# e mai meno di questo livello.
-scene = "giallo"
-# Script e automazioni possono fare qualsiasi cosa (anche aprire la porta)
-# e Bartimaeus non ne legge ancora il contenuto: rossi finché non saprà farlo.
-# Per abbassarli, classifica i singoli script in [rischio.entita].
-script = "rosso"
-automation = "rosso"
-"cover.garage" = "rosso"
-"cover.gate" = "rosso"
-"cover.door" = "rosso"
-lock = "rosso"
-alarm_control_panel = "rosso"
-valve = "rosso"
+# Precedence, strongest first: [risk.entities], "domain.device_class",
+# [risk.services], "domain". So a rule on a service does not make the
+# garage door green, since that is classified by type.
+light = "green"
+switch = "green"
+fan = "green"
+media_player = "green"
+input_boolean = "green"
+cover = "yellow"
+climate = "yellow"
+water_heater = "yellow"
+humidifier = "yellow"
+vacuum = "yellow"
+# A scene is as risky as the riskiest device it controls,
+# and never less than this level.
+scene = "yellow"
+# Scripts and automations can do anything (even open the door) and
+# Bartimaeus does not read their content yet: red until it can.
+# To lower them, classify single scripts in [risk.entities].
+script = "red"
+automation = "red"
+"cover.garage" = "red"
+"cover.gate" = "red"
+"cover.door" = "red"
+lock = "red"
+alarm_control_panel = "red"
+valve = "red"
 
-[rischio.servizi]
-# Rischio per direzione, chiave "dominio.servizio": chiudere a chiave
-# non è come sbloccare, armare l'allarme non è come disarmarlo.
-"lock.lock" = "giallo"
-"lock.unlock" = "rosso"
-"lock.open" = "rosso"
-"alarm_control_panel.alarm_arm_home" = "giallo"
-"alarm_control_panel.alarm_arm_away" = "giallo"
-"alarm_control_panel.alarm_arm_night" = "giallo"
-"alarm_control_panel.alarm_disarm" = "rosso"
-"valve.close_valve" = "giallo"
-"valve.open_valve" = "rosso"
-# Cancellare una scena non si annulla: rosso anche se la scena è innocua.
-"scene.delete" = "rosso"
+[risk.services]
+# Risk by direction, key "domain.service": locking is not like unlocking,
+# arming the alarm is not like disarming it.
+"lock.lock" = "yellow"
+"lock.unlock" = "red"
+"lock.open" = "red"
+"alarm_control_panel.alarm_arm_home" = "yellow"
+"alarm_control_panel.alarm_arm_away" = "yellow"
+"alarm_control_panel.alarm_arm_night" = "yellow"
+"alarm_control_panel.alarm_disarm" = "red"
+"valve.close_valve" = "yellow"
+"valve.open_valve" = "red"
+# Deleting a scene cannot be undone: red even if the scene is harmless.
+"scene.delete" = "red"
 
-[rischio.entita]
-# Eccezioni per singola entità, per esempio:
-# "switch.presa_caldaia" = "rosso"
+[risk.entities]
+# Exceptions for single entities, for example:
+# "switch.boiler_plug" = "red"
 
-[limiti]
-# "dominio.servizio.parametro" = [minimo, massimo]
-# Un valore fuori intervallo richiede conferma.
+[limits]
+# "domain.service.parameter" = [minimum, maximum]
+# A value outside the range needs confirmation.
 "climate.set_temperature.temperature" = [16, 26]
 "water_heater.set_temperature.temperature" = [35, 60]
 
-[orari_silenziosi]
-# In questa fascia oraria (anche a cavallo della mezzanotte) le azioni su
-# questi domini chiedono conferma: niente musica a tutto volume alle 3.
-inizio = "22:30"
-fine = "07:00"
-domini = ["media_player", "vacuum", "siren"]
+[quiet_hours]
+# In this time window (even across midnight) actions on these domains need
+# confirmation: no music at full volume at 3 am.
+start = "22:30"
+end = "07:00"
+domains = ["media_player", "vacuum", "siren"]
 
-[ruoli.adulto]
-rischio_massimo = "rosso"
+[roles.adult]
+max_risk = "red"
 
-[ruoli.ragazzo]
-rischio_massimo = "giallo"
-domini_vietati = ["lock", "alarm_control_panel"]
+[roles.teen]
+max_risk = "yellow"
+denied_domains = ["lock", "alarm_control_panel"]
 
-[ruoli.ospite]
-rischio_massimo = "verde"
+[roles.guest]
+max_risk = "green"

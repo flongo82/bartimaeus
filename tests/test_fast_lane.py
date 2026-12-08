@@ -1,7 +1,7 @@
-"""Corsia veloce: dal riconoscitore di Home Assistant al piano, senza LLM.
+"""The fast lane: from Home Assistant's recognizer to the plan, without an LLM.
 
-Le risposte del riconoscitore sono copiate da Home Assistant 2026.11 (l'HA di
-prova), così se HA cambia formato basta confrontarle.
+The recognizer's answers are copied from Home Assistant 2026.11 (the sandbox
+HA): if HA changes its format, comparing them is enough to see how.
 """
 
 import asyncio
@@ -12,7 +12,11 @@ import pytest
 from bartimaeus.fast_lane import RECOGNIZE_COMMAND, FastLane, agent_only, interpret
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAError
+from bartimaeus.languages import get_language
 from bartimaeus.plan import Action
+
+IT = get_language("it")
+EN = get_language("en")
 
 
 def recognized(
@@ -24,7 +28,7 @@ def recognized(
     unmatched: dict[str, Any] | None = None,
     **slots: Any,
 ) -> dict[str, Any]:
-    """Una risposta del riconoscitore: `slots` sono i valori (es. area="Cucina")."""
+    """An answer of the recognizer: `slots` are the values (e.g. area="Cucina")."""
     return {
         "intent": {"name": intent},
         "slots": {name: str(value) for name, value in slots.items()},
@@ -40,7 +44,7 @@ def recognized(
     }
 
 
-# "spegni la luce della cucina"
+# "spegni la luce della cucina" (turn off the kitchen light)
 KITCHEN_LIGHT_OFF = recognized("HassTurnOff", ["light.cucina"], area="Cucina", domain="light")
 
 
@@ -49,7 +53,7 @@ def test_turn_off_by_area(catalog: Catalog) -> None:
 
     assert plan is not None, reason
     assert plan.actions == (Action("light", "turn_off", ("light.cucina",)),)
-    assert plan.source == "corsia_veloce"
+    assert plan.source == "fast_lane"
     assert plan.assumptions == ()
     assert intent == "HassTurnOff"
 
@@ -57,7 +61,7 @@ def test_turn_off_by_area(catalog: Catalog) -> None:
 @pytest.mark.parametrize(
     ("result", "expected"),
     [
-        # "chiudi la tapparella della cucina": per le tapparelle spegni vuol dire chiudi.
+        # "chiudi la tapparella della cucina": for blinds, "turn off" means close.
         (
             recognized(
                 "HassTurnOff",
@@ -68,12 +72,12 @@ def test_turn_off_by_area(catalog: Catalog) -> None:
             ),
             Action("cover", "close_cover", ("cover.tapparella_cucina",)),
         ),
-        # "apri la tapparella cucina"
+        # "apri la tapparella cucina" (open the kitchen blind)
         (
             recognized("HassTurnOn", ["cover.tapparella_cucina"], name="Tapparella cucina"),
             Action("cover", "open_cover", ("cover.tapparella_cucina",)),
         ),
-        # "chiudi la tapparella della cucina a metà"
+        # "chiudi la tapparella della cucina a metà" (close the kitchen blind halfway)
         (
             recognized(
                 "HassSetPosition",
@@ -85,14 +89,14 @@ def test_turn_off_by_area(catalog: Catalog) -> None:
             ),
             Action("cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": 50}),
         ),
-        # "imposta la luminosità della cucina al 40%"
+        # "imposta la luminosità della cucina al 40%" (kitchen brightness to 40%)
         (
             recognized(
                 "HassLightSet", ["light.cucina"], area="Cucina", brightness=40, domain="light"
             ),
             Action("light", "turn_on", ("light.cucina",), {"brightness_pct": 40}),
         ),
-        # "imposta il termostato di casa a 22 gradi": 22.0 diventa 22.
+        # "imposta il termostato di casa a 22 gradi" (thermostat to 22 degrees): 22.0 becomes 22.
         (
             recognized(
                 "HassClimateSetTemperature",
@@ -102,12 +106,12 @@ def test_turn_off_by_area(catalog: Catalog) -> None:
             ),
             Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 22}),
         ),
-        # "accendi presa caldaia"
+        # "accendi presa caldaia" (turn on the boiler plug)
         (
             recognized("HassTurnOn", ["switch.presa_caldaia"], name="Presa caldaia"),
             Action("switch", "turn_on", ("switch.presa_caldaia",)),
         ),
-        # "buonanotte"
+        # "buonanotte" (goodnight)
         (
             recognized("HassTurnOn", ["scene.buonanotte"], name="Buonanotte"),
             Action("scene", "turn_on", ("scene.buonanotte",)),
@@ -121,7 +125,7 @@ def test_supported_intents(catalog: Catalog, result: dict[str, Any], expected: A
 
 
 def test_several_targets_become_one_action(catalog: Catalog) -> None:
-    # "spegni tutte le luci"
+    # "spegni tutte le luci" (turn off all the lights)
     lights = ["light.comodino", "light.plafoniera_soggiorno", "light.cucina"]
     plan, _, _ = interpret(recognized("HassTurnOff", lights, domain="light"), catalog)
 
@@ -143,8 +147,9 @@ def test_mixed_domains_get_one_action_each(catalog: Catalog) -> None:
 @pytest.mark.parametrize(
     ("result", "reason"),
     [
-        (None, "non l'ha riconosciuta"),
-        # "spegni la luce della cucina tra 5 minuti": un timer che poi esegue la frase.
+        (None, "did not recognize it"),
+        # "spegni la luce della cucina tra 5 minuti" (in 5 minutes): a timer that then runs
+        # the sentence.
         (
             recognized(
                 "HassStartTimer",
@@ -152,58 +157,60 @@ def test_mixed_domains_get_one_action_each(catalog: Catalog) -> None:
                 conversation_command="spegni la luce della cucina",
                 minutes=5.0,
             ),
-            "intento HassStartTimer non gestito",
+            "intent HassStartTimer not handled",
         ),
-        # "la luce della cucina è accesa?": una domanda.
-        (recognized("HassGetState", [], match=False, state="on"), "HassGetState non gestito"),
-        # "apri il garage": nessuna entità si chiama così.
+        # "la luce della cucina è accesa?" (is the kitchen light on?): a question.
+        (recognized("HassGetState", [], match=False, state="on"), "HassGetState not handled"),
+        # "apri il garage" (open the garage): no entity has that name.
         (
             recognized("HassTurnOn", [], match=False, unmatched={"name": "garage"}),
-            "solo in parte (name='garage')",
+            "partly recognized (name='garage')",
         ),
-        # "accendi la luce": manca la stanza, che HA prenderebbe dal dispositivo che ascolta.
-        (recognized("HassTurnOn", [], match=False, domain="light"), "manca su cosa agire"),
-        # Frasi personalizzate e automazioni possono fare qualsiasi cosa.
-        ({"match": True, "source": "trigger", "sentence_template": "ciao"}, "frase trigger"),
+        # "accendi la luce" (turn on the light): the room is missing, which HA would take
+        # from the device that is listening.
+        (recognized("HassTurnOn", [], match=False, domain="light"), "nothing to act on"),
+        # Custom sentences and automations can do anything.
+        ({"match": True, "source": "trigger", "sentence_template": "ciao"}, "trigger sentence"),
         (
             recognized("HassTurnOn", ["light.cucina"], source="custom", name="Luce cucina"),
-            "frase custom",
+            "custom sentence",
         ),
-        # "apri basculante garage": i dispositivi delicati li gestisce l'agente.
+        # "apri basculante garage" (open the garage door): sensitive devices are for the agent.
         (
             recognized("HassTurnOn", ["cover.basculante_garage"], name="Basculante garage"),
-            "Basculante garage è un dispositivo delicato",
+            "Basculante garage is a sensitive device",
         ),
-        # Spegnere una scena non vuol dire niente.
+        # Turning off a scene means nothing.
         (
             recognized("HassTurnOff", ["scene.buonanotte"], name="Buonanotte"),
-            "dominio scene non gestito",
+            "domain scene not handled",
         ),
-        # Lo stesso nome su più dispositivi: decide l'agente.
+        # The same name on several devices: the agent decides.
         (
             recognized("HassTurnOn", ["light.cucina", "light.comodino"], name="lampada"),
-            "il nome corrisponde a più dispositivi",
+            "the name matches more than one device",
         ),
-        # Esposta ad Assist ma non a Bartimaeus.
+        # Exposed to Assist but not to Bartimaeus.
         (
             recognized("HassTurnOff", ["media_player.tv_soggiorno"], name="TV"),
-            "media_player.tv_soggiorno non è visibile a Bartimaeus",
+            "media_player.tv_soggiorno is not visible to Bartimaeus",
         ),
-        # "accendi la luce della cucina rossa": il colore non lo sa gestire.
+        # "accendi la luce della cucina rossa" (make the kitchen light red): it cannot
+        # handle colors.
         (
             recognized("HassLightSet", ["light.cucina"], area="Cucina", color="red"),
-            "parametri non gestiti: color",
+            "parameters not handled: color",
         ),
         (
             recognized("HassLightSet", ["light.cucina"], area="Cucina", brightness="tanto"),
-            "valore di brightness non numerico",
+            "value of brightness is not a number",
         ),
-        # La tapparella della cameretta si apre e si chiude soltanto.
+        # The kids' room blind only opens and closes.
         (
             recognized("HassSetPosition", ["cover.tapparella_cameretta"], name="x", position=50),
-            "non supporta questa azione",
+            "does not support this action",
         ),
-        (recognized("HassTurnOff", [], area="Cucina", domain="light"), "nessun dispositivo"),
+        (recognized("HassTurnOff", [], area="Cucina", domain="light"), "no device matches"),
     ],
 )
 def test_goes_to_the_agent(catalog: Catalog, result: dict[str, Any] | None, reason: str) -> None:
@@ -216,33 +223,33 @@ def test_unconfirmed_targets_go_to_the_agent(catalog: Catalog) -> None:
     result = dict(KITCHEN_LIGHT_OFF, targets={"light.cucina": {"matched": False}})
     plan, _, reason = interpret(result, catalog)
     assert plan is None
-    assert "non tutti confermati" in reason
+    assert "not all targets matched" in reason
 
 
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
-        ("spegni la luce della cucina?", "è una domanda"),
-        ("non spegnere la luce della cucina", "«non»"),
-        ("spegni la luce della cucina tra 5 minuti", "«tra»"),
-        ("se piove chiudi la tapparella", "«se»"),
-        ("spegni la luce, anzi no", "«anzi»"),
-        ("lascia accesa la luce finché non torno", "«finche»"),
-        ("spegni la luce della cucina alle 22", "«alle»"),
-        ("   ", "frase vuota"),
+        ("spegni la luce della cucina?", "it is a question"),
+        ("non spegnere la luce della cucina", "it contains “non”"),
+        ("spegni la luce della cucina tra 5 minuti", "it contains “tra”"),
+        ("se piove chiudi la tapparella", "it contains “se”"),
+        ("spegni la luce, anzi no", "it contains “anzi”"),
+        ("lascia accesa la luce finché non torno", "it contains “finche”"),
+        ("spegni la luce della cucina alle 22", "it contains “alle”"),
+        ("   ", "empty sentence"),
         ("spegni la luce della cucina", ""),
         ("Chiudi la tapparella della cucina, per favore.", ""),
     ],
 )
 def test_agent_only(text: str, reason: str) -> None:
     if reason:
-        assert reason in agent_only(text)
+        assert agent_only(text, IT) == reason
     else:
-        assert agent_only(text) == ""
+        assert agent_only(text, IT) == ""
 
 
 class StubClient:
-    """Risponde al riconoscitore come Home Assistant, o fallisce come richiesto."""
+    """Answers for the recognizer like Home Assistant, or fails as asked."""
 
     def __init__(self, result: Any = None, *, error: Exception | None = None) -> None:
         self.result = result
@@ -262,7 +269,7 @@ class StubClient:
 async def test_propose_asks_home_assistant(catalog: Catalog) -> None:
     times = iter([10.0, 10.02])
     client = StubClient({"results": [KITCHEN_LIGHT_OFF]})
-    lane = FastLane(client, clock=lambda: next(times))
+    lane = FastLane(client, IT, clock=lambda: next(times))
 
     result = await lane.propose("spegni la luce della cucina", catalog)
 
@@ -279,42 +286,75 @@ async def test_propose_asks_home_assistant(catalog: Catalog) -> None:
 async def test_propose_skips_home_assistant_for_agent_only_sentences(catalog: Catalog) -> None:
     client = StubClient({"results": [KITCHEN_LIGHT_OFF]})
 
-    result = await FastLane(client).propose("non spegnere la luce della cucina", catalog)
+    result = await FastLane(client, IT).propose("non spegnere la luce della cucina", catalog)
 
     assert result.plan is None
-    assert result.reason == "contiene «non»"
+    assert result.reason == "it contains “non”"
     assert client.sent == []
 
 
 @pytest.mark.parametrize(
     "client",
     [
-        StubClient(error=HAError("Connessione con Home Assistant interrotta")),
+        StubClient(error=HAError("Connection with Home Assistant lost")),
         StubClient({"results": []}),
         StubClient(None),
     ],
 )
 async def test_propose_never_fails(catalog: Catalog, client: StubClient) -> None:
-    result = await FastLane(client).propose("spegni la luce della cucina", catalog)
+    result = await FastLane(client, IT).propose("spegni la luce della cucina", catalog)
     assert result.plan is None
-    assert "riconoscitore non disponibile" in result.reason
+    assert "recognizer not available" in result.reason
 
 
 async def test_propose_gives_up_when_home_assistant_is_slow(catalog: Catalog) -> None:
     client = StubClient({"results": [KITCHEN_LIGHT_OFF]})
     client.hang = True
 
-    result = await FastLane(client, timeout=0.01).propose("spegni la luce della cucina", catalog)
+    lane = FastLane(client, IT, timeout=0.01)
+    result = await lane.propose("spegni la luce della cucina", catalog)
 
     assert result.plan is None
-    assert result.reason == "riconoscitore non disponibile (TimeoutError)"
+    assert result.reason == "recognizer not available (TimeoutError)"
 
 
 async def test_propose_survives_an_unexpected_format(catalog: Catalog) -> None:
-    # Se una versione futura di HA cambia formato, decide l'agente.
+    # If a future version of HA changes the format, the agent decides.
     weird = dict(KITCHEN_LIGHT_OFF, targets=["light.cucina"])
-    result = await FastLane(StubClient({"results": [weird]})).propose("spegni la luce", catalog)
+    lane = FastLane(StubClient({"results": [weird]}), IT)
+    result = await lane.propose("spegni la luce", catalog)
 
     assert result.plan is None
-    assert result.reason == "risposta inattesa (AttributeError)"
+    assert result.reason == "unexpected answer (AttributeError)"
     assert result.intent is None
+
+
+# --- In English ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("is the kitchen light on?", "it is a question"),
+        ("don't turn off the kitchen light", "it contains “don”"),
+        ("turn off the kitchen light in 5 minutes", "it contains “minutes”"),
+        ("if it rains close the blind", "it contains “if”"),
+        ("turn on the light when I get home", "it contains “when”"),
+        ("turn off the kitchen light at 10", "it contains “at”"),
+        ("turn off the light in the kitchen", ""),
+        ("Close the kitchen blind, please.", ""),
+    ],
+)
+def test_agent_only_in_english(text: str, reason: str) -> None:
+    assert agent_only(text, EN) == reason
+
+
+async def test_propose_asks_in_the_language_of_the_house(catalog: Catalog) -> None:
+    client = StubClient({"results": [KITCHEN_LIGHT_OFF]})
+
+    result = await FastLane(client, EN).propose("turn off the kitchen light", catalog)
+
+    assert client.sent == [
+        (RECOGNIZE_COMMAND, {"sentences": ["turn off the kitchen light"], "language": "en"})
+    ]
+    assert result.plan is not None

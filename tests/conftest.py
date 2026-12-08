@@ -1,3 +1,5 @@
+"""Shared fixtures. The sample house is Italian, so most tests speak Italian."""
+
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -14,7 +16,7 @@ from tests.fake_ha import TOKEN, FakeHomeAssistant
 
 
 @pytest.fixture
-def casa() -> dict[str, Any]:
+def house() -> dict[str, Any]:
     return sample_house()
 
 
@@ -23,13 +25,13 @@ def raw_from(data: dict[str, Any], *, exposure: Exposure = "assist") -> RawHADat
 
 
 @pytest.fixture
-def catalog(casa: dict[str, Any]) -> Catalog:
-    return build_catalog(raw_from(casa))
+def catalog(house: dict[str, Any]) -> Catalog:
+    return build_catalog(raw_from(house))
 
 
 @pytest.fixture
-async def fake_ha(casa: dict[str, Any]) -> AsyncIterator[FakeHomeAssistant]:
-    fake = FakeHomeAssistant(casa)
+async def fake_ha(house: dict[str, Any]) -> AsyncIterator[FakeHomeAssistant]:
+    fake = FakeHomeAssistant(house)
     server = TestServer(fake.app())
     await server.start_server()
     fake.base_url = str(server.make_url("")).rstrip("/")

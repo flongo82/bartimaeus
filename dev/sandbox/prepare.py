@@ -1,17 +1,18 @@
-"""Trasforma l'HA di prova nella casa dei test di Bartimaeus.
+"""Turn the sandbox HA into Bartimaeus's sample house.
 
-Prende alcuni dispositivi della Demo e dà loro gli identificativi, i nomi, gli
-alias, le stanze e i piani della casa dei test
-(src/bartimaeus/data/casa_di_prova.json). Espone ad Assist le stesse entità e
-nasconde tutte le altre, poi porta la casa nello stato iniziale dei test. Si
-può rilanciare: ogni volta riallinea tutto alla casa dei test.
+Takes some of the Demo's devices and gives them the identifiers, names,
+aliases, areas and floors of the sample house
+(src/bartimaeus/data/sample_house.json). Exposes the same entities to Assist
+and hides all the others, then brings the house to the initial state of the
+tests. It can be run again: every time it realigns everything to the sample
+house.
 
-Lavora solo su un HA in questo computer con l'integrazione Demo, mai su una
-casa vera. Indirizzo e token vengono da .env.ha-prova, o dal file indicato da
-BARTIMAEUS_ENV.
+It only works on an HA on this computer with the Demo integration, never on a
+real house. Address and token come from .env.sandbox, or from the file that
+BARTIMAEUS_ENV points to.
 
-Uso: .venv/bin/python sviluppo/ha-prova/prepara.py [--solo-stato]
-  --solo-stato   rimette solo lo stato iniziale: luci, tapparelle, termostato...
+Usage: .venv/bin/python dev/sandbox/prepare.py [--state-only]
+  --state-only   only restore the initial state: lights, covers, thermostat...
 """
 
 from __future__ import annotations
@@ -30,10 +31,10 @@ from bartimaeus.ha.loader import sample_house
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Entità della casa dei test -> entità della Demo da cui nasce. Quelle che
-# mancano qui (tapparella della camera, serratura, TV, scene, modalità ospiti)
-# le crea già con lo stesso nome configuration.yaml: le serrature e la TV della
-# Demo non hanno un identificativo stabile, e HA non le lascia rinominare.
+# Sample house entity -> the Demo entity it comes from. Those missing here
+# (bedroom cover, lock, TV, scenes, guest mode) are already created with the
+# same name by configuration.yaml: the Demo's locks and TV have no stable
+# identifier, and HA does not let them be renamed.
 DEMO = {
     "light.plafoniera_soggiorno": "light.ceiling_lights",
     "light.cucina": "light.kitchen_lights",
@@ -53,13 +54,13 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class PrepareError(Exception):
-    """L'HA non è quello di prova, o non è come se lo aspetta lo script."""
+    """The HA is not the sandbox, or it is not as the script expects."""
 
 
 def wanted_entities(house: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Per ogni entità della casa dei test, i campi del registro da impostare.
+    """For each sample house entity, the registry fields to set.
 
-    Restano fuori quelle di diagnostica: Bartimaeus non le vede comunque.
+    Diagnostic entities are left out: Bartimaeus does not see them anyway.
     """
     devices = {d["id"]: d for d in house["devices"]}
     attributes = {s["entity_id"]: s["attributes"] for s in house["states"]}
@@ -74,9 +75,9 @@ def wanted_entities(house: dict[str, Any]) -> dict[str, dict[str, Any]]:
         attrs = attributes.get(entity_id, {})
         wanted[entity_id] = {
             "name": entry.get("name") or attrs.get("friendly_name") or entry.get("original_name"),
-            # None sta per "il nome dell'entità": senza, Assist non la
-            # riconosce per nome ma solo per alias. Come in HA, se la casa dei
-            # test non dice niente vale il solo nome.
+            # None stands for "the entity's name": without it, Assist does not
+            # recognize the entity by name, only by alias. As in HA, if the
+            # sample house says nothing, the name alone applies.
             "aliases": list(detail.get("aliases") or [None]),
             "area_id": entry.get("area_id") or device.get("area_id"),
             "device_class": detail.get("original_device_class") or attrs.get("device_class"),
@@ -90,7 +91,7 @@ def exposed_entities(house: dict[str, Any]) -> set[str]:
 
 
 def initial_calls(house: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
-    """Le azioni che portano ogni dispositivo allo stato della casa dei test."""
+    """The actions that bring every device to the sample house's state."""
     calls: list[tuple[str, str, str, dict[str, Any]]] = []
     for state in house["states"]:
         entity_id, value, attrs = state["entity_id"], state["state"], state["attributes"]
@@ -122,22 +123,42 @@ def check_local(url: str) -> None:
     host = urlsplit(url).hostname or ""
     if host not in LOCAL_HOSTS:
         raise PrepareError(
-            f"HA_URL punta a {host}: questo script lavora solo sull'HA di prova, in questo "
-            "computer, perché rinomina e nasconde le entità"
+            f"HA_URL points to {host}: this script only works on the sandbox HA, on this "
+            "computer, because it renames and hides entities"
         )
 
 
-async def check_demo(client: HAClient) -> None:
-    # Appena acceso, HA risponde prima di aver caricato tutte le integrazioni.
+def language_note(ha_language: str | None, house: dict[str, Any]) -> str | None:
+    """A warning if HA's language is not the sample house's, else None.
+
+    Bartimaeus speaks the language set in HA: with another one it would talk
+    about Italian names in that language. The script only reads the setting,
+    it does not change it.
+    """
+    wanted = house.get("language")
+    current = (ha_language or "").strip().replace("_", "-").split("-")[0].lower()
+    if not wanted or current == wanted:
+        return None
+    return (
+        f"Home Assistant's language is {ha_language or 'not set'}, the sample house's is "
+        f"{wanted}. Set it in Settings → System → General, or put BARTIMAEUS_LANGUAGE={wanted} "
+        "in .env.sandbox."
+    )
+
+
+async def check_demo(client: HAClient) -> dict[str, Any]:
+    """HA's configuration, once it has started; an error if it is not the sandbox."""
+    # Right after starting, HA answers before it has loaded all the integrations.
     for _ in range(90):
         config = await client.command("get_config")
         if config.get("state") == "RUNNING":
             break
         await asyncio.sleep(2)
     else:
-        raise PrepareError("dopo 3 minuti HA non ha ancora finito di avviarsi")
+        raise PrepareError("after 3 minutes HA has not finished starting yet")
     if "demo" not in config.get("components", []):
-        raise PrepareError("su questo HA non c'è l'integrazione Demo: non sembra l'HA di prova")
+        raise PrepareError("this HA has no Demo integration: it does not look like the sandbox")
+    return config
 
 
 async def prepare_floors_and_areas(client: HAClient, house: dict[str, Any]) -> None:
@@ -149,7 +170,7 @@ async def prepare_floors_and_areas(client: HAClient, house: dict[str, Any]) -> N
             await client.command("config/floor_registry/update", floor_id=floor_id, **fields)
         else:
             await _create(client, "floor", floor["floor_id"], fields)
-            print(f"Piano creato: {floor['name']}")
+            print(f"Floor created: {floor['name']}")
 
     areas = {a["area_id"] for a in await client.command("config/area_registry/list")}
     wanted = {a["area_id"] for a in house["areas"]}
@@ -159,29 +180,28 @@ async def prepare_floors_and_areas(client: HAClient, house: dict[str, Any]) -> N
             await client.command("config/area_registry/update", area_id=area["area_id"], **fields)
         else:
             await _create(client, "area", area["area_id"], fields)
-            print(f"Stanza creata: {area['name']}")
-    # Le stanze in più (quelle dell'onboarding) confonderebbero l'agente.
+            print(f"Area created: {area['name']}")
+    # Extra areas (those from onboarding) would confuse the agent.
     for area_id in sorted(areas - wanted):
         await client.command("config/area_registry/delete", area_id=area_id)
-        print(f"Stanza tolta: {area_id}")
+        print(f"Area removed: {area_id}")
 
 
 async def _create(client: HAClient, kind: str, expected_id: str, fields: dict[str, Any]) -> None:
-    # Alla creazione HA non accetta i campi vuoti (il garage non ha piano).
+    # On creation HA does not accept empty fields (the garage has no floor).
     fields = {k: v for k, v in fields.items() if v is not None}
     created = await client.command(f"config/{kind}_registry/create", **fields)
     if created[f"{kind}_id"] != expected_id:
         raise PrepareError(
-            f"HA ha chiamato {created[f'{kind}_id']} invece di {expected_id} "
-            f"la voce {fields['name']!r}"
+            f"HA gave {fields['name']!r} the id {created[f'{kind}_id']} instead of {expected_id}"
         )
 
 
 async def prepare_entities(client: HAClient, house: dict[str, Any]) -> None:
     registry = {e["entity_id"]: e for e in await client.command("config/entity_registry/list")}
     wanted = wanted_entities(house)
-    # Le entità della casa dei test senza voce nel registro (la modalità ospiti)
-    # restano visibili come lì.
+    # Sample house entities without a registry entry (guest mode) stay
+    # visible, as they are there.
     keep = set(wanted) | {s["entity_id"] for s in house["states"]} | set(DEMO.values())
     for entity_id, fields in wanted.items():
         update = dict(fields)
@@ -189,19 +209,19 @@ async def prepare_entities(client: HAClient, house: dict[str, Any]) -> None:
             source = DEMO.get(entity_id)
             if source not in registry:
                 raise PrepareError(
-                    f"manca {entity_id} (e la sua fonte nella Demo, {source}): rilancia "
-                    "'ha-prova.sh installa', riavvia HA e riprova"
+                    f"{entity_id} is missing (and so is its source in the Demo, {source}): run "
+                    "'sandbox.sh install' again, restart HA and retry"
                 )
             update["new_entity_id"] = entity_id
-            print(f"{source} diventa {entity_id}")
+            print(f"{source} becomes {entity_id}")
             entity_id = source
         entry = registry[entity_id]
         if entry.get("device_id"):
-            # Per un'entità con un dispositivo HA compone il nome come
-            # "dispositivo entità": il nome giusto va al dispositivo, e
-            # l'entità resta senza. Senza nome proprio non può avere nemmeno
-            # una stanza propria, quindi anche la stanza va al dispositivo. Le
-            # entità della Demo sono una per dispositivo.
+            # For an entity with a device, HA builds the name as "device
+            # entity": the right name goes to the device, and the entity is
+            # left without one. Without a name of its own it cannot have an
+            # area of its own either, so the area goes to the device too. The
+            # Demo's entities are one per device.
             await client.command(
                 "config/device_registry/update",
                 device_id=entry["device_id"],
@@ -219,18 +239,18 @@ async def prepare_entities(client: HAClient, house: dict[str, Any]) -> None:
         await client.command("config/entity_registry/update", entity_id=entity_id, hidden_by="user")
         hidden += 1
     if hidden:
-        print(f"Nascoste {hidden} entità che nella casa dei test non ci sono")
+        print(f"Hid {hidden} entities that are not in the sample house")
 
-    # Il nome che vede Bartimaeus è quello nello stato: deve essere lo stesso.
+    # The name Bartimaeus sees is the one in the state: it must be the same.
     states = {s["entity_id"]: s for s in await client.command("get_states")}
     wrong = [
-        f"{entity_id} si chiama {states[entity_id]['attributes'].get('friendly_name')!r}"
+        f"{entity_id} is called {states[entity_id]['attributes'].get('friendly_name')!r}"
         for entity_id, fields in wanted.items()
         if entity_id in states
         and states[entity_id]["attributes"].get("friendly_name") != fields["name"]
     ]
     if wrong:
-        raise PrepareError("nomi diversi dalla casa dei test: " + "; ".join(wrong))
+        raise PrepareError("names differ from the sample house: " + "; ".join(wrong))
 
 
 async def prepare_exposure(client: HAClient, house: dict[str, Any]) -> None:
@@ -238,7 +258,7 @@ async def prepare_exposure(client: HAClient, house: dict[str, Any]) -> None:
     all_ids = {s["entity_id"] for s in await client.command("get_states")}
     missing = exposed - all_ids
     if missing:
-        raise PrepareError(f"non trovo in HA: {', '.join(sorted(missing))}")
+        raise PrepareError(f"not found in HA: {', '.join(sorted(missing))}")
     await client.command(
         "homeassistant/expose_new_entities/set", assistant="conversation", expose_new=False
     )
@@ -249,7 +269,7 @@ async def prepare_exposure(client: HAClient, house: dict[str, Any]) -> None:
             entity_ids=sorted(ids),
             should_expose=should_expose,
         )
-    print(f"Esposte ad Assist: {len(exposed)} entità, come nella casa dei test")
+    print(f"Exposed to Assist: {len(exposed)} entities, as in the sample house")
 
 
 async def reset_state(client: HAClient, house: dict[str, Any]) -> None:
@@ -261,29 +281,31 @@ async def reset_state(client: HAClient, house: dict[str, Any]) -> None:
             service_data=data,
             target={"entity_id": entity_id},
         )
-    print("Stato iniziale ripristinato: le tapparelle della Demo ci mettono qualche secondo")
+    print("Initial state restored: the Demo's covers take a few seconds")
 
 
 async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--solo-stato", action="store_true", help="rimette solo lo stato iniziale")
+    parser.add_argument("--state-only", action="store_true", help="only restore the initial state")
     args = parser.parse_args(argv)
 
-    os.environ.setdefault("BARTIMAEUS_ENV", str(ROOT / ".env.ha-prova"))
+    os.environ.setdefault("BARTIMAEUS_ENV", str(ROOT / ".env.sandbox"))
     house = sample_house()
     try:
         settings = load_settings()
         url, token = settings.require_ha()
         check_local(url)
         async with HAClient(settings.ha_websocket_url, token) as client:
-            await check_demo(client)
-            if not args.solo_stato:
+            config = await check_demo(client)
+            if note := language_note(config.get("language"), house):
+                print(f"Warning: {note}", file=sys.stderr)
+            if not args.state_only:
                 await prepare_floors_and_areas(client, house)
                 await prepare_entities(client, house)
                 await prepare_exposure(client, house)
             await reset_state(client, house)
     except (ConfigError, HAError, PrepareError) as err:
-        print(f"Errore: {err}", file=sys.stderr)
+        print(f"Error: {err}", file=sys.stderr)
         return 1
     return 0
 

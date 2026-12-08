@@ -1,6 +1,6 @@
-"""Client per l'API WebSocket di Home Assistant.
+"""Client for Home Assistant's WebSocket API.
 
-Protocollo: https://developers.home-assistant.io/docs/api/websocket
+Protocol: https://developers.home-assistant.io/docs/api/websocket
 """
 
 from __future__ import annotations
@@ -20,19 +20,19 @@ EventCallback = Callable[[dict[str, Any]], None]
 
 
 class HAError(Exception):
-    """Errore nella comunicazione con Home Assistant."""
+    """Error while talking to Home Assistant."""
 
 
 class HAConnectionError(HAError):
-    """Connessione impossibile, assente o caduta."""
+    """Connection impossible, missing or dropped."""
 
 
 class HAAuthError(HAError):
-    """Home Assistant ha rifiutato il token."""
+    """Home Assistant rejected the token."""
 
 
 class HACommandError(HAError):
-    """Home Assistant ha risposto con un errore a un comando."""
+    """Home Assistant answered a command with an error."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -41,10 +41,10 @@ class HACommandError(HAError):
 
 
 class HAClient:
-    """Connessione autenticata a Home Assistant.
+    """Authenticated connection to Home Assistant.
 
-    Ogni comando riceve un id; le risposte (`result`) e gli eventi delle
-    sottoscrizioni (`event`) vengono smistati da un unico task di lettura.
+    Each command gets an id; the answers (`result`) and the subscriptions'
+    events (`event`) are dispatched by a single reader task.
     """
 
     def __init__(self, url: str, token: str, *, command_timeout: float = 30.0) -> None:
@@ -73,13 +73,13 @@ class HAClient:
     async def connect(self) -> None:
         self._session = aiohttp.ClientSession()
         try:
-            # max_msg_size=0: in case grandi la lista degli stati supera i 4 MB predefiniti.
+            # max_msg_size=0: in big houses the list of states exceeds the default 4 MB.
             self._ws = await self._session.ws_connect(self._url, max_msg_size=0, heartbeat=30)
             await self._authenticate()
         except Exception as err:
             await self.close()
             if isinstance(err, aiohttp.ClientError | TimeoutError):
-                raise HAConnectionError(f"Impossibile collegarsi a {self._url}: {err}") from err
+                raise HAConnectionError(f"Cannot connect to {self._url}: {err}") from err
             raise
         self._reader = asyncio.create_task(self._read_loop())
 
@@ -93,18 +93,18 @@ class HAClient:
         self._ws = self._reader = self._session = None
 
     async def wait_closed(self) -> None:
-        """Attende che la connessione si chiuda (per esempio se HA si riavvia)."""
+        """Wait for the connection to close (for example when HA restarts)."""
         if self._reader is not None:
             await asyncio.shield(self._reader)
 
     async def command(self, command_type: str, **payload: Any) -> Any:
-        """Invia un comando e restituisce il campo `result` della risposta."""
+        """Send a command and return the `result` field of the answer."""
         return await self._request(next(self._ids), command_type, payload)
 
     async def subscribe_events(self, event_type: str, callback: EventCallback) -> int:
-        """Sottoscrive un tipo di evento; restituisce l'id della sottoscrizione."""
+        """Subscribe to an event type; return the subscription's id."""
         msg_id = next(self._ids)
-        # Registrata prima dell'invio, così nessun evento arriva senza destinatario.
+        # Registered before sending, so no event arrives without a recipient.
         self._subscriptions[msg_id] = callback
         try:
             await self._request(msg_id, "subscribe_events", {"event_type": event_type})
@@ -120,17 +120,17 @@ class HAClient:
 
     async def _request(self, msg_id: int, command_type: str, payload: dict[str, Any]) -> Any:
         if self._ws is None or self._ws.closed:
-            raise HAConnectionError("Non collegato a Home Assistant")
+            raise HAConnectionError("Not connected to Home Assistant")
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[msg_id] = future
         try:
             await self._ws.send_json({"id": msg_id, "type": command_type, **payload})
             return await asyncio.wait_for(future, self._command_timeout)
         except TimeoutError as err:
-            raise HAError(f"Nessuna risposta da Home Assistant a {command_type!r}") from err
+            raise HAError(f"No answer from Home Assistant to {command_type!r}") from err
         except (aiohttp.ClientError, ConnectionError) as err:
-            # La connessione si è chiusa mentre si inviava il comando.
-            raise HAConnectionError(f"Connessione con Home Assistant interrotta: {err}") from err
+            # The connection closed while the command was being sent.
+            raise HAConnectionError(f"Connection to Home Assistant lost: {err}") from err
         finally:
             self._pending.pop(msg_id, None)
 
@@ -138,13 +138,13 @@ class HAClient:
         assert self._ws is not None
         message = await self._receive_json()
         if message.get("type") != "auth_required":
-            raise HAError(f"Risposta inattesa da Home Assistant: {message.get('type')!r}")
+            raise HAError(f"Unexpected answer from Home Assistant: {message.get('type')!r}")
         await self._ws.send_json({"type": "auth", "access_token": self._token})
         message = await self._receive_json()
         if message.get("type") == "auth_invalid":
-            raise HAAuthError(f"Token rifiutato: {message.get('message', 'token non valido')}")
+            raise HAAuthError(f"Token rejected: {message.get('message', 'invalid token')}")
         if message.get("type") != "auth_ok":
-            raise HAError(f"Risposta inattesa da Home Assistant: {message.get('type')!r}")
+            raise HAError(f"Unexpected answer from Home Assistant: {message.get('type')!r}")
         self.ha_version = message.get("ha_version")
 
     async def _receive_json(self) -> dict[str, Any]:
@@ -152,7 +152,7 @@ class HAClient:
         message = await asyncio.wait_for(self._ws.receive(), self._command_timeout)
         if message.type is not aiohttp.WSMsgType.TEXT:
             raise HAConnectionError(
-                f"Connessione chiusa durante l'autenticazione ({message.type.name})"
+                f"Connection closed during authentication ({message.type.name})"
             )
         return json.loads(message.data)
 
@@ -165,13 +165,13 @@ class HAClient:
                 try:
                     payload = json.loads(message.data)
                 except ValueError:
-                    _LOGGER.warning("Messaggio non valido da Home Assistant, ignorato")
+                    _LOGGER.warning("Invalid message from Home Assistant, ignored")
                     continue
-                # HA può raggruppare più messaggi in una lista.
+                # HA can group several messages into a list.
                 for item in payload if isinstance(payload, list) else [payload]:
                     self._dispatch(item)
         finally:
-            error = HAConnectionError("Connessione con Home Assistant chiusa")
+            error = HAConnectionError("Connection to Home Assistant closed")
             for future in self._pending.values():
                 if not future.done():
                     future.set_exception(error)
@@ -187,7 +187,7 @@ class HAClient:
             try:
                 callback(message["event"])
             except Exception:
-                _LOGGER.exception("Errore nella gestione di un evento di Home Assistant")
+                _LOGGER.exception("Error while handling a Home Assistant event")
         elif kind == "result":
             future = self._pending.get(msg_id)
             if future is None or future.done():

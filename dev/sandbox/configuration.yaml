@@ -1,15 +1,15 @@
-# Home Assistant di prova per Bartimaeus.
+# Sandbox Home Assistant for Bartimaeus.
 #
-# "ha-prova.sh installa" lo copia nella cartella dei dati
-# (~/.local/share/bartimaeus/ha-prova): la versione che conta è questa, e se
-# l'altra era diversa resta accanto come configuration.yaml.prima.
+# "sandbox.sh install" copies it into the data folder
+# (~/.local/share/bartimaeus/sandbox): this is the version that counts, and if
+# the other one was different it stays next to it as configuration.yaml.previous.
 
-# Le integrazioni di default_config (HA 2026.11), tranne le cinque che cercano
-# dispositivi veri: zeroconf, ssdp, dhcp, bluetooth e usb. La casa di prova
-# deve vedere solo i dispositivi finti, anche se un giorno la rete del
-# container lasciasse passare gli annunci. Nessuna delle integrazioni qui sotto
-# le richiede. Se un aggiornamento di HA aggiunge qualcosa a default_config,
-# qui manca finché non lo aggiungi a mano.
+# The integrations of default_config (HA 2026.11), except the five that look
+# for real devices: zeroconf, ssdp, dhcp, bluetooth and usb. The sandbox must
+# see only the fake devices, even if one day the container's network let the
+# announcements through. None of the integrations below needs them. If an HA
+# update adds something to default_config, it is missing here until you add
+# it by hand.
 assist_pipeline:
 cloud:
 conversation:
@@ -27,16 +27,17 @@ sun:
 usage_prediction:
 webhook:
 
-# Dispositivi finti: luci, tapparelle, termostati, serrature, allarme,
-# altoparlanti, aspirapolvere, valvole... Bastano per provare Bartimaeus
-# senza toccare niente di vero. prepara.py ne prende alcuni e li trasforma
-# nella casa dei test (src/bartimaeus/data/casa_di_prova.json).
+# Fake devices: lights, covers, thermostats, locks, alarm, speakers, vacuums,
+# valves... Enough to try Bartimaeus without touching anything real.
+# prepare.py takes some of them and turns them into the sample house
+# (src/bartimaeus/data/sample_house.json).
 demo:
 
-# Quello che alla Demo manca per fare la casa dei test.
+# What the Demo lacks to make the sample house. The names are Italian, like
+# the sample house's.
 
-# Una terza tapparella con la posizione (la Demo ne ha due): finta, ricorda
-# solo l'ultimo comando.
+# A third cover with a position (the Demo has two): fake, it only remembers
+# the last command.
 template:
   - cover:
       - name: Tapparella camera
@@ -47,8 +48,8 @@ template:
         close_cover: []
         stop_cover: []
         set_cover_position: []
-  # Le serrature e la TV della Demo non hanno un identificativo stabile, quindi
-  # HA non le lascia rinominare: queste le comandano con il nome giusto.
+  # The Demo's locks and TV have no stable identifier, so HA does not let
+  # them be renamed: these control them under the right name.
   - lock:
       - name: Porta ingresso
         unique_id: bartimaeus_porta_ingresso
@@ -66,7 +67,8 @@ template:
             target:
               entity_id: lock.openable_lock
 
-# Con i comandi scritti qui la TV offre accendi, spegni e volume anche da spenta.
+# With the commands written here the TV offers turn on, turn off and volume
+# even when it is off.
 media_player:
   - platform: universal
     name: TV soggiorno

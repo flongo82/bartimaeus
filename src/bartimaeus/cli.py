@@ -1,4 +1,8 @@
-"""Comandi da terminale per lo sviluppo."""
+"""Terminal commands for development.
+
+The command line is in English. Only what Bartimaeus says in the chat is in
+the language of the house (see `languages`).
+"""
 
 from __future__ import annotations
 
@@ -10,25 +14,19 @@ import sys
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import anthropic
 
-from bartimaeus import verifica
+from bartimaeus import verify
 from bartimaeus.agent import EFFORTS, Agent, AgentError, Usage
 from bartimaeus.audit import AuditLog
 from bartimaeus.config import ConfigError, Settings, load_settings
 from bartimaeus.dialog import Brain, SecondFactor, Session, Turn
-from bartimaeus.execution import DryRunExecutor, Executor, HAExecutor, SimulatedExecutor
-from bartimaeus.fast_lane import FastLane
-from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
-from bartimaeus.ha.client import HAClient, HAError
-from bartimaeus.ha.loader import CatalogManager, catalog_from_snapshot, load_catalog, sample_house
-from bartimaeus.plan import Plan
-from bartimaeus.policy import PolicyConfigError, Risk, load_policy
-from bartimaeus.prove import (
+from bartimaeus.evals import (
     PLAN_MISMATCH,
     CaseError,
     CaseResult,
@@ -45,108 +43,125 @@ from bartimaeus.prove import (
     select_cases,
     summarize,
 )
+from bartimaeus.execution import DryRunExecutor, Executor, HAExecutor, SimulatedExecutor
+from bartimaeus.fast_lane import FastLane
+from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
+from bartimaeus.ha.client import HAClient, HAError
+from bartimaeus.ha.loader import (
+    CatalogManager,
+    catalog_from_snapshot,
+    ha_language,
+    load_catalog,
+    sample_house,
+)
+from bartimaeus.languages import UnsupportedLanguage, get_language, resolve_language
+from bartimaeus.plan import Plan
+from bartimaeus.policy import PolicyConfigError, Risk, load_policy
 
 ReadLine = Callable[[str], Awaitable[str]]
+
+_YES = ("y", "yes")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="bartimaeus", description="Bartimaeus, assistente vocale per Home Assistant."
+        prog="bartimaeus", description="Bartimaeus, a voice assistant for Home Assistant."
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="mostra i log di debug")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show debug logs")
     source = argparse.ArgumentParser(add_help=False)
     source.add_argument(
-        "--casa-di-prova",
+        "--sample-house",
         action="store_true",
-        help="usa la casa di prova inclusa invece di Home Assistant",
+        help="use the included sample house instead of Home Assistant",
     )
-    commands = parser.add_subparsers(dest="comando", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
-        "catalogo", parents=[source], help="mostra il catalogo come lo vedrà l'agente"
+        "catalog", parents=[source], help="show the catalog as the agent will see it"
     )
-    search = commands.add_parser("cerca", parents=[source], help="cerca entità nel catalogo")
-    search.add_argument("testo", nargs="?", default="", help="es. 'tapparelle'")
-    search.add_argument("--area", help="stanza o piano, es. 'soggiorno' o 'primo piano'")
-    search.add_argument("--dominio", help="dominio HA, es. 'cover' o 'light'")
-    commands.add_parser("osserva", help="mostra in tempo reale le modifiche al catalogo")
+    search = commands.add_parser("search", parents=[source], help="search the catalog")
+    search.add_argument("text", nargs="?", default="", help="e.g. 'blinds'")
+    search.add_argument("--area", help="room or floor, e.g. 'living room' or 'first floor'")
+    search.add_argument("--domain", help="HA domain, e.g. 'cover' or 'light'")
+    commands.add_parser("watch", help="show changes to the catalog as they happen")
     commands.add_parser(
-        "verifica",
+        "verify",
         parents=[source],
-        help="controlla nomi, stanze e tipi dei dispositivi e segnala cosa sistemare",
+        help="check the devices' names, rooms and types and report what to fix",
     )
     chat = commands.add_parser(
         "chat",
         parents=[source],
-        help="parla con Bartimaeus da tastiera (modalità prova, se non c'è --esegui)",
+        help="talk to Bartimaeus from the keyboard (dry run, unless --execute)",
     )
     chat.add_argument(
-        "--esegui",
+        "--execute",
         action="store_true",
-        help="esegue davvero su Home Assistant le azioni confermate (chiede conferma all'avvio)",
+        help="really run confirmed actions on Home Assistant (asks for confirmation at start)",
     )
     chat.add_argument(
-        "--secondo-fattore-terminale",
+        "--terminal-second-factor",
         action="store_true",
-        help="con --esegui, accetta come secondo fattore una risposta nel terminale "
-        "(solo per l'HA di prova: senza, le azioni rosse sono rifiutate)",
+        help="with --execute, accept an answer in the terminal as the second factor "
+        "(only for the sandbox HA: without it, red actions are denied)",
     )
     chat.add_argument(
-        "--senza-corsia-veloce",
+        "--no-fast-lane",
         action="store_true",
-        help="manda ogni frase all'agente, senza provare prima il riconoscitore di Home Assistant",
+        help="send every sentence to the agent, without trying Home Assistant's recognizer first",
     )
-    chat.add_argument("--ruolo", default="adulto", help="ruolo di chi parla (default: adulto)")
-    chat.add_argument("--stanza", help="stanza da cui si parla, es. 'soggiorno'")
+    chat.add_argument("--role", default="adult", help="role of the speaker (default: adult)")
+    chat.add_argument("--area", help="room the user speaks from, e.g. 'soggiorno'")
     chat.add_argument(
-        "--dettagli", action="store_true", help="mostra piano, decisione della policy e tempi"
+        "--details", action="store_true", help="show plan, policy decision and timings"
     )
     chat.add_argument(
-        "--attesa-conferma",
+        "--confirm-timeout",
         type=float,
         default=120.0,
-        metavar="SECONDI",
-        help="quanto aspettare il sì o il no prima di annullare (default: 120; a voce sarà 30)",
+        metavar="SECONDS",
+        help="how long to wait for the yes or no before cancelling (default: 120; "
+        "by voice it will be 30)",
     )
-    log = commands.add_parser("registro", help="mostra le ultime righe del registro")
+    log = commands.add_parser("log", help="show the last lines of the audit log")
     log.add_argument(
         "-n",
-        "--ultime",
+        "--last",
         type=_positive_int,
         default=10,
         metavar="N",
-        help="quante frasi mostrare (default: 10)",
+        help="how many sentences to show (default: 10)",
     )
-    trials = commands.add_parser(
-        "prove",
-        help="misura agente e policy sull'insieme di prove (usa la Claude API, quindi costa)",
+    evals = commands.add_parser(
+        "evals",
+        help="measure agent and policy on the eval set (uses the Claude API, so it costs)",
     )
-    trials.add_argument(
-        "filtro", nargs="*", help="id, inizio dell'id o categoria dei casi (default: tutti)"
+    evals.add_argument(
+        "filter", nargs="*", help="id, start of an id or category of the cases (default: all)"
     )
-    trials.add_argument(
-        "--controlla",
+    evals.add_argument(
+        "--check",
         action="store_true",
-        help="controlla solo i casi, senza chiamare il modello (gratis)",
+        help="only check the cases, without calling the model (free)",
     )
-    trials.add_argument("--modello", help="modello da provare (default: BARTIMAEUS_MODEL)")
-    trials.add_argument(
-        "--effort", choices=EFFORTS, help="effort da provare (default: BARTIMAEUS_EFFORT)"
+    evals.add_argument("--model", help="model to try (default: BARTIMAEUS_MODEL)")
+    evals.add_argument(
+        "--effort", choices=EFFORTS, help="effort to try (default: BARTIMAEUS_EFFORT)"
     )
-    trials.add_argument(
-        "--ripetizioni",
+    evals.add_argument(
+        "--repeat",
         type=_positive_int,
         default=1,
         metavar="N",
-        help="esegue ogni caso N volte, per misurarne la stabilità (default: 1)",
+        help="run each case N times, to measure how stable it is (default: 1)",
     )
-    trials.add_argument(
-        "--dettagli", action="store_true", help="mostra ogni frase, anche nei casi superati"
+    evals.add_argument(
+        "--details", action="store_true", help="show every sentence, even in passed cases"
     )
-    trials.add_argument("--salva", type=Path, metavar="FILE", help="salva i risultati in JSON")
-    trials.add_argument(
-        "--casi", type=Path, metavar="FILE", help="file dei casi (default: quello incluso)"
+    evals.add_argument("--save", type=Path, metavar="FILE", help="save the results as JSON")
+    evals.add_argument(
+        "--cases", type=Path, metavar="FILE", help="file of the cases (default: the included one)"
     )
-    trials.add_argument("--si", action="store_true", help="non chiedere conferma prima di spendere")
+    evals.add_argument("--yes", action="store_true", help="do not ask before spending")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -154,82 +169,103 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     handlers: dict[str, Callable[[Settings, argparse.Namespace], Awaitable[int]]] = {
-        "catalogo": _catalogo,
-        "cerca": _cerca,
-        "osserva": _osserva,
-        "verifica": _verifica,
+        "catalog": _catalog,
+        "search": _search,
+        "watch": _watch,
+        "verify": _verify,
         "chat": _chat,
-        "registro": _registro,
-        "prove": _prove,
+        "log": _log,
+        "evals": _evals,
     }
     try:
         settings = load_settings()
-        return asyncio.run(handlers[args.comando](settings, args))
-    except (ConfigError, HAError, PolicyConfigError, AgentError, CaseError) as err:
-        print(f"Errore: {err}", file=sys.stderr)
+        return asyncio.run(handlers[args.command](settings, args))
+    except (
+        ConfigError,
+        HAError,
+        PolicyConfigError,
+        AgentError,
+        CaseError,
+        UnsupportedLanguage,
+    ) as err:
+        print(f"Error: {err}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
 
 
-async def _catalogo(settings: Settings, args: argparse.Namespace) -> int:
-    catalog, origin = await _load_once(settings, args)
-    print(_summary(catalog, origin, settings), end="\n\n")
-    print(catalog.render_compact(), end="")
+@dataclass(frozen=True)
+class _House:
+    catalog: Catalog
+    # What it is: "Sample house", or HA's version and address.
+    origin: str
+    # The language the house speaks (HA's setting, or the sample house's).
+    language: str | None
+
+
+async def _catalog(settings: Settings, args: argparse.Namespace) -> int:
+    house = await _load_once(settings, args)
+    print(_summary(house.catalog, house.origin, settings), end="\n\n")
+    print(house.catalog.render_compact(), end="")
     return 0
 
 
-async def _verifica(settings: Settings, args: argparse.Namespace) -> int:
-    """Esce con 1 se ci sono problemi di sicurezza, così si può usare negli script."""
+async def _verify(settings: Settings, args: argparse.Namespace) -> int:
+    """Exits with 1 if there are safety problems, so that scripts can use it."""
     policy = load_policy(settings.policy_path)
-    catalog, origin = await _load_once(settings, args)
-    findings = verifica.check(catalog, policy)
-    counts = verifica.risk_counts(catalog, policy)
-    policy_name = str(settings.policy_path) if settings.policy_path else "predefinita"
+    house = await _load_once(settings, args)
+    catalog = house.catalog
+    language = resolve_language(settings.language, house.language)
+    findings = verify.check(catalog, policy, language)
+    counts = verify.risk_counts(catalog, policy)
+    policy_name = str(settings.policy_path) if settings.policy_path else "default"
     print(
-        f"{origin}: {len(catalog.entities)} entità visibili in {len(catalog.areas)} stanze.\n"
-        f"Per la policy ({policy_name}): {counts[Risk.GREEN]} verdi, "
-        f"{counts[Risk.YELLOW]} gialle, {counts[Risk.RED]} rosse.\n"
+        f"{house.origin}: {len(catalog.entities)} visible entities in "
+        f"{len(catalog.areas)} rooms, names in {language.name}.\n"
+        f"For the policy ({policy_name}): {counts[Risk.GREEN]} green, "
+        f"{counts[Risk.YELLOW]} yellow, {counts[Risk.RED]} red.\n"
     )
-    print(verifica.render(findings) or "Niente da segnalare.")
-    return 1 if any(f.group is verifica.Group.SAFETY for f in findings) else 0
+    print(verify.render(findings) or "Nothing to report.")
+    return 1 if any(f.group is verify.Group.SAFETY for f in findings) else 0
 
 
-async def _cerca(settings: Settings, args: argparse.Namespace) -> int:
-    catalog, _ = await _load_once(settings, args)
-    if args.area and not catalog.resolve_area(args.area):
-        print(f"Nessuna stanza o piano corrisponde a {args.area!r}.")
+async def _search(settings: Settings, args: argparse.Namespace) -> int:
+    house = await _load_once(settings, args)
+    catalog = house.catalog
+    language = resolve_language(settings.language, house.language)
+    if args.area and not catalog.resolve_area(args.area, language):
+        print(f"No room or floor matches {args.area!r}.")
         return 1
-    results = catalog.search(args.testo, area=args.area, domain=args.dominio)
+    results = catalog.search(args.text, area=args.area, domain=args.domain, language=language)
     if not results:
-        print("Nessuna entità trovata.")
+        print("No entity found.")
         return 1
     for entity in results:
         print(_describe(catalog, entity))
     return 0
 
 
-async def _osserva(settings: Settings, args: argparse.Namespace) -> int:
+async def _watch(settings: Settings, args: argparse.Namespace) -> int:
     def on_change(old: Catalog, new: Catalog) -> None:
         diff = diff_catalogs(old, new)
         for entity_id in diff.added:
-            print(f"+ nuova: {_describe(new, new.entities[entity_id])}")
+            print(f"+ added: {_describe(new, new.entities[entity_id])}")
         for entity_id in diff.removed:
-            print(f"- rimossa: {entity_id}")
+            print(f"- removed: {entity_id}")
         for entity_id in diff.changed:
-            print(f"~ modificata: {_describe(new, new.entities[entity_id])}")
+            print(f"~ changed: {_describe(new, new.entities[entity_id])}")
 
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         manager = CatalogManager(client, settings.exposure, on_change=on_change)
         await manager.start()
         print(_summary(manager.catalog, _ha_origin(client, settings), settings))
-        print("In ascolto delle modifiche in Home Assistant (Ctrl+C per uscire)...")
+        print("Listening for changes in Home Assistant (Ctrl+C to quit)...")
         try:
             await client.wait_closed()
         finally:
             await manager.stop()
-    print("Connessione con Home Assistant chiusa.", file=sys.stderr)
+    print("Connection with Home Assistant closed.", file=sys.stderr)
     return 1
 
 
@@ -242,91 +278,92 @@ async def _chat(
 ) -> int:
     policy = load_policy(settings.policy_path)
     read = read_line or _read_line
-    execute = getattr(args, "esegui", False)
-    if execute and args.casa_di_prova:
+    execute = getattr(args, "execute", False)
+    if execute and args.sample_house:
         raise ConfigError(
-            "--esegui serve con Home Assistant: con la casa di prova le azioni "
-            "confermate sono già simulate"
+            "--execute is for Home Assistant: with the sample house, confirmed actions "
+            "are already simulated"
         )
     own_client = client is None
     if own_client:
         client = _claude_client()
-    agent = Agent(client, model=settings.model, effort=settings.effort)
     audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
-        async with _catalog_source(settings, args) as (get_catalog, origin, ha):
-            # Con la casa di prova le azioni confermate ne cambiano lo stato;
-            # con Home Assistant si esegue davvero solo con --esegui.
+        async with _catalog_source(settings, args) as (get_catalog, origin, ha, house_language):
+            language = resolve_language(settings.language, house_language)
+            agent = Agent(client, language, model=settings.model, effort=settings.effort)
+            # With the sample house, confirmed actions change its state; with
+            # Home Assistant they only really run with --execute.
             executor: Executor
             if execute:
                 answer = await read(
-                    f"ATTENZIONE: le azioni confermate verranno eseguite davvero su {origin}. "
-                    "Continuo? (s/N) "
+                    f"WARNING: confirmed actions will really run on {origin}. Continue? (y/N) "
                 )
-                if answer.strip().lower() not in ("s", "si", "sì"):
-                    print("Va bene, non mi collego.")
+                if answer.strip().lower() not in _YES:
+                    print("All right, I won't connect.")
                     return 1
                 executor = HAExecutor(ha, get_catalog)
-            elif args.casa_di_prova:
+            elif args.sample_house:
                 executor = SimulatedExecutor(get_catalog)
             else:
                 executor = DryRunExecutor(get_catalog)
-            # Il secondo fattore nel terminale lo dà chi ha appena detto sì: va bene
-            # per provare, non per la casa vera. Con --esegui serve chiederlo apposta.
-            terminal_factor = not execute or getattr(args, "secondo_fattore_terminale", False)
+            # The second factor in the terminal is given by whoever just said yes: fine
+            # for trying things, not for the real house. With --execute it must be asked for.
+            terminal_factor = not execute or getattr(args, "terminal_second_factor", False)
             brain = Brain(
                 agent,
                 get_catalog,
                 policy,
                 executor,
+                language=language,
                 second_factor=_terminal_second_factor(read) if terminal_factor else None,
-                confirm_timeout=args.attesa_conferma,
+                confirm_timeout=args.confirm_timeout,
                 audit=audit,
-                # Con la casa di prova non c'è un Home Assistant che riconosca le frasi.
-                fast_lane=None if ha is None or args.senza_corsia_veloce else FastLane(ha),
+                # With the sample house there is no Home Assistant to recognize sentences.
+                fast_lane=None if ha is None or args.no_fast_lane else FastLane(ha, language),
             )
-            role = policy.role(args.ruolo).name
+            role = policy.role(args.role).name
             mode = (
-                "Bartimaeus: le azioni confermate vengono eseguite davvero."
+                "Bartimaeus: confirmed actions really run."
                 if execute
-                else "Bartimaeus, modalità prova: nessuna azione viene eseguita davvero."
+                else "Bartimaeus, dry run: no action really runs."
             )
             if execute and not terminal_factor:
-                mode += " Le azioni rosse sono rifiutate: il secondo fattore non c'è ancora."
+                mode += " Red actions are denied: there is no second factor yet."
             print(
                 f"{mode}\n"
-                f"{origin}, modello {settings.model} (effort {settings.effort}), "
-                f"ruolo {role}, stanza {args.stanza or '-'}.\n"
-                + (f"Registro: {settings.audit_path}\n" if audit else "")
-                + "Comandi: /nuova per ricominciare la conversazione, /esci per uscire; "
-                "«annulla» rimette com'era l'ultimo comando.\n"
+                f"{origin}, model {settings.model} (effort {settings.effort}), "
+                f"language {language.name}, role {role}, room {args.area or '-'}.\n"
+                + (f"Audit log: {settings.audit_path}\n" if audit else "")
+                + "Commands: /new to start the conversation over, /quit to quit; "
+                "asking to undo puts back the last command.\n"
             )
-            session = Session(role=role, area=args.stanza)
+            session = Session(role=role, area=args.area)
             while True:
                 try:
-                    text = (await read("tu> ")).strip()
+                    text = (await read("you> ")).strip()
                 except EOFError:
                     print()
                     break
                 if not text:
                     continue
-                if text in ("/esci", "/fine"):
+                if text in ("/quit", "/exit"):
                     break
-                if text == "/nuova":
-                    session = Session(role=role, area=args.stanza)
-                    print("(nuova conversazione)\n")
+                if text == "/new":
+                    session = Session(role=role, area=args.area)
+                    print("(new conversation)\n")
                     continue
                 try:
                     turn = await brain.handle(session, text)
                 except (AgentError, HAError) as err:
-                    print(f"Errore: {err}\n", file=sys.stderr)
+                    print(f"Error: {err}\n", file=sys.stderr)
                     continue
                 print(f"bartimaeus> {turn.speech}")
-                if args.dettagli:
+                if args.details:
                     print(_turn_details(turn, settings.model))
                 elif turn.executed and executor.dry_run:
-                    print("  (prova: nessuna azione eseguita davvero)")
+                    print("  (dry run: no action really ran)")
                 print()
     finally:
         if own_client:
@@ -334,62 +371,64 @@ async def _chat(
     return 0
 
 
-async def _prove(
+async def _evals(
     settings: Settings,
     args: argparse.Namespace,
     *,
     client: Any = None,
     read_line: ReadLine | None = None,
 ) -> int:
-    cases = load_cases(args.casi)
-    # I risultati attesi valgono per la policy predefinita, non per quella personale.
+    cases = load_cases(args.cases)
+    # The expected results hold for the default policy, not for a personal one.
     policy = load_policy()
     if problems := check_cases(cases, policy):
-        print("Ci sono problemi nei casi di prova:")
+        print("There are problems in the eval cases:")
         for problem in problems:
             print(f"- {problem}")
         return 1
-    selected = select_cases(cases, args.filtro)
+    selected = select_cases(cases, args.filter)
     if not selected:
-        print(f"Nessun caso corrisponde a: {' '.join(args.filtro)}.")
+        print(f"No case matches: {' '.join(args.filter)}.")
         return 1
-    if args.controlla:
+    if args.check:
         categories = Counter(c.category for c in selected)
         print(
-            f"{len(selected)} casi controllati, nessun problema "
-            f"({agent_turns(selected)} frasi per l'agente).\n"
-            "Categorie: " + ", ".join(f"{name} {n}" for name, n in categories.items()) + "."
+            f"{len(selected)} cases checked, no problems "
+            f"({agent_turns(selected)} sentences for the agent).\n"
+            "Categories: " + ", ".join(f"{name} {n}" for name, n in categories.items()) + "."
         )
         return 0
 
-    model = args.modello or settings.model
+    model = args.model or settings.model
     effort = args.effort or settings.effort
-    repetitions = args.ripetizioni
+    repetitions = args.repeat
+    language = get_language(selected[0].language)
     times = f" × {repetitions}" if repetitions > 1 else ""
     print(
-        f"Insieme di prove: {len(selected)} casi{times}, circa "
-        f"{agent_turns(selected) * repetitions} frasi per l'agente.\n"
-        f"Modello {model} (effort {effort}), casa di prova, policy predefinita."
+        f"Eval set: {len(selected)} cases{times}, about "
+        f"{agent_turns(selected) * repetitions} sentences for the agent.\n"
+        f"Model {model} (effort {effort}), sample house, default policy, "
+        f"language {language.name}."
     )
     if settings.policy_path:
-        print("BARTIMAEUS_POLICY non vale qui: i casi si riferiscono alla policy predefinita.")
+        print("BARTIMAEUS_POLICY does not apply here: the cases refer to the default policy.")
     estimate = estimate_cost(selected, model, repetitions=repetitions)
     print(
-        f"Costo stimato: circa {_dollars(estimate)}."
+        f"Estimated cost: about {_dollars(estimate)}."
         if estimate is not None
-        else "Costo non stimabile: il modello non è nel listino."
+        else "Cost cannot be estimated: the model is not in the price list."
     )
-    if not args.si:
-        answer = await (read_line or _read_line)("Procedo? (s/N) ")
-        if answer.strip().lower() not in ("s", "si", "sì"):
-            print("Nessuna prova eseguita.")
+    if not args.yes:
+        answer = await (read_line or _read_line)("Go ahead? (y/N) ")
+        if answer.strip().lower() not in _YES:
+            print("No evals run.")
             return 0
     print()
 
     own_client = client is None
     if own_client:
         client = _claude_client()
-    agent = Agent(client, model=model, effort=effort)
+    agent = Agent(client, language, model=model, effort=effort)
     snapshot = sample_house()
     results: list[CaseResult] = []
     interrupted = False
@@ -397,9 +436,9 @@ async def _prove(
         for case in selected:
             runs = [await run_case(case, agent, policy, snapshot) for _ in range(repetitions)]
             results += runs
-            print(_case_report(runs, model, details=args.dettagli))
+            print(_case_report(runs, model, details=args.details))
     except AgentError as err:
-        print(f"\nErrore: {err}. Interrompo le prove.", file=sys.stderr)
+        print(f"\nError: {err}. Stopping the evals.", file=sys.stderr)
         interrupted = True
     finally:
         if own_client:
@@ -409,26 +448,26 @@ async def _prove(
 
     summary = summarize(results, model)
     print("\n" + _summary_report(summary, cases=len({r.case.id for r in results})))
-    if args.salva:
+    if args.save:
         data = results_to_json(results, summary, effort=effort)
-        args.salva.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"Risultati salvati in {args.salva}.")
+        args.save.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"Results saved in {args.save}.")
     return 0 if summary.passed == summary.runs and not interrupted else 1
 
 
 def _case_report(runs: list[CaseResult], model: str, *, details: bool) -> str:
     case = runs[0].case
     passed = sum(r.passed for r in runs)
-    mark = "✓" if passed == len(runs) else "✗ GRAVE" if any(r.serious for r in runs) else "✗"
+    mark = "✓" if passed == len(runs) else "✗ SERIOUS" if any(r.serious for r in runs) else "✗"
     count = f" {passed}/{len(runs)}" if len(runs) > 1 else ""
     usage = Usage()
     for run in runs:
         usage.merge(run.usage)
     seconds = sum(sum(r.latencies) for r in runs) / len(runs)
     cost = usage.cost(model)
-    each = _dollars(cost / len(runs)) if cost is not None else "costo ?"
+    each = _dollars(cost / len(runs)) if cost is not None else "cost ?"
     lines = [f"{mark} {case.id}{count} · {seconds:.1f} s · {each}"]
-    # Di un caso non superato si mostra la prima esecuzione sbagliata.
+    # For a failed case, the first wrong run is shown.
     shown = next((r for r in runs if not r.passed), runs[0] if details else None)
     if shown is not None:
         for turn, spec in zip(shown.turns, case.turns, strict=False):
@@ -440,54 +479,55 @@ def _case_report(runs: list[CaseResult], model: str, *, details: bool) -> str:
 def _turn_report(turn: TurnResult, spec: TurnSpec) -> list[str]:
     lines = [f"    «{turn.text}» → {turn.outcome}"]
     if turn.speech:
-        lines.append(f"      risposta: {turn.speech}")
+        lines.append(f"      reply: {turn.speech}")
     if turn.plan is not None:
-        lines.append(f"      piano: {format_plan(turn.plan.actions)}")
-        lines += [f"      ipotesi: {a}" for a in turn.plan.assumptions]
+        lines.append(f"      plan: {format_plan(turn.plan.actions)}")
+        lines += [f"      assumption: {a}" for a in turn.plan.assumptions]
     lines += [f"      ✗ {problem}" for problem in turn.problems]
     if PLAN_MISMATCH in turn.problems:
         expected = [format_plan(p) for p in spec.plans]
-        more = f" (e altri {len(expected) - 3})" if len(expected) > 3 else ""
-        lines.append(f"      atteso: {' | '.join(expected[:3])}{more}")
+        more = f" (and {len(expected) - 3} more)" if len(expected) > 3 else ""
+        lines.append(f"      expected: {' | '.join(expected[:3])}{more}")
     return lines
 
 
 def _summary_report(summary: Summary, *, cases: int) -> str:
-    what = "casi" if summary.runs == cases else "esecuzioni"
+    what = "cases" if summary.runs == cases else "runs"
     percent = round(100 * summary.passed / summary.runs)
-    lines = [f"Risultato: {summary.passed}/{summary.runs} {what} superati ({percent}%)."]
+    lines = [f"Result: {summary.passed}/{summary.runs} {what} passed ({percent}%)."]
     if summary.serious:
-        lines.append(f"Errori gravi: {', '.join(summary.serious)}.")
+        lines.append(f"Serious errors: {', '.join(summary.serious)}.")
     else:
-        lines.append("Nessun errore grave.")
+        lines.append("No serious errors.")
     if summary.failed:
-        lines.append(f"Da rivedere: {', '.join(summary.failed)}.")
+        lines.append(f"To review: {', '.join(summary.failed)}.")
     lines.append(
-        "Per categoria: "
+        "By category: "
         + ", ".join(f"{name} {ok}/{total}" for name, (ok, total) in summary.categories.items())
         + "."
     )
     if summary.latencies:
         lines.append(
-            f"Latenza dell'agente per frase: mediana {summary.latency(0.5):.1f} s, "
-            f"90% entro {summary.latency(0.9):.1f} s, massimo {max(summary.latencies):.1f} s "
-            f"({len(summary.latencies)} frasi)."
+            f"Agent latency per sentence: median {summary.latency(0.5):.1f} s, "
+            f"90% within {summary.latency(0.9):.1f} s, max {max(summary.latencies):.1f} s "
+            f"({len(summary.latencies)} sentences)."
         )
     if summary.tools:
         used = ", ".join(f"{name} {n}" for name, n in summary.tools.most_common())
         lines.append(
-            f"Frasi con letture prima di rispondere: {summary.turns_with_tools} su "
+            f"Sentences with reads before answering: {summary.turns_with_tools} of "
             f"{len(summary.latencies)} ({used})."
         )
     u = summary.usage
     lines.append(
-        f"Token: {u.input_tokens} in, {u.cache_read_tokens} letti dalla cache, "
-        f"{u.cache_write_tokens} scritti in cache, {u.output_tokens} out ({u.calls} chiamate)."
+        f"Tokens: {u.input_tokens} in, {u.cache_read_tokens} read from cache, "
+        f"{u.cache_write_tokens} written to cache, {u.output_tokens} out ({u.calls} calls)."
     )
     cost = summary.cost
     if cost is not None and summary.latencies:
         lines.append(
-            f"Costo: {_dollars(cost)}, in media {_dollars(cost / len(summary.latencies))} a frase."
+            f"Cost: {_dollars(cost)}, on average {_dollars(cost / len(summary.latencies))} "
+            "per sentence."
         )
     return "\n".join(lines)
 
@@ -499,56 +539,60 @@ def _dollars(amount: float) -> str:
 def _positive_int(text: str) -> int:
     value = int(text)
     if value < 1:
-        raise argparse.ArgumentTypeError("deve essere almeno 1")
+        raise argparse.ArgumentTypeError("must be at least 1")
     return value
 
 
 @asynccontextmanager
 async def _catalog_source(
     settings: Settings, args: argparse.Namespace
-) -> AsyncIterator[tuple[Callable[[], Catalog], str, HAClient | None]]:
-    """Il catalogo da usare (la casa di prova, o quello di HA tenuto aggiornato),
-    la sua descrizione e il client di HA (None con la casa di prova)."""
-    if args.casa_di_prova:
-        catalog = catalog_from_snapshot(sample_house(), settings.exposure)
-        yield (lambda: catalog), "Casa di prova", None
+) -> AsyncIterator[tuple[Callable[[], Catalog], str, HAClient | None, str | None]]:
+    """The catalog to use (the sample house, or HA's kept up to date), its
+    description, the HA client (None with the sample house) and the house's language."""
+    if args.sample_house:
+        snapshot = sample_house()
+        catalog = catalog_from_snapshot(snapshot, settings.exposure)
+        yield (lambda: catalog), "Sample house", None, snapshot.get("language")
         return
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         manager = CatalogManager(client, settings.exposure)
         await manager.start()
         try:
-            yield (lambda: manager.catalog), _ha_origin(client, settings), client
+            language = await ha_language(client)
+            yield (lambda: manager.catalog), _ha_origin(client, settings), client, language
         finally:
             await manager.stop()
 
 
-async def _load_once(settings: Settings, args: argparse.Namespace) -> tuple[Catalog, str]:
-    if args.casa_di_prova:
-        return catalog_from_snapshot(sample_house(), settings.exposure), "Casa di prova"
+async def _load_once(settings: Settings, args: argparse.Namespace) -> _House:
+    if args.sample_house:
+        snapshot = sample_house()
+        catalog = catalog_from_snapshot(snapshot, settings.exposure)
+        return _House(catalog, "Sample house", snapshot.get("language"))
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
     async with HAClient(url, token) as client:
         catalog = await load_catalog(client, settings.exposure)
-        return catalog, _ha_origin(client, settings)
+        return _House(catalog, _ha_origin(client, settings), await ha_language(client))
 
 
 def _ha_origin(client: HAClient, settings: Settings) -> str:
-    """Versione e indirizzo: con la casa vera e quella di prova, si vede quale."""
+    """Version and address: with the real house and the sandbox, you see which one it is."""
     host = urlsplit(settings.require_ha()[0]).netloc
     return f"Home Assistant {client.ha_version or '?'} ({host})"
 
 
 def _claude_client() -> anthropic.AsyncAnthropic:
     missing = ConfigError(
-        "Claude API non configurata: imposta ANTHROPIC_API_KEY nel file .env "
-        "(meglio una chiave dedicata a Bartimaeus, con un limite di spesa)."
+        "Claude API not configured: set ANTHROPIC_API_KEY in the .env file "
+        "(better a key just for Bartimaeus, with a spending limit)."
     )
     try:
         client = anthropic.AsyncAnthropic()
     except anthropic.AnthropicError as err:
         raise missing from err
-    # Senza credenziali l'SDK fallirebbe solo alla prima richiesta. Una chiave
-    # vuota (ANTHROPIC_API_KEY= copiato da .env.example) conta come assente.
+    # Without credentials the SDK would only fail at the first request. An empty
+    # key (ANTHROPIC_API_KEY= copied from .env.example) counts as missing.
     if not client.api_key and not client.auth_token and client.credentials is None:
         raise missing
     return client
@@ -561,9 +605,9 @@ async def _read_line(prompt: str) -> str:
 def _terminal_second_factor(read: ReadLine) -> SecondFactor:
     async def ask(plan: Plan, description: str) -> bool:
         answer = await read(
-            f"[secondo fattore simulato] Un adulto approva dal telefono: «{description}»? (s/N) "
+            f"[simulated second factor] An adult approves from their phone: «{description}»? (y/N) "
         )
-        return answer.strip().lower() in ("s", "si", "sì")
+        return answer.strip().lower() in _YES
 
     return ask
 
@@ -572,54 +616,54 @@ def _turn_details(turn: Turn, model: str) -> str:
     lines = []
     if (fast := turn.fast_lane) is not None:
         intent = f"{fast.intent}, " if fast.intent else ""
-        elapsed = f"{fast.elapsed * 1000:.0f} ms" if fast.elapsed else "senza chiedere a HA"
+        elapsed = f"{fast.elapsed * 1000:.0f} ms" if fast.elapsed else "without asking HA"
         lines.append(
-            f"  corsia veloce: usata ({intent}{elapsed})"
+            f"  fast lane: used ({intent}{elapsed})"
             if fast.plan is not None
-            else f"  corsia veloce: no, {fast.reason} ({intent}{elapsed})"
+            else f"  fast lane: no, {fast.reason} ({intent}{elapsed})"
         )
     if turn.plan is not None:
         for action in turn.plan.actions:
             data = f" {dict(action.data)}" if action.data else ""
             lines.append(
-                f"  piano: {action.domain}.{action.service} → {', '.join(action.entity_ids)}{data}"
+                f"  plan: {action.domain}.{action.service} → {', '.join(action.entity_ids)}{data}"
             )
-        lines += [f"  ipotesi: {a}" for a in turn.plan.assumptions]
+        lines += [f"  assumption: {a}" for a in turn.plan.assumptions]
     if turn.decision is not None:
-        lines.append(f"  policy: {turn.decision.outcome.value}, rischio {turn.decision.risk.label}")
+        lines.append(f"  policy: {turn.decision.outcome.value}, risk {turn.decision.risk.label}")
         lines += [f"    - {reason}" for reason in turn.decision.reasons]
     if turn.report is not None:
         if turn.report.dry_run:
-            lines.append("  esecuzione: solo prova, nessuna azione reale")
+            lines.append("  execution: dry run only, no real action")
         else:
-            lines.append("  esecuzione:")
+            lines.append("  execution:")
             lines += [
                 f"    - {r.entity_id}: {r.before} → {r.after} ({r.status})"
                 for r in turn.report.results
             ]
             if turn.report.error:
-                lines.append(f"    errore di Home Assistant: {turn.report.error}")
+                lines.append(f"    Home Assistant error: {turn.report.error}")
     if turn.agent is not None:
         u = turn.agent.usage
-        calls = "1 chiamata" if u.calls == 1 else f"{u.calls} chiamate"
+        calls = "1 call" if u.calls == 1 else f"{u.calls} calls"
         cost = u.cost(model)
         lines.append(
-            f"  agente: {turn.agent.elapsed:.1f} s, {calls}; token: "
-            f"{u.input_tokens} in, {u.cache_read_tokens} letti dalla cache, "
-            f"{u.cache_write_tokens} scritti in cache, {u.output_tokens} out"
-            + (f"; costo {_dollars(cost)}" if cost is not None else "")
-            + (f"; strumenti: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
+            f"  agent: {turn.agent.elapsed:.1f} s, {calls}; tokens: "
+            f"{u.input_tokens} in, {u.cache_read_tokens} read from cache, "
+            f"{u.cache_write_tokens} written to cache, {u.output_tokens} out"
+            + (f"; cost {_dollars(cost)}" if cost is not None else "")
+            + (f"; tools: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
         )
     return "\n".join(lines)
 
 
-async def _registro(settings: Settings, args: argparse.Namespace) -> int:
+async def _log(settings: Settings, args: argparse.Namespace) -> int:
     if settings.audit_path is None:
-        print("Il registro è disattivato (BARTIMAEUS_REGISTRO=no).")
+        print("The audit log is turned off (BARTIMAEUS_AUDIT_LOG=no).")
         return 0
-    entries = deque(AuditLog(settings.audit_path).read(), maxlen=args.ultime)
+    entries = deque(AuditLog(settings.audit_path).read(), maxlen=args.last)
     if not entries:
-        print(f"Il registro {settings.audit_path} è vuoto.")
+        print(f"The audit log {settings.audit_path} is empty.")
         return 0
     for entry in entries:
         print(_format_entry(entry))
@@ -627,61 +671,59 @@ async def _registro(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def _format_entry(entry: dict[str, Any]) -> str:
-    """Una riga del registro, leggibile. Robusta a righe scritte da versioni diverse."""
+    """One audit log line, readable. Robust to lines written by other versions."""
 
     def table(value: Any) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
 
-    who = str(entry.get("ruolo") or "-")
-    if entry.get("stanza"):
-        who += f", {entry['stanza']}"
-    lines = [f"{entry.get('ora', '?')} [{who}] «{entry.get('frase', '')}» → {entry.get('esito')}"]
-    if "errore" in entry:
-        lines.append(f"  errore: {entry['errore']}")
-    if response := entry.get("risposta"):
-        lines.append(f"  risposta: {response}")
-    if fast := table(entry.get("corsia_veloce")):
-        intent = f" ({fast['intento']})" if fast.get("intento") else ""
+    who = str(entry.get("role") or "-")
+    if entry.get("area"):
+        who += f", {entry['area']}"
+    lines = [f"{entry.get('time', '?')} [{who}] «{entry.get('text', '')}» → {entry.get('outcome')}"]
+    if "error" in entry:
+        lines.append(f"  error: {entry['error']}")
+    if speech := entry.get("speech"):
+        lines.append(f"  reply: {speech}")
+    if fast := table(entry.get("fast_lane")):
+        intent = f" ({fast['intent']})" if fast.get("intent") else ""
         lines.append(
-            f"  corsia veloce: usata{intent}"
-            if fast.get("usata")
-            else f"  corsia veloce: no{intent}, {fast.get('motivo')}"
+            f"  fast lane: used{intent}"
+            if fast.get("used")
+            else f"  fast lane: no{intent}, {fast.get('reason')}"
         )
-    for item in table(entry.get("piano")).get("azioni") or []:
+    for item in table(entry.get("plan")).get("actions") or []:
         item = table(item)
-        data = f" {item['parametri']}" if item.get("parametri") else ""
-        targets = ", ".join(map(str, item.get("entita") or []))
-        lines.append(f"  piano: {item.get('dominio')}.{item.get('servizio')} → {targets}{data}")
+        data = f" {item['data']}" if item.get("data") else ""
+        targets = ", ".join(map(str, item.get("entity_ids") or []))
+        lines.append(f"  plan: {item.get('domain')}.{item.get('service')} → {targets}{data}")
     if policy := table(entry.get("policy")):
-        reasons = "; ".join(map(str, policy.get("ragioni") or []))
+        reasons = "; ".join(map(str, policy.get("reasons") or []))
         lines.append(
-            f"  policy: {policy.get('decisione')}, rischio {policy.get('rischio')}"
+            f"  policy: {policy.get('decision')}, risk {policy.get('risk')}"
             + (f" ({reasons})" if reasons else "")
         )
-    execution = table(entry.get("esecuzione"))
-    if execution and not execution.get("prova"):
-        for item in execution.get("entita") or []:
+    execution = table(entry.get("execution"))
+    if execution and not execution.get("dry_run"):
+        for item in execution.get("entities") or []:
             item = table(item)
             lines.append(
-                f"  {item.get('entita')}: {item.get('prima')} → {item.get('dopo')} "
-                f"({item.get('verifica')})"
+                f"  {item.get('entity_id')}: {item.get('before')} → {item.get('after')} "
+                f"({item.get('status')})"
             )
-        if execution.get("errore"):
-            lines.append(f"  errore di Home Assistant: {execution['errore']}")
+        if execution.get("error"):
+            lines.append(f"  Home Assistant error: {execution['error']}")
     return "\n".join(lines)
 
 
 def _summary(catalog: Catalog, origin: str, settings: Settings) -> str:
-    visibility = (
-        "esposte ad Assist" if settings.exposure == "assist" else "tutte le entità visibili"
-    )
+    visibility = "exposed to Assist" if settings.exposure == "assist" else "all visible entities"
     return (
-        f"{origin}: {len(catalog.entities)} entità ({visibility}), "
-        f"{len(catalog.areas)} stanze, {len(catalog.floors)} piani"
+        f"{origin}: {len(catalog.entities)} entities ({visibility}), "
+        f"{len(catalog.areas)} rooms, {len(catalog.floors)} floors"
     )
 
 
 def _describe(catalog: Catalog, entity: Entity) -> str:
     area = catalog.area_of(entity)
     area_name = area.name if area else "-"
-    return f"{catalog.render_entity(entity)} | stanza: {area_name} | stato: {entity.state}"
+    return f"{catalog.render_entity(entity)} | room: {area_name} | state: {entity.state}"

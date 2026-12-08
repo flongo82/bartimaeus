@@ -1,10 +1,9 @@
-"""Policy di sicurezza: decide se un piano si esegue, va confermato o è vietato.
+"""Safety policy: decides whether a plan runs, needs confirmation or is denied.
 
-È codice deterministico, configurato da un file TOML (vedi
-`data/policy.toml`). Nessuna informazione proveniente dall'LLM può ridurre
-il livello di prudenza: le ipotesi dichiarate nel piano possono solo
-alzarlo, e per le azioni rosse lo portano al divieto: su ciò che è delicato
-Bartimaeus non va a intuito.
+It is deterministic code, configured by a TOML file (see `data/policy.toml`).
+Nothing coming from the LLM can lower the level of caution: the assumptions
+declared in a plan can only raise it, and for red actions they turn it into
+a denial. On sensitive things Bartimaeus does not go by guesswork.
 """
 
 from __future__ import annotations
@@ -16,10 +15,13 @@ from datetime import time
 from enum import IntEnum, StrEnum
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bartimaeus.ha.catalog import Catalog, Entity
-from bartimaeus.plan import Action, Plan, join_names
+from bartimaeus.plan import Action, Plan
+
+if TYPE_CHECKING:
+    from bartimaeus.languages import Language
 
 
 class Risk(IntEnum):
@@ -29,22 +31,38 @@ class Risk(IntEnum):
 
     @property
     def label(self) -> str:
-        return _RISK_LABELS[self]
+        """The name used in the policy file and in the logs: green, yellow, red."""
+        return self.name.lower()
 
 
-_RISK_LABELS = {Risk.GREEN: "verde", Risk.YELLOW: "giallo", Risk.RED: "rosso"}
-_RISK_BY_LABEL = {label: risk for risk, label in _RISK_LABELS.items()}
+_RISK_BY_LABEL = {risk.label: risk for risk in Risk}
 
 
 class Outcome(StrEnum):
-    EXECUTE = "esegui"
-    CONFIRM = "conferma"
-    CONFIRM_SECOND_FACTOR = "conferma_secondo_fattore"
-    DENY = "nega"
+    EXECUTE = "execute"
+    CONFIRM = "confirm"
+    CONFIRM_SECOND_FACTOR = "confirm_second_factor"
+    DENY = "deny"
 
 
 class PolicyConfigError(ValueError):
-    """File di policy non valido."""
+    """Invalid policy file."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Why a device has its risk level. The language pack says it (`Language.rule`).
+
+    Kinds: "entity" (an exception for the entity), "type" (domain.device_class),
+    "service" (domain.service), "domain", "unclassified" (a domain the policy
+    does not list), and for scenes "scene_unknown" (members not listed),
+    "scene_unseen" (a member Bartimaeus cannot see), "scene_member" (the
+    riskiest member).
+    """
+
+    kind: str
+    key: str = ""
+    risk: Risk | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +74,7 @@ class Role:
 
 @dataclass(frozen=True)
 class QuietHours:
-    """Fascia oraria in cui alcuni domini (es. altoparlanti) chiedono conferma."""
+    """Time window in which some domains (e.g. speakers) need confirmation."""
 
     start: time
     end: time
@@ -65,31 +83,31 @@ class QuietHours:
     def contains(self, now: time) -> bool:
         if self.start <= self.end:
             return self.start <= now < self.end
-        # A cavallo della mezzanotte, es. 22:30–07:00.
+        # Across midnight, e.g. 22:30–07:00.
         return now >= self.start or now < self.end
 
 
 @dataclass(frozen=True)
 class PolicyConfig:
-    # Chiavi "dominio" o "dominio.device_class".
+    # Keys "domain" or "domain.device_class".
     domain_risk: Mapping[str, Risk]
-    # Chiavi "dominio.servizio": il rischio dipende anche dalla direzione
-    # (chiudere a chiave non è come sbloccare).
+    # Keys "domain.service": the risk also depends on the direction
+    # (locking is not like unlocking).
     service_risk: Mapping[str, Risk] = field(default_factory=dict)
     entity_risk: Mapping[str, Risk] = field(default_factory=dict)
     limits: Mapping[str, tuple[float, float]] = field(default_factory=dict)
     quiet_hours: QuietHours | None = None
     roles: Mapping[str, Role] = field(default_factory=dict)
-    default_role: str = "ospite"
+    default_role: str = "guest"
     always_confirm: bool = True
     max_entities_without_confirm: int = 3
-    # Oltre questo numero di entità il comando viene rifiutato.
+    # Past this number of entities the command is denied.
     max_entities: int = 30
-    # Se False, un piano con ipotesi non può contenere azioni rosse.
+    # If False, a plan with assumptions cannot contain red actions.
     red_with_assumptions: bool = False
 
     def role(self, name: str | None) -> Role:
-        """Il ruolo richiesto; se sconosciuto, quello predefinito (il più prudente)."""
+        """The requested role; if unknown, the default one (the most cautious)."""
         if name is not None and name in self.roles:
             return self.roles[name]
         return self.roles[self.default_role]
@@ -99,6 +117,7 @@ class PolicyConfig:
 class Decision:
     outcome: Outcome
     risk: Risk
+    # In the user's language: the first one of a denial is said out loud.
     reasons: tuple[str, ...]
 
 
@@ -108,13 +127,14 @@ def evaluate(
     config: PolicyConfig,
     role_name: str | None,
     *,
+    language: Language,
     now: time | None = None,
 ) -> Decision:
-    """Giudica un piano già validato contro il catalogo; `now` serve per gli orari silenziosi."""
+    """Judge a plan already validated against the catalog; `now` is for the quiet hours."""
     role = config.role(role_name)
     risk = Risk.GREEN
-    # Regola che alza il rischio -> entità a cui si applica, per raggrupparle:
-    # "Tapparella cucina e Tapparella camera: dominio cover".
+    # Rule that raises the risk -> entities it applies to, to group them:
+    # "Kitchen blind and Bedroom blind: domain cover".
     by_rule: dict[str, list[str]] = {}
     other_reasons: list[str] = []
     red_names: list[str] = []
@@ -130,34 +150,34 @@ def evaluate(
             level, rule = _action_risk(entity, action.service, catalog, config)
             if level > Risk.GREEN:
                 risk = max(risk, level)
-                by_rule.setdefault(rule, []).append(entity.name)
+                by_rule.setdefault(language.rule(rule), []).append(entity.name)
             if level is Risk.RED:
                 red_names.append(entity.name)
-        for why in _out_of_limits(action, config):
+        for why in _out_of_limits(action, config, language):
             raise_to(Risk.YELLOW, why)
         quiet = config.quiet_hours
         if now is not None and quiet and action.domain in quiet.domains and quiet.contains(now):
-            raise_to(Risk.YELLOW, f"{action.domain} in orario silenzioso")
+            raise_to(Risk.YELLOW, language.quiet_hours(action.domain))
 
     count = len(plan.entity_ids)
     if count > config.max_entities_without_confirm:
-        raise_to(Risk.YELLOW, f"coinvolge {count} dispositivi")
+        raise_to(Risk.YELLOW, language.many_devices(count))
     if plan.assumptions:
-        raise_to(Risk.YELLOW, "ho dovuto fare delle ipotesi: " + "; ".join(plan.assumptions))
+        raise_to(Risk.YELLOW, language.assumptions(plan.assumptions))
     reasons = [
-        f"{join_names(list(dict.fromkeys(names)))}: {rule}" for rule, names in by_rule.items()
+        f"{language.join_names(list(dict.fromkeys(names)))}: {rule}"
+        for rule, names in by_rule.items()
     ] + other_reasons
 
     denial = None
     if count > config.max_entities:
-        denial = f"coinvolge {count} dispositivi, il massimo per un comando è {config.max_entities}"
+        denial = language.too_many(count, config.max_entities)
     elif denied := sorted({a.domain for a in plan.actions} & role.denied_domains):
-        denial = f"il ruolo {role.name!r} non può usare: {', '.join(denied)}"
+        denial = language.role_denied_domains(role.name, denied)
     elif risk > role.max_risk:
-        denial = f"il ruolo {role.name!r} arriva al massimo al livello {role.max_risk.label}"
+        denial = language.role_max_risk(role.name, role.max_risk)
     elif red_names and plan.assumptions and not config.red_with_assumptions:
-        names = join_names(list(dict.fromkeys(red_names)))
-        denial = f"su un'azione delicata ({names}) non vado a intuito, chiedimelo in modo esplicito"
+        denial = language.no_guessing(list(dict.fromkeys(red_names)))
     if denial is not None:
         return Decision(Outcome.DENY, risk, tuple(dict.fromkeys([denial, *reasons])))
 
@@ -170,8 +190,8 @@ def evaluate(
     return Decision(outcome, risk, tuple(dict.fromkeys(reasons)))
 
 
-def entity_risk(entity: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, str]:
-    """Il rischio di un dispositivo in sé, a prescindere dall'azione, con la regola che lo dà."""
+def entity_risk(entity: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, Rule]:
+    """The risk of a device in itself, whatever the action, with the rule that sets it."""
     return _action_risk(entity, None, catalog, config)
 
 
@@ -182,50 +202,50 @@ def _action_risk(
     config: PolicyConfig,
     *,
     inside_scene: bool = False,
-) -> tuple[Risk, str]:
-    """Rischio di un'azione su un'entità, con la regola che lo determina.
+) -> tuple[Risk, Rule]:
+    """Risk of an action on an entity, with the rule that sets it.
 
-    Precedenza: eccezione per l'entità, poi tipo (`device_class`), poi
-    servizio, poi dominio. Così una regola sul servizio (es. "chiudere le
-    tapparelle è verde") non rende verde anche il portone del garage.
+    Precedence: exception for the entity, then type (`device_class`), then
+    service, then domain. So a rule on a service (e.g. "closing the blinds
+    is green") does not make the garage door green too.
     """
     if entity.entity_id in config.entity_risk:
         risk = config.entity_risk[entity.entity_id]
-        return risk, f"livello {risk.label} (impostato per questa entità)"
+        return risk, Rule("entity", entity.entity_id, risk)
     if entity.device_class:
         key = f"{entity.domain}.{entity.device_class}"
         if key in config.domain_risk:
-            return config.domain_risk[key], f"tipo {key}"
+            return config.domain_risk[key], Rule("type", key)
     if service is not None:
         key = f"{entity.domain}.{service}"
         if key in config.service_risk:
-            return config.service_risk[key], f"azione {key}"
+            return config.service_risk[key], Rule("service", key)
     if entity.domain == "scene" and not inside_scene:
         return _scene_risk(entity, catalog, config)
     if entity.domain in config.domain_risk:
-        return config.domain_risk[entity.domain], f"dominio {entity.domain}"
-    return Risk.RED, f"dominio {entity.domain} non classificato"
+        return config.domain_risk[entity.domain], Rule("domain", entity.domain)
+    return Risk.RED, Rule("unclassified", entity.domain)
 
 
-def _scene_risk(scene: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, str]:
-    """Una scena vale quanto il più rischioso dei dispositivi che comanda."""
+def _scene_risk(scene: Entity, catalog: Catalog, config: PolicyConfig) -> tuple[Risk, Rule]:
+    """A scene is as risky as the riskiest of the devices it controls."""
     worst = config.domain_risk.get("scene", Risk.RED)
-    why = "dominio scene"
+    why = Rule("domain", "scene")
     members = scene.attributes.get("entity_id")
     if not isinstance(members, list):
-        return Risk.RED, "non so quali dispositivi comanda"
+        return Risk.RED, Rule("scene_unknown")
     for member_id in members:
         member = catalog.entities.get(member_id)
         if member is None:
-            return Risk.RED, f"comanda {member_id}, che Bartimaeus non vede"
-        # Il servizio è sconosciuto (la scena imposta stati): conta il tipo.
+            return Risk.RED, Rule("scene_unseen", str(member_id))
+        # The service is unknown (the scene sets states): the type is what counts.
         level, _ = _action_risk(member, None, catalog, config, inside_scene=True)
         if level > worst:
-            worst, why = level, f"comanda {member.name} (livello {level.label})"
+            worst, why = level, Rule("scene_member", member.name, level)
     return worst, why
 
 
-def _out_of_limits(action: Action, config: PolicyConfig) -> list[str]:
+def _out_of_limits(action: Action, config: PolicyConfig, language: Language) -> list[str]:
     reasons = []
     for name, value in action.data.items():
         limits = config.limits.get(f"{action.domain}.{action.service}.{name}")
@@ -233,7 +253,7 @@ def _out_of_limits(action: Action, config: PolicyConfig) -> list[str]:
             continue
         low, high = limits
         if not low <= value <= high:
-            reasons.append(f"{name}={value} è fuori dall'intervallo abituale {low}–{high}")
+            reasons.append(language.out_of_range(name, value, low, high))
     return reasons
 
 
@@ -242,52 +262,52 @@ def default_policy_text() -> str:
 
 
 def load_policy(path: Path | None = None) -> PolicyConfig:
-    """Carica la policy dal file indicato, o quella predefinita."""
+    """Load the policy from the given file, or the default one."""
     try:
         text = path.read_text(encoding="utf-8") if path else default_policy_text()
     except OSError as err:
-        raise PolicyConfigError(f"Impossibile leggere la policy {path}: {err}") from err
+        raise PolicyConfigError(f"Cannot read the policy {path}: {err}") from err
     try:
         return parse_policy(tomllib.loads(text))
     except tomllib.TOMLDecodeError as err:
-        raise PolicyConfigError(f"Policy {path or 'predefinita'} non valida: {err}") from err
+        raise PolicyConfigError(f"Invalid policy {path or '(default)'}: {err}") from err
 
 
 def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
-    risk_section = data.get("rischio", {})
+    risk_section = data.get("risk", {})
     roles = {
         name: Role(
             name=name,
-            max_risk=_risk(spec.get("rischio_massimo"), f"ruoli.{name}.rischio_massimo"),
-            denied_domains=frozenset(spec.get("domini_vietati", [])),
+            max_risk=_risk(spec.get("max_risk"), f"roles.{name}.max_risk"),
+            denied_domains=frozenset(spec.get("denied_domains", [])),
         )
-        for name, spec in data.get("ruoli", {}).items()
+        for name, spec in data.get("roles", {}).items()
     }
-    default_role = data.get("ruolo_predefinito", "ospite")
+    default_role = data.get("default_role", "guest")
     if default_role not in roles:
-        raise PolicyConfigError(f"Il ruolo predefinito {default_role!r} non è definito in [ruoli]")
+        raise PolicyConfigError(f"The default role {default_role!r} is not defined in [roles]")
     limits: dict[str, tuple[float, float]] = {}
-    for key, value in data.get("limiti", {}).items():
+    for key, value in data.get("limits", {}).items():
         if not (isinstance(value, list) and len(value) == 2 and value[0] <= value[1]):
-            raise PolicyConfigError(f"limiti.{key} deve essere [minimo, massimo]")
+            raise PolicyConfigError(f"limits.{key} must be [minimum, maximum]")
         limits[key] = (value[0], value[1])
     return PolicyConfig(
-        domain_risk=_risk_table(risk_section, "domini"),
-        service_risk=_risk_table(risk_section, "servizi"),
-        entity_risk=_risk_table(risk_section, "entita"),
+        domain_risk=_risk_table(risk_section, "domains"),
+        service_risk=_risk_table(risk_section, "services"),
+        entity_risk=_risk_table(risk_section, "entities"),
         limits=limits,
-        quiet_hours=_quiet_hours(data.get("orari_silenziosi")),
+        quiet_hours=_quiet_hours(data.get("quiet_hours")),
         roles=roles,
         default_role=default_role,
-        always_confirm=bool(data.get("conferma_sempre", True)),
-        max_entities_without_confirm=int(data.get("max_entita_senza_conferma", 3)),
-        max_entities=int(data.get("max_entita_per_comando", 30)),
-        red_with_assumptions=bool(data.get("rosso_con_ipotesi", False)),
+        always_confirm=bool(data.get("always_confirm", True)),
+        max_entities_without_confirm=int(data.get("max_entities_without_confirm", 3)),
+        max_entities=int(data.get("max_entities_per_command", 30)),
+        red_with_assumptions=bool(data.get("red_with_assumptions", False)),
     )
 
 
 def _risk_table(section: Mapping[str, Any], name: str) -> dict[str, Risk]:
-    return {k: _risk(v, f"rischio.{name}.{k}") for k, v in section.get(name, {}).items()}
+    return {k: _risk(v, f"risk.{name}.{k}") for k, v in section.get(name, {}).items()}
 
 
 def _quiet_hours(spec: Mapping[str, Any] | None) -> QuietHours | None:
@@ -296,16 +316,14 @@ def _quiet_hours(spec: Mapping[str, Any] | None) -> QuietHours | None:
     try:
         start, end = (
             value if isinstance(value, time) else time.fromisoformat(str(value))
-            for value in (spec["inizio"], spec["fine"])
+            for value in (spec["start"], spec["end"])
         )
     except (KeyError, ValueError) as err:
-        raise PolicyConfigError(
-            'orari_silenziosi richiede inizio e fine nel formato "HH:MM"'
-        ) from err
-    return QuietHours(start, end, frozenset(spec.get("domini", [])))
+        raise PolicyConfigError('quiet_hours needs start and end in the "HH:MM" format') from err
+    return QuietHours(start, end, frozenset(spec.get("domains", [])))
 
 
 def _risk(value: Any, where: str) -> Risk:
     if value not in _RISK_BY_LABEL:
-        raise PolicyConfigError(f"{where}: {value!r} non è tra verde, giallo, rosso")
+        raise PolicyConfigError(f"{where}: {value!r} is not one of green, yellow, red")
     return _RISK_BY_LABEL[value]

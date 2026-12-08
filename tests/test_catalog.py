@@ -4,7 +4,11 @@ from typing import Any
 import pytest
 
 from bartimaeus.ha.catalog import Catalog, build_catalog, diff_catalogs
+from bartimaeus.languages import get_language
 from tests.conftest import raw_from
+
+IT = get_language("it")
+EN = get_language("en")
 
 ASSIST_ENTITIES = {
     "light.plafoniera_soggiorno",
@@ -31,33 +35,33 @@ def actions(catalog: Catalog, entity_id: str) -> list[str]:
     return [s.service for s in catalog.actions_for(catalog.entities[entity_id])]
 
 
-# --- Visibilità ---------------------------------------------------------------
+# --- Visibility -----------------------------------------------------------------
 
 
 def test_assist_exposure_keeps_only_entities_exposed_to_assist(catalog: Catalog) -> None:
-    # La serratura non è esposta; la TV è esposta solo a Google Assistant.
+    # The lock is not exposed; the TV is exposed only to Google Assistant.
     assert set(catalog.entities) == ASSIST_ENTITIES
 
 
-def test_all_exposure_hides_what_home_assistant_hides(casa: dict[str, Any]) -> None:
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+def test_all_exposure_hides_what_home_assistant_hides(house: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(house, exposure="all"))
     assert set(catalog.entities) == ASSIST_ENTITIES | {
         "lock.porta_ingresso",
         "media_player.tv_soggiorno",
-        "input_boolean.modalita_ospiti",  # senza voce nel registro
+        "input_boolean.modalita_ospiti",  # no registry entry
     }
-    # Esclusi: nascosta, di diagnostica, disabilitata.
+    # Left out: hidden, diagnostic, disabled.
     assert "switch.helper_nascosto" not in catalog.entities
     assert "sensor.tapparella_soggiorno_segnale_wifi" not in catalog.entities
     assert "light.vecchia_lampada" not in catalog.entities
 
 
-# --- Dati delle entità ----------------------------------------------------------
+# --- Entity data ----------------------------------------------------------------
 
 
 def test_area_comes_from_device_unless_entity_overrides_it(catalog: Catalog) -> None:
     assert catalog.entities["light.plafoniera_soggiorno"].area_id == "soggiorno"
-    # Dispositivo in cameretta, ma l'entità è stata spostata in camera.
+    # The device is in the kids' room, but the entity was moved to the bedroom.
     assert catalog.entities["light.comodino"].area_id == "camera_matrimoniale"
     assert catalog.entities["light.cucina"].area_id == "cucina"
 
@@ -79,7 +83,7 @@ def test_actions_follow_supported_features(catalog: Catalog) -> None:
         "set_cover_position",
         "stop_cover",
     ]
-    # Solo apri/chiudi: niente posizione, niente stop.
+    # Only open/close: no position, no stop.
     assert actions(catalog, "cover.tapparella_cameretta") == ["close_cover", "open_cover"]
     assert actions(catalog, "climate.termostato") == [
         "set_hvac_mode",
@@ -101,7 +105,7 @@ def test_service_fields_are_flattened_out_of_sections(catalog: Catalog) -> None:
     assert catalog.services["cover"]["set_cover_position"].fields[0].required
 
 
-# --- Stanze e ricerca ---------------------------------------------------------
+# --- Areas and search -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -117,11 +121,11 @@ def test_service_fields_are_flattened_out_of_sections(catalog: Catalog) -> None:
     ],
 )
 def test_resolve_area(catalog: Catalog, text: str, expected: set[str]) -> None:
-    assert catalog.resolve_area(text) == expected
+    assert catalog.resolve_area(text, IT) == expected
 
 
 def test_search_plural_finds_shutters_but_not_the_garage_door(catalog: Catalog) -> None:
-    assert ids(catalog.search("tutte le tapparelle")) == {
+    assert ids(catalog.search("tutte le tapparelle", language=IT)) == {
         "cover.tapparella_soggiorno",
         "cover.tapparella_cucina",
         "cover.tapparella_camera",
@@ -130,34 +134,50 @@ def test_search_plural_finds_shutters_but_not_the_garage_door(catalog: Catalog) 
 
 
 def test_search_returns_only_the_best_matches(catalog: Catalog) -> None:
-    assert ids(catalog.search("tapparelle soggiorno")) == {"cover.tapparella_soggiorno"}
-    assert ids(catalog.search("persiana salotto")) == {"cover.tapparella_soggiorno"}
+    assert ids(catalog.search("tapparelle soggiorno", language=IT)) == {
+        "cover.tapparella_soggiorno"
+    }
+    assert ids(catalog.search("persiana salotto", language=IT)) == {"cover.tapparella_soggiorno"}
 
 
 def test_search_by_alias(catalog: Catalog) -> None:
-    assert ids(catalog.search("luce grande")) == {"light.plafoniera_soggiorno"}
+    assert ids(catalog.search("luce grande", language=IT)) == {"light.plafoniera_soggiorno"}
+
+
+def test_search_kind_words_come_from_the_language(catalog: Catalog) -> None:
+    # "Lampada comodino" is found as a light ("luci") only through the Italian pack.
+    assert ids(catalog.search("luci", area="primo piano", language=IT)) == {"light.comodino"}
+    assert catalog.search("luci", area="primo piano") == []
+    # The English pack knows the kinds too, whatever language the names are in.
+    blinds = ids(catalog.search("blinds", language=EN))
+    assert "cover.tapparella_cucina" in blinds
+    assert "cover.basculante_garage" not in blinds
+    assert ids(catalog.search("all the garage doors", language=EN)) == {"cover.basculante_garage"}
 
 
 def test_search_with_area_and_domain_filters(catalog: Catalog) -> None:
-    assert ids(catalog.search("luci", area="primo piano")) == {"light.comodino"}
-    assert ids(catalog.search(domain="light")) == {
+    assert ids(catalog.search("luci", area="primo piano", language=IT)) == {"light.comodino"}
+    assert ids(catalog.search(domain="light", language=IT)) == {
         "light.plafoniera_soggiorno",
         "light.cucina",
         "light.comodino",
     }
-    assert catalog.search("luci", area="cantina") == []
+    assert catalog.search("luci", area="cantina", language=IT) == []
 
 
 def test_search_garage_matches_area_and_vocabulary(catalog: Catalog) -> None:
-    assert ids(catalog.search("garage")) == {"cover.basculante_garage", "switch.presa_caldaia"}
-    assert ids(catalog.search("basculante")) == {"cover.basculante_garage"}
+    assert ids(catalog.search("garage", language=IT)) == {
+        "cover.basculante_garage",
+        "switch.presa_caldaia",
+    }
+    assert ids(catalog.search("basculante", language=IT)) == {"cover.basculante_garage"}
 
 
 def test_search_without_matches(catalog: Catalog) -> None:
-    assert catalog.search("frigorifero") == []
+    assert catalog.search("frigorifero", language=IT) == []
 
 
-# --- Rappresentazione per il prompt --------------------------------------------
+# --- Rendering for the prompt ---------------------------------------------------
 
 
 def test_render_compact_groups_by_floor_and_area(catalog: Catalog) -> None:
@@ -166,57 +186,56 @@ def test_render_compact_groups_by_floor_and_area(catalog: Catalog) -> None:
     assert headings == [
         "# Piano terra",
         "## Cucina",
-        "## Soggiorno (alias: salotto)",
-        "# Primo piano (alias: sopra, piano di sopra)",
-        "## Camera matrimoniale (alias: camera da letto)",
+        "## Soggiorno (aliases: salotto)",
+        "# Primo piano (aliases: sopra, piano di sopra)",
+        "## Camera matrimoniale (aliases: camera da letto)",
         "## Cameretta",
-        "# Senza piano",
+        "# No floor",
         "## Garage",
-        "## Senza stanza",
+        "## No room",
     ]
     assert (
-        "- cover.tapparella_cameretta | Tapparella cameretta | tipo: shutter "
-        "| azioni: close_cover, open_cover"
+        "- cover.tapparella_cameretta | Tapparella cameretta | type: shutter "
+        "| actions: close_cover, open_cover"
     ) in text
     assert (
-        "- light.plafoniera_soggiorno | Plafoniera soggiorno | alias: luce grande "
-        "| azioni: toggle, turn_off, turn_on"
+        "- light.plafoniera_soggiorno | Plafoniera soggiorno | aliases: luce grande "
+        "| actions: toggle, turn_off, turn_on"
     ) in text
 
 
-def test_render_states(casa: dict[str, Any]) -> None:
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+def test_render_states(house: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(house, exposure="all"))
     lines = catalog.render_states().splitlines()
     assert lines[:2] == [
-        "- climate.termostato: heat "
-        "(temperatura impostata 21, misurata 20.5, modalità possibili off/heat)",
+        "- climate.termostato: heat (set to 21, measured 20.5, possible modes off/heat)",
         "- cover.basculante_garage: closed",
     ]
-    assert "- cover.tapparella_cucina: open (posizione 80%)" in lines
-    assert "- light.plafoniera_soggiorno: on (luminosità 71%)" in lines
-    assert "- light.cucina: off" in lines  # spenta: la luminosità non conta
+    assert "- cover.tapparella_cucina: open (position 80%)" in lines
+    assert "- light.plafoniera_soggiorno: on (brightness 71%)" in lines
+    assert "- light.cucina: off" in lines  # off: the brightness does not count
     assert "- sensor.temperatura_soggiorno: 20.5 °C" in lines
     assert "- lock.porta_ingresso: locked" in lines
-    # Le scene no: il loro stato è solo l'ora dell'ultima attivazione.
+    # Not the scenes: their state is only the time they were last activated.
     assert not any("scene." in line for line in lines)
-    assert catalog.render_states(["light.cucina", "light.inesistente"]) == "- light.cucina: off"
+    assert catalog.render_states(["light.cucina", "light.nonexistent"]) == "- light.cucina: off"
 
 
-def test_render_service_fields(casa: dict[str, Any]) -> None:
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+def test_render_service_fields(house: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(house, exposure="all"))
     lines = catalog.render_service_fields().splitlines()
-    assert "- cover.set_cover_position: position (obbligatorio, numero 0–100 %)" in lines
+    assert "- cover.set_cover_position: position (required, number 0–100 %)" in lines
     assert (
-        "- climate.set_temperature: temperature (numero 0–250), "
-        "hvac_mode (uno tra i valori di hvac_modes dell'entità)"
+        "- climate.set_temperature: temperature (number 0–250), "
+        "hvac_mode (one of the entity's hvac_modes values)"
     ) in lines
-    # I campi dentro le sezioni (advanced_fields) ci sono anche loro.
+    # The fields inside sections (advanced_fields) are there too.
     assert (
-        "- light.turn_on: brightness_pct (numero 0–100 %), transition (numero 0–300 seconds)"
+        "- light.turn_on: brightness_pct (number 0–100 %), transition (number 0–300 seconds)"
         in lines
     )
-    assert "- lock.unlock: code (testo)" in lines
-    # Le azioni senza parametri, o di servizi che nessuna entità usa, no.
+    assert "- lock.unlock: code (text)" in lines
+    # Not the actions without parameters, nor services that no entity uses.
     assert not any(line.startswith(("- cover.close_cover", "- homeassistant.")) for line in lines)
 
 
@@ -246,16 +265,16 @@ def test_update_state(catalog: Catalog) -> None:
     assert catalog.update_state("light.cucina", {"state": "on", "attributes": {}})
     assert catalog.entities["light.cucina"].state == "on"
     assert catalog.entities["light.cucina"].name == "Luce cucina"
-    assert not catalog.update_state("light.inesistente", {"state": "on"})
+    assert not catalog.update_state("light.nonexistent", {"state": "on"})
 
 
-# --- Differenze -----------------------------------------------------------------
+# --- Differences ----------------------------------------------------------------
 
 
-def test_diff_catalogs(casa: dict[str, Any]) -> None:
-    old = build_catalog(raw_from(casa))
+def test_diff_catalogs(house: dict[str, Any]) -> None:
+    old = build_catalog(raw_from(house))
 
-    casa["entity_registry"].append(
+    house["entity_registry"].append(
         {
             "entity_id": "light.bagno",
             "device_id": None,
@@ -265,13 +284,13 @@ def test_diff_catalogs(casa: dict[str, Any]) -> None:
             "entity_category": None,
         }
     )
-    casa["states"].append(
+    house["states"].append(
         {"entity_id": "light.bagno", "state": "off", "attributes": {"friendly_name": "Luce bagno"}}
     )
-    casa["exposed"]["light.bagno"] = {"conversation": True}
-    del casa["exposed"]["switch.presa_caldaia"]
-    casa["entity_details"]["light.cucina"] = {"aliases": ["luce dei fornelli"]}
-    new = build_catalog(raw_from(casa))
+    house["exposed"]["light.bagno"] = {"conversation": True}
+    del house["exposed"]["switch.presa_caldaia"]
+    house["entity_details"]["light.cucina"] = {"aliases": ["luce dei fornelli"]}
+    new = build_catalog(raw_from(house))
 
     diff = diff_catalogs(old, new)
     assert diff.added == ("light.bagno",)

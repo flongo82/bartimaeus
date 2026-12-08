@@ -1,22 +1,21 @@
-"""Annulla: rimettere com'era ciò che l'ultimo comando ha cambiato.
+"""Undo: put back what the last command changed.
 
-L'architettura prevedeva un'istantanea con `scene.create`, da riattivare per
-annullare. Qui l'istantanea è invece lo stato che Bartimaeus conosce già, e
-"annulla" diventa un piano come gli altri: passa dalla policy e chiede
-conferma. Per tre ragioni:
-- riattivare una scena scavalcherebbe la policy: se l'ultimo comando ha
-  chiuso a chiave la porta, annullarlo vuol dire sbloccarla, un'azione rossa;
-- l'utente sente che cosa verrà fatto ("porto la tapparella all'80%") e lo
-  conferma, come per ogni altro piano;
-- niente scene temporanee in HA, che comparirebbero nel catalogo e, con le
-  impostazioni predefinite, verrebbero perfino esposte ad Assist.
+The architecture planned a snapshot with `scene.create`, to be activated
+again to undo. Here the snapshot is instead the state Bartimaeus already
+knows, and "undo" becomes a plan like any other: it goes through the policy
+and asks for confirmation. For three reasons:
+- activating a scene would bypass the policy: if the last command locked
+  the door, undoing it means unlocking it, a red action;
+- the user hears what will be done ("I'll set the blind to 80%") and
+  confirms it, as for any other plan;
+- no temporary scenes in HA, which would show up in the catalog and, with
+  the default settings, would even be exposed to Assist.
 
-Si ripristina ciò che i servizi sanno ripristinare: acceso o spento e
-luminosità, posizione delle tapparelle, modalità e temperatura dei
-termostati, serrature, valvole, volume. Colori ed effetti delle luci restano
-come sono. Ciò che non si sa rimettere com'era (un allarme che vuole il
-codice, un dispositivo che Bartimaeus non vede) viene detto all'utente, non
-ignorato in silenzio.
+What the services can restore is restored: on or off and brightness, blind
+positions, thermostat mode and temperature, locks, valves, volume. Light
+colors and effects stay as they are. What cannot be put back (an alarm
+that wants its code, a device Bartimaeus cannot see) is told to the user,
+not silently ignored.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from bartimaeus.simulation import OFF_STATES
 
 _ON_OFF_DOMAINS = frozenset({"switch", "fan", "input_boolean", "humidifier", "media_player"})
 
-# Attributi che "annulla" non sa rimettere com'erano: se cambiano, lo si dice.
+# Attributes that "undo" cannot restore: if they changed, the user is told.
 _NOT_RESTORED = {
     "light": (
         "hs_color",
@@ -59,14 +58,14 @@ _NOT_RESTORED = {
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Lo stato delle entità toccate da un piano, prima di eseguirlo."""
+    """The state of the entities a plan touches, before running it."""
 
     entities: Mapping[str, Entity]
-    # Entità comandate (per esempio da una scena) che Bartimaeus non vede.
+    # Entities commanded (for example by a scene) that Bartimaeus cannot see.
     unseen: tuple[str, ...] = ()
 
     def restricted_to(self, other: Snapshot) -> Snapshot:
-        """Solo le entità presenti anche in `other` (es. quelle davvero comandate)."""
+        """Only the entities also in `other` (e.g. those really commanded)."""
         return Snapshot(
             {e: v for e, v in self.entities.items() if e in other.entities},
             tuple(u for u in self.unseen if u in other.unseen),
@@ -75,14 +74,14 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class Restore:
-    """Il piano che rimette le cose com'erano, e ciò che non si può rimettere."""
+    """The plan that puts things back, and what cannot be put back."""
 
     plan: Plan | None
     lost: tuple[str, ...] = ()
 
 
 def take_snapshot(plan: Plan, catalog: Catalog) -> Snapshot:
-    """Fotografa le entità del piano; di una scena, i dispositivi che comanda."""
+    """Snapshot of the plan's entities; for a scene, of the devices it controls."""
     entities: dict[str, Entity] = {}
     unseen: list[str] = []
     for entity_id in plan.entity_ids:
@@ -106,10 +105,10 @@ def take_snapshot(plan: Plan, catalog: Catalog) -> Snapshot:
 
 
 def restore_plan(snapshot: Snapshot, catalog: Catalog) -> Restore:
-    """Le azioni che riportano le entità allo stato dell'istantanea.
+    """The actions that bring the entities back to the snapshot's state.
 
-    Solo per le entità cambiate. Ogni azione è validata come quelle proposte
-    dall'agente; quelle non valide finiscono tra ciò che non si può rimettere.
+    Only for the entities that changed. Every action is validated like those
+    the agent proposes; invalid ones end up among what cannot be put back.
     """
     lost: list[str] = list(snapshot.unseen)
     todo: list[tuple[Entity, list[tuple[str, dict]]]] = []
@@ -120,13 +119,13 @@ def restore_plan(snapshot: Snapshot, catalog: Catalog) -> Restore:
             continue
         steps = _restore(before, now, catalog)
         if steps is None or _unrestorable_change(before, now):
-            # Ciò che si sa rimettere si rimette, ma si dice che non è tutto.
+            # What can be restored is restored, but the user is told it is not everything.
             lost.append(now.name)
         if steps:
             todo.append((now, steps))
 
-    # A turni: prima il primo passo di ogni entità, poi il secondo... Così i
-    # passi di un'entità restano nel loro ordine, e quelli uguali si raggruppano.
+    # In rounds: first every entity's first step, then the second... So an
+    # entity's steps keep their order, and equal steps are grouped together.
     valid: list[Action] = []
     dropped: set[str] = set()
     for index in range(max((len(steps) for _, steps in todo), default=0)):
@@ -144,22 +143,22 @@ def restore_plan(snapshot: Snapshot, catalog: Catalog) -> Restore:
                 dropped.update(ids)
             else:
                 valid.append(action)
-    plan = Plan(tuple(valid), source="annulla") if valid else None
+    plan = Plan(tuple(valid), source="undo") if valid else None
     return Restore(plan, tuple(dict.fromkeys(lost)))
 
 
 def _unrestorable_change(before: Entity, now: Entity) -> bool:
-    """True se è cambiato qualcosa che i passi di ripristino non toccano."""
+    """True if something changed that the restore steps do not touch."""
     if before.state in OFF_STATES or now.state in OFF_STATES:
-        return False  # da spento conta solo lo stato
+        return False  # when off, only the state counts
     if now.domain == "media_player" and before.state != now.state:
-        return True  # da "playing" a "paused": la riproduzione non si riprende
+        return True  # from "playing" to "paused": playback is not resumed
     attributes = _NOT_RESTORED.get(now.domain, ())
     return any(before.attributes.get(a) != now.attributes.get(a) for a in attributes)
 
 
 def _restore(before: Entity, now: Entity, catalog: Catalog) -> list[tuple[str, dict]] | None:
-    """Servizi e parametri per tornare a `before`; [] se non serve niente, None se non si può."""
+    """Services and parameters to go back to `before`; [] if none needed, None if impossible."""
     if before.state == now.state and before.attributes == now.attributes:
         return []
     if before.state in ("unavailable", "unknown"):
@@ -182,7 +181,7 @@ def _steps(before: Entity, now: Entity) -> list[tuple[str, dict]] | None:
             if before.state == "off":
                 return [] if now.state == "off" else [("turn_off", {})]
             data = {}
-            # Si confronta in percentuale, come si imposta: 180 diventa 71%, cioè 181.
+            # Compared in percent, as it is set: 180 becomes 71%, that is 181.
             if _number(b.get("brightness")):
                 percent = max(1, round(b["brightness"] * 100 / 255))
                 now_percent = (
@@ -224,7 +223,7 @@ def _steps(before: Entity, now: Entity) -> list[tuple[str, dict]] | None:
             if new_mode and (not isinstance(modes, list) or before.state not in modes):
                 return None
             if new_temperature and new_mode:
-                # Un comando solo: un termostato spento potrebbe rifiutare la temperatura.
+                # A single command: a thermostat that is off might refuse the temperature.
                 return [
                     ("set_temperature", {"temperature": temperature, "hvac_mode": before.state})
                 ]
@@ -242,10 +241,10 @@ def _steps(before: Entity, now: Entity) -> list[tuple[str, dict]] | None:
             services = {"open": "open_valve", "closed": "close_valve"}
             return [(services[before.state], {})] if before.state in services else None
         case "script" | "automation" | "button":
-            return None  # quello che hanno fatto non si disfa
+            return None  # what they did cannot be undone
         case _:
-            # Allarmi (vogliono un codice) e tutto il resto: se lo stato è
-            # cambiato, non so rimetterlo com'era.
+            # Alarms (they want a code) and everything else: if the state
+            # changed, I cannot put it back.
             return [] if now.state == before.state else None
 
 

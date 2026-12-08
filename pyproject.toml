@@ -1,7 +1,7 @@
 [project]
 name = "bartimaeus"
 version = "0.1.0"
-description = "Assistente vocale agentico per Home Assistant"
+description = "Agentic voice assistant for Home Assistant"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -38,6 +38,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
-# Testi in italiano: lettere accentate e trattini tipografici sono voluti.
-# SIM905: gli elenchi di parole sono più leggibili come stringa divisa.
+# RUF001-003: typographic characters in what Bartimaeus says and shows are
+# intended, in every language (en dash in ranges like "16–26", "×").
+# SIM905: lists of words read better as a split string (language packs).
 ignore = ["RUF001", "RUF002", "RUF003", "SIM905"]

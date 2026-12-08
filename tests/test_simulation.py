@@ -78,7 +78,7 @@ async def test_executor_updates_the_catalog_and_keeps_other_attributes(catalog: 
     kitchen = catalog.entities["cover.tapparella_cucina"]
     assert (kitchen.state, kitchen.attributes["current_position"]) == ("closed", 0)
     assert kitchen.attributes["device_class"] == "shutter"
-    # Senza posizione resta senza posizione.
+    # Without a position it stays without a position.
     assert "current_position" not in catalog.entities["cover.tapparella_cameretta"].attributes
     assert catalog.entities["cover.tapparella_cameretta"].state == "closed"
     assert executor.executed == [plan]

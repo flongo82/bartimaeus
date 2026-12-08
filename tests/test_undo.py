@@ -37,17 +37,17 @@ def test_shutter_goes_back_to_its_position(catalog: Catalog) -> None:
     restore = restore_plan(snapshot, catalog)
 
     assert restore.plan is not None
-    assert restore.plan.source == "annulla"
+    assert restore.plan.source == "undo"
     assert restore.plan.actions == (
-        # Con la posizione si torna all'80%; senza, solo aperta.
+        # With a position it goes back to 80%; without one, just open.
         Action("cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": 80}),
         Action("cover", "open_cover", ("cover.tapparella_cameretta",)),
     )
 
 
 def test_lights_go_back_off_or_to_their_brightness(catalog: Catalog) -> None:
-    plafoniera = catalog.entities["light.plafoniera_soggiorno"]
-    brightness = plafoniera.attributes["brightness"]
+    ceiling = catalog.entities["light.plafoniera_soggiorno"]
+    brightness = ceiling.attributes["brightness"]
     actions = (
         Action("light", "turn_on", ("light.cucina",)),
         Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness_pct": 10}),
@@ -70,7 +70,7 @@ def test_lights_go_back_off_or_to_their_brightness(catalog: Catalog) -> None:
 
 
 def test_brightness_off_by_rounding_is_not_restored(catalog: Catalog) -> None:
-    # 180 si imposta come 71%, che HA porta a 181: non è una differenza da annullare.
+    # 180 is set as 71%, which HA turns into 181: not a difference worth undoing.
     action = Action("light", "turn_on", ("light.plafoniera_soggiorno",), {"brightness_pct": 71})
     snapshot = take_snapshot(Plan((action,)), catalog)
     set_state(catalog, "light.plafoniera_soggiorno", "on", brightness=181)
@@ -100,8 +100,8 @@ def test_thermostat_temperature_and_mode_together(catalog: Catalog) -> None:
     )
 
 
-def test_locking_is_undone_by_unlocking(casa: dict[str, Any]) -> None:
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+def test_locking_is_undone_by_unlocking(house: dict[str, Any]) -> None:
+    catalog = build_catalog(raw_from(house, exposure="all"))
     set_state(catalog, "lock.porta_ingresso", "unlocked")
     lock = Action("lock", "lock", ("lock.porta_ingresso",))
     snapshot = take_snapshot(Plan((lock,)), catalog)
@@ -136,7 +136,7 @@ def test_scene_snapshot_covers_what_it_controls(catalog: Catalog) -> None:
 
 
 def test_invisible_devices_are_reported(catalog: Catalog) -> None:
-    # Con l'esposizione "assist" la serratura comandata dalla scena non si vede.
+    # With the "assist" exposure the lock the scene controls cannot be seen.
     leaving = Plan((Action("scene", "turn_on", ("scene.esco_di_casa",)),))
     snapshot = take_snapshot(leaving, catalog)
     assert snapshot.unseen == ("lock.porta_ingresso",)
@@ -146,7 +146,7 @@ def test_invisible_devices_are_reported(catalog: Catalog) -> None:
 
 
 def test_what_cannot_be_restored_is_reported(catalog: Catalog) -> None:
-    # Una tapparella ferma a metà corsa non ha uno stato preciso da ripristinare.
+    # A blind stopped halfway has no precise state to restore.
     set_state(catalog, "cover.tapparella_cameretta", "opening")
     close = Action("cover", "close_cover", ("cover.tapparella_cameretta",))
     snapshot = take_snapshot(Plan((close,)), catalog)
@@ -161,7 +161,7 @@ def test_what_cannot_be_restored_is_reported(catalog: Catalog) -> None:
 def test_restore_actions_are_validated(catalog: Catalog) -> None:
     kitchen = catalog.entities["light.cucina"]
     before = take_snapshot(Plan((Action("light", "turn_on", ("light.cucina",)),)), catalog)
-    # Il servizio per riaccendere non c'è più (es. l'integrazione è cambiata).
+    # The service to turn it back off is gone (e.g. the integration changed).
     del catalog.services["light"]["turn_off"]
     set_state(catalog, "light.cucina", "on")
 
@@ -199,19 +199,19 @@ def test_scripts_cannot_be_undone(catalog: Catalog) -> None:
     catalog.entities[script.entity_id] = script
     snapshot = take_snapshot(Plan((Action("script", "turn_on", ("script.notte",)),)), catalog)
     catalog.update_state(
-        script.entity_id, {"state": "off", "attributes": {"last_triggered": "ora"}}
+        script.entity_id, {"state": "off", "attributes": {"last_triggered": "now"}}
     )
 
     assert restore_plan(snapshot, catalog).lost == ("Notte",)
 
 
-def test_each_entity_keeps_its_own_order(casa: dict[str, Any]) -> None:
-    # Due televisori: uno ha cambiato solo il volume, l'altro è anche stato spento.
-    tv = next(s for s in casa["states"] if s["entity_id"] == "media_player.tv_soggiorno")
-    entry = next(e for e in casa["entity_registry"] if e["entity_id"] == tv["entity_id"])
-    casa["states"].append({**tv, "entity_id": "media_player.tv_camera"})
-    casa["entity_registry"].append({**entry, "entity_id": "media_player.tv_camera"})
-    catalog = build_catalog(raw_from(casa, exposure="all"))
+def test_each_entity_keeps_its_own_order(house: dict[str, Any]) -> None:
+    # Two TVs: one only changed its volume, the other was also turned off.
+    tv = next(s for s in house["states"] if s["entity_id"] == "media_player.tv_soggiorno")
+    entry = next(e for e in house["entity_registry"] if e["entity_id"] == tv["entity_id"])
+    house["states"].append({**tv, "entity_id": "media_player.tv_camera"})
+    house["entity_registry"].append({**entry, "entity_id": "media_player.tv_camera"})
+    catalog = build_catalog(raw_from(house, exposure="all"))
     for entity_id in ("media_player.tv_soggiorno", "media_player.tv_camera"):
         set_state(catalog, entity_id, "on", volume_level=0.3)
     plan = Plan(
@@ -227,8 +227,8 @@ def test_each_entity_keeps_its_own_order(casa: dict[str, Any]) -> None:
     restore = restore_plan(snapshot, catalog)
 
     assert restore.plan is not None
-    # La TV della camera si riaccende prima di riceverne il volume; non c'è un
-    # unico volume_set per tutte e due, che arriverebbe prima dell'accensione.
+    # The bedroom TV is turned back on before it gets its volume; there is no
+    # single volume_set for both, which would arrive before it is on.
     assert [(a.service, a.entity_ids) for a in restore.plan.actions] == [
         ("turn_on", ("media_player.tv_camera",)),
         ("volume_set", ("media_player.tv_soggiorno",)),

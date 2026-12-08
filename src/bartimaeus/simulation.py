@@ -1,14 +1,14 @@
-"""Gli effetti attesi delle azioni: come cambia lo stato di un'entità dopo un servizio.
+"""The expected effects of actions: how an entity's state changes after a service.
 
-Servono in due posti:
-- con la casa di prova (chat e insieme di prove), dove nessuna azione arriva a
-  Home Assistant ma dopo un "sì" lo stato cambia come cambierebbe davvero:
-  così l'agente vede la tapparella appena chiusa come chiusa e non la richiude;
-- con Home Assistant, per verificare che l'azione abbia avuto effetto.
+They are needed in two places:
+- with the sample house (chat and evals), where no action reaches Home
+  Assistant but after a "yes" the state changes as it really would: so the
+  agent sees the shutter it just closed as closed and does not close it again;
+- with Home Assistant, to check that the action took effect.
 
-La simulazione copre i servizi comuni (quelli in `PREDICTABLE`); per gli
-altri lo stato resta com'è. Le scene non cambiano nulla: l'istantanea non
-dice quali stati impostano.
+The simulation covers the common services (those in `PREDICTABLE`); for the
+others the state stays as it is. Scenes change nothing: the snapshot does
+not say which states they set.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 from bartimaeus.ha.catalog import Entity
 from bartimaeus.plan import Action
 
-# Servizio -> nuovo stato, quando basta quello.
+# Service -> new state, when that is all it takes.
 _NEW_STATE = {
     "turn_off": "off",
     "open_cover": "open",
@@ -35,7 +35,7 @@ _NEW_STATE = {
     "alarm_disarm": "disarmed",
 }
 
-# Servizi di cui `simulate` sa prevedere l'effetto.
+# Services whose effect `simulate` can predict.
 PREDICTABLE = frozenset(
     {
         "turn_on",
@@ -48,12 +48,12 @@ PREDICTABLE = frozenset(
     }
 )
 
-# Stati in cui un dispositivo conta come spento.
+# States in which a device counts as off.
 OFF_STATES = frozenset({"off", "standby"})
 
 
 def simulate(entity: Entity, action: Action) -> dict[str, Any]:
-    """Stato e attributi dell'entità dopo l'azione, nel formato degli stati di HA."""
+    """The entity's state and attributes after the action, in HA's state format."""
     state = entity.state
     attributes = dict(entity.attributes)
     data: Mapping[str, Any] = action.data
@@ -87,7 +87,7 @@ def simulate(entity: Entity, action: Action) -> dict[str, Any]:
 
 def _toggled(entity: Entity, attributes: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if entity.domain == "cover":
-        # Come HA: una tapparella aperta (o che si sta aprendo) si chiude.
+        # Like HA: an open (or opening) cover closes.
         state = "closed" if entity.state in ("open", "opening") else "open"
         if "current_position" in attributes:
             attributes["current_position"] = 100 if state == "open" else 0
@@ -100,7 +100,7 @@ def _toggled(entity: Entity, attributes: dict[str, Any]) -> tuple[str, dict[str,
 def _on_state(entity: Entity) -> str:
     if entity.domain != "climate":
         return "on"
-    # Un termostato acceso torna nella prima modalità diversa da "off".
+    # A thermostat turned on goes back to the first mode other than "off".
     modes = entity.attributes.get("hvac_modes")
     if isinstance(modes, list):
         return next((str(m) for m in modes if m != "off"), entity.state)

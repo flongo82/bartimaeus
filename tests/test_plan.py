@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from bartimaeus.ha.catalog import Catalog
+from bartimaeus.languages import get_language
 from bartimaeus.plan import (
     Action,
     Plan,
@@ -14,6 +15,8 @@ from bartimaeus.plan import (
 )
 from tests.fake_claude import action
 
+IT = get_language("it")
+
 
 def plan(*actions: Action, assumptions: tuple[str, ...] = ()) -> Plan:
     return Plan(actions, assumptions)
@@ -22,11 +25,11 @@ def plan(*actions: Action, assumptions: tuple[str, ...] = ()) -> Plan:
 def test_plan_from_tool_input() -> None:
     result = plan_from_tool_input(
         {
-            "azioni": [
+            "actions": [
                 action("cover", "set_cover_position", ["cover.tapparella_cucina"], position=30),
                 action("light", "turn_off", ["light.cucina", "light.cucina"]),
             ],
-            "assunzioni": ["intende la cucina", " "],
+            "assumptions": ["intende la cucina", " "],
         }
     )
     assert result.actions == (
@@ -35,11 +38,12 @@ def test_plan_from_tool_input() -> None:
     )
     assert result.assumptions == ("intende la cucina",)
     assert result.entity_ids == ("cover.tapparella_cucina", "light.cucina")
+    assert result.source == "agent"
 
 
-@pytest.mark.parametrize("data", [{}, {"azioni": [{"dominio": "light"}]}, {"azioni": None}])
+@pytest.mark.parametrize("data", [{}, {"actions": [{"domain": "light"}]}, {"actions": None}])
 def test_plan_from_tool_input_rejects_malformed_data(data: dict[str, Any]) -> None:
-    with pytest.raises(PlanError):
+    with pytest.raises(PlanError, match="malformed plan"):
         plan_from_tool_input(data)
 
 
@@ -54,39 +58,39 @@ def test_valid_plan(catalog: Catalog) -> None:
 @pytest.mark.parametrize(
     ("bad_action", "problem"),
     [
-        (Action("light", "turn_on", ("light.garage",)), "light.garage non esiste"),
-        (Action("light", "explode", ("light.cucina",)), "light.explode non esiste"),
-        (Action("light", "turn_on", ()), "nessuna entità"),
-        # Il servizio di un dominio non si applica a entità di un altro.
-        (Action("light", "turn_on", ("switch.presa_caldaia",)), "non supporta"),
-        # La tapparella della cameretta sa solo aprire e chiudere.
+        (Action("light", "turn_on", ("light.garage",)), "the entity light.garage does not exist"),
+        (Action("light", "explode", ("light.cucina",)), "the service light.explode does not exist"),
+        (Action("light", "turn_on", ()), "light.turn_on: no entity given"),
+        # A domain's service does not apply to the entities of another domain.
+        (Action("light", "turn_on", ("switch.presa_caldaia",)), "does not support this action"),
+        # The small bedroom's blind can only open and close.
         (
             Action("cover", "set_cover_position", ("cover.tapparella_cameretta",), {"position": 5}),
-            "non supporta",
+            "does not support this action",
         ),
-        # Non esposta ad Assist: per Bartimaeus non esiste.
-        (Action("lock", "unlock", ("lock.porta_ingresso",)), "non esiste o non è visibile"),
+        # Not exposed to Assist: for Bartimaeus it does not exist.
+        (Action("lock", "unlock", ("lock.porta_ingresso",)), "does not exist or is not visible"),
         (
             Action("cover", "set_cover_position", ("cover.tapparella_cucina",)),
-            "manca il parametro obbligatorio 'position'",
+            "the required parameter 'position' is missing",
         ),
         (
             Action("cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": 150}),
-            "fuori dall'intervallo",
+            "'position'=150 is outside the range",
         ),
         (
             Action(
-                "cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": "metà"}
+                "cover", "set_cover_position", ("cover.tapparella_cucina",), {"position": "half"}
             ),
-            "deve essere un numero",
+            "'position' must be a number",
         ),
         (
-            Action("light", "turn_on", ("light.cucina",), {"colore": "rosso"}),
-            "'colore' non esiste",
+            Action("light", "turn_on", ("light.cucina",), {"color": "red"}),
+            "the parameter 'color' does not exist",
         ),
         (
             Action("climate", "set_hvac_mode", ("climate.termostato",), {"hvac_mode": "cool"}),
-            "non è tra",
+            "'hvac_mode'='cool' is not in",
         ),
     ],
 )
@@ -96,7 +100,7 @@ def test_invalid_actions(catalog: Catalog, bad_action: Action, problem: str) -> 
 
 
 def test_empty_plan_is_invalid(catalog: Catalog) -> None:
-    assert validate_plan(plan(), catalog) == ["il piano non contiene azioni"]
+    assert validate_plan(plan(), catalog) == ["the plan has no actions"]
 
 
 def test_describe_plan(catalog: Catalog) -> None:
@@ -109,6 +113,7 @@ def test_describe_plan(catalog: Catalog) -> None:
                 Action("light", "turn_on", ("light.cucina",)),
             ),
             catalog,
+            IT,
         )
         == "Chiudo Tapparella cucina e Tapparella camera; accendo Luce cucina"
     )
@@ -123,35 +128,35 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
         "cover.basculante_garage",
     )
     assert describe_plan(
-        plan(Action("cover", "set_cover_position", covers[:1], {"position": 30})), catalog
+        plan(Action("cover", "set_cover_position", covers[:1], {"position": 30})), catalog, IT
     ) == ("Porto Tapparella soggiorno al 30%")
     temperature = Action(
         "climate", "set_temperature", ("climate.termostato",), {"temperature": 21.0}
     )
-    assert describe_plan(plan(temperature), catalog) == "Imposto Termostato di casa a 21 gradi"
+    assert describe_plan(plan(temperature), catalog, IT) == "Imposto Termostato di casa a 21 gradi"
     half = replace(temperature, data={"temperature": 20.5})
-    assert describe_plan(plan(half), catalog) == "Imposto Termostato di casa a 20,5 gradi"
+    assert describe_plan(plan(half), catalog, IT) == "Imposto Termostato di casa a 20,5 gradi"
     for position, phrase in ((80, "all'80%"), (8, "all'8%"), (0, "allo 0%"), (100, "al 100%")):
         action = Action("cover", "set_cover_position", covers[:1], {"position": position})
-        assert describe_plan(plan(action), catalog) == f"Porto Tapparella soggiorno {phrase}"
-    assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog) == (
+        assert describe_plan(plan(action), catalog, IT) == f"Porto Tapparella soggiorno {phrase}"
+    assert describe_plan(plan(Action("cover", "open_cover", covers)), catalog, IT) == (
         "Apro Tapparella soggiorno, Tapparella cucina, Tapparella camera e altre 2"
     )
 
 
 def test_describe_plan_says_every_parameter(catalog: Catalog) -> None:
-    # Il sì dell'utente vale per tutto ciò che verrà eseguito, quindi la frase dice tutto.
+    # The user's yes applies to everything that will run, so the sentence says everything.
     def light(**data: object) -> Plan:
         return plan(Action("light", "turn_on", ("light.cucina",), data))
 
-    assert describe_plan(light(brightness_pct=40), catalog) == "Accendo Luce cucina al 40%"
-    assert describe_plan(light(brightness_pct=80), catalog, done=True) == (
+    assert describe_plan(light(brightness_pct=40), catalog, IT) == "Accendo Luce cucina al 40%"
+    assert describe_plan(light(brightness_pct=80), catalog, IT, done=True) == (
         "Ho acceso Luce cucina all'80%"
     )
-    assert describe_plan(light(color_name="red"), catalog) == (
+    assert describe_plan(light(color_name="red"), catalog, IT) == (
         "Accendo Luce cucina (color_name red)"
     )
-    assert describe_plan(light(brightness_pct=40, transition=2), catalog) == (
+    assert describe_plan(light(brightness_pct=40, transition=2), catalog, IT) == (
         "Accendo Luce cucina al 40% (transition 2)"
     )
     both = Action(
@@ -160,25 +165,25 @@ def test_describe_plan_says_every_parameter(catalog: Catalog) -> None:
         ("climate.termostato",),
         {"temperature": 21, "hvac_mode": "heat"},
     )
-    assert describe_plan(plan(both), catalog) == (
+    assert describe_plan(plan(both), catalog, IT) == (
         "Imposto Termostato di casa a 21 gradi in modalità heat"
     )
     unlock = Action("lock", "unlock", ("lock.porta_ingresso",), {"code": "1234"})
-    text = describe_plan(plan(unlock), catalog)
+    text = describe_plan(plan(unlock), catalog, IT)
     assert text.endswith("(con il codice)")
     assert "1234" not in text
 
 
 def test_describe_plan_falls_back_to_service_name(catalog: Catalog) -> None:
-    text = describe_plan(plan(Action("light", "flash", ("light.cucina",), {"volte": 3})), catalog)
-    assert text == "Eseguo light.flash (volte=3) su Luce cucina"
+    flash = plan(Action("light", "flash", ("light.cucina",), {"times": 3}))
+    assert describe_plan(flash, catalog, IT) == "Eseguo light.flash (times=3) su Luce cucina"
 
 
 def test_describe_plan_in_the_past(catalog: Catalog) -> None:
     heat = Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 21})
     close = Action("cover", "close_cover", ("cover.tapparella_cucina",))
-    assert describe_plan(plan(heat), catalog) == "Imposto Termostato di casa a 21 gradi"
-    assert describe_plan(plan(heat, close), catalog, done=True) == (
+    assert describe_plan(plan(heat), catalog, IT) == "Imposto Termostato di casa a 21 gradi"
+    assert describe_plan(plan(heat, close), catalog, IT, done=True) == (
         "Ho impostato Termostato di casa a 21 gradi; ho chiuso Tapparella cucina"
     )
 
@@ -186,7 +191,24 @@ def test_describe_plan_in_the_past(catalog: Catalog) -> None:
 def test_describe_scenes(catalog: Catalog) -> None:
     one = Action("scene", "turn_on", ("scene.buonanotte",))
     two = Action("scene", "turn_on", ("scene.buonanotte", "scene.esco_di_casa"))
-    assert describe_plan(plan(one), catalog) == "Attivo la scena Buonanotte"
-    assert describe_plan(plan(two), catalog, done=True) == (
+    assert describe_plan(plan(one), catalog, IT) == "Attivo la scena Buonanotte"
+    assert describe_plan(plan(two), catalog, IT, done=True) == (
         "Ho attivato le scene Buonanotte e Esco di casa"
     )
+
+
+def test_describe_plan_in_english(catalog: Catalog) -> None:
+    english = get_language("en")
+    close = Action("cover", "close_cover", ("cover.tapparella_cucina", "cover.tapparella_camera"))
+    light = Action("light", "turn_on", ("light.cucina",), {"brightness_pct": 40})
+    assert describe_plan(plan(close, light), catalog, english) == (
+        "I'll close Tapparella cucina and Tapparella camera; I'll turn on Luce cucina at 40%"
+    )
+    assert describe_plan(plan(close), catalog, english, done=True) == (
+        "I closed Tapparella cucina and Tapparella camera"
+    )
+
+
+def test_describe_plan_names_entities_it_cannot_see_by_id(catalog: Catalog) -> None:
+    unseen = Action("light", "turn_off", ("light.cucina", "light.garage"))
+    assert describe_plan(plan(unseen), catalog, IT) == "Spengo Luce cucina e light.garage"

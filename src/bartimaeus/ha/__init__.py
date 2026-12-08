@@ -1,1 +1,1 @@
-"""Tutto ciò che parla con Home Assistant."""
+"""Everything that talks to Home Assistant."""

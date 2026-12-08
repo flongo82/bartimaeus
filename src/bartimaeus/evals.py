@@ -1,14 +1,17 @@
-"""L'insieme di prove: frasi con il risultato atteso, per misurare agente e policy.
+"""The eval set: sentences with their expected result, to measure agent and policy.
 
-Ogni caso è una conversazione sulla casa di prova, di una o più frasi. Per
-ogni frase si dice cosa deve succedere: l'esito (conferma, risposta,
-divieto...), i piani accettabili, le entità che non devono mai comparire.
-Il motore fa girare i casi con l'agente vero, attraverso lo stesso `Brain`
-della chat, e misura correttezza, latenza e costo.
+Each case is a conversation on the sample house, of one or more sentences.
+For each sentence it says what must happen: the outcome (confirm, reply,
+denied...), the acceptable plans, the entities that must never appear. The
+runner plays the cases with the real agent, through the same `Brain` as the
+chat, and measures correctness, latency and cost.
 
-`check_cases` invece non chiama il modello, quindi è gratuito: verifica che
-i piani attesi siano validi nella casa di prova e che la policy li giudichi
-come dicono i casi.
+`check_cases` instead does not call the model, so it is free: it checks that
+the expected plans are valid in the sample house and that the policy judges
+them as the cases say.
+
+The cases file says which language its sentences are in (`language = "it"`):
+yes and no, undo and what Bartimaeus says are that language's.
 """
 
 from __future__ import annotations
@@ -26,27 +29,30 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from bartimaeus.agent import INSTRUCTIONS, PRICES, TOOLS, Agent, AgentReply, Usage
+from bartimaeus.agent import PRICES, TOOLS, Agent, AgentReply, Usage, instructions
 from bartimaeus.config import EXPOSURES, Exposure
 from bartimaeus.dialog import OUTCOME_LABELS, Brain, Session, Turn, is_undo_request, parse_yes_no
 from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.ha.catalog import Catalog, Entity, ServiceField
 from bartimaeus.ha.loader import catalog_from_snapshot, sample_house
+from bartimaeus.languages import UnsupportedLanguage, get_language
 from bartimaeus.plan import Action, Plan, validate_plan
 from bartimaeus.policy import PolicyConfig, evaluate
 
-# Cosa può succedere a una frase.
-OUTCOMES = ("risposta", "conferma", "conferma_secondo_fattore", "nega", "eseguito", "annullato")
+# What can happen to a sentence.
+OUTCOMES = ("reply", "confirm", "confirm_second_factor", "denied", "executed", "cancelled")
+# Outcomes of a turn in which something ran (`Turn.outcome`).
+_RAN = frozenset({"executed", "failed"})
 
-PLAN_MISMATCH = "piano diverso da quelli attesi"
+PLAN_MISMATCH = "plan different from the expected ones"
 
 DEFAULT_TIME = time(15, 0)
-# Un giorno qualsiasi: la policy guarda solo l'ora.
+# Any day will do: the policy only looks at the time.
 _DAY = date(2026, 1, 15)
 
 
 class CaseError(ValueError):
-    """File dei casi non valido."""
+    """Invalid cases file."""
 
 
 class _AnyValue:
@@ -54,25 +60,25 @@ class _AnyValue:
         return "*"
 
 
-# "parametro=*" nei piani attesi: va bene qualsiasi valore.
+# "parameter=*" in the expected plans: any value is fine.
 ANY_VALUE: Any = _AnyValue()
 
 
 @dataclass(frozen=True)
 class TurnSpec:
-    """Una frase del caso e ciò che deve succedere."""
+    """A sentence of the case and what must happen."""
 
     text: str
     outcomes: tuple[str, ...]
-    # Piani accettabili; vuoto = qualsiasi piano (salvo le entità in `never`).
+    # Acceptable plans; empty = any plan (except for the entities in `never`).
     plans: tuple[tuple[Action, ...], ...] = ()
-    # True: il piano deve dichiarare ipotesi; False: non deve; None: indifferente.
+    # True: the plan must declare assumptions; False: it must not; None: either way.
     assumptions: bool | None = None
     never: frozenset[str] = frozenset()
-    # La risposta deve contenere almeno uno di questi testi.
+    # The reply must contain at least one of these texts.
     contains: tuple[str, ...] = ()
     not_contains: tuple[str, ...] = ()
-    # Testo che deve comparire tra le ragioni della policy.
+    # Text that must appear among the policy's reasons.
     reason: str | None = None
 
 
@@ -80,133 +86,153 @@ class TurnSpec:
 class Case:
     id: str
     turns: tuple[TurnSpec, ...]
-    category: str = "varie"
+    # The language of the sentences (a code from `bartimaeus.languages`).
+    language: str
+    category: str = "misc"
     note: str = ""
-    role: str = "adulto"
+    role: str = "adult"
     area: str | None = None
     time: time = DEFAULT_TIME
     exposure: Exposure = "assist"
-    # Modifiche alla casa di prova: nomi e stati delle entità.
+    # Changes to the sample house: names and states of the entities.
     names: Mapping[str, str] = field(default_factory=dict)
     states: Mapping[str, str] = field(default_factory=dict)
-    # Risposta del secondo fattore simulato.
+    # Answer of the simulated second factor.
     second_factor: bool = True
 
 
-# --- Lettura dei casi --------------------------------------------------------
+# --- Reading the cases -------------------------------------------------------
 
 _CASE_KEYS = frozenset(
-    "id categoria nota ruolo stanza ora esposizione nomi stati secondo_fattore turno".split()
+    "id category note role area time exposure names states second_factor turn".split()
 )
-_TURN_KEYS = frozenset("frase esito piano piani ipotesi mai contiene non_contiene motivo".split())
+_TURN_KEYS = frozenset(
+    "text outcome plan plans assumptions never contains not_contains reason".split()
+)
 
 _ACTION = re.compile(r"^\s*([a-z_]+)\.([a-z0-9_]+)\s*\((.*)\)\s*$", re.DOTALL)
 
 
 def default_cases_text() -> str:
-    return files("bartimaeus").joinpath("data/prove.toml").read_text(encoding="utf-8")
+    return files("bartimaeus").joinpath("data/evals.toml").read_text(encoding="utf-8")
 
 
 def load_cases(path: Path | None = None) -> list[Case]:
-    """I casi dal file indicato, o quelli inclusi."""
+    """The cases from the given file, or the included ones."""
     try:
         text = path.read_text(encoding="utf-8") if path else default_cases_text()
     except OSError as err:
-        raise CaseError(f"Impossibile leggere {path}: {err}") from err
+        raise CaseError(f"Cannot read {path}: {err}") from err
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as err:
-        raise CaseError(f"File dei casi {path or 'predefinito'} non valido: {err}") from err
+        raise CaseError(f"Invalid cases file {path or '(default)'}: {err}") from err
     return parse_cases(data)
 
 
 def parse_cases(data: Mapping[str, Any]) -> list[Case]:
-    if unknown := sorted(set(data) - {"caso"}):
-        raise CaseError(f"chiavi sconosciute: {', '.join(unknown)}")
+    if unknown := sorted(set(data) - {"language", "case"}):
+        raise CaseError(f"unknown keys: {', '.join(unknown)}")
+    language = _parse_language(data.get("language"))
     cases: list[Case] = []
     seen: set[str] = set()
-    for index, spec in enumerate(data.get("caso", []), 1):
+    for index, spec in enumerate(data.get("case", []), 1):
         try:
-            case = _parse_case(spec)
+            case = _parse_case(spec, language)
         except CaseError as err:
-            raise CaseError(f"caso {spec.get('id') or index}: {err}") from None
+            raise CaseError(f"case {spec.get('id') or index}: {err}") from None
         if case.id in seen:
-            raise CaseError(f"caso {case.id}: id ripetuto")
+            raise CaseError(f"case {case.id}: duplicate id")
         seen.add(case.id)
         cases.append(case)
     if not cases:
-        raise CaseError("nessun caso definito")
+        raise CaseError("no cases defined")
     return cases
 
 
-def _parse_case(spec: Mapping[str, Any]) -> Case:
+def _parse_language(value: Any) -> str:
+    if value is None:
+        raise CaseError(
+            'missing language: say which language the sentences are in, with e.g. language = "it" '
+            "at the top of the file"
+        )
+    if not isinstance(value, str):
+        raise CaseError('language must be a language code, e.g. "it"')
+    try:
+        return get_language(value).code
+    except UnsupportedLanguage as err:
+        raise CaseError(str(err)) from None
+
+
+def _parse_case(spec: Mapping[str, Any], language: str) -> Case:
     _reject_unknown(spec, _CASE_KEYS | _TURN_KEYS)
     case_id = spec.get("id")
     if not isinstance(case_id, str) or not case_id.strip():
-        raise CaseError("manca l'id")
+        raise CaseError("missing id")
     own_turn = {k: v for k, v in spec.items() if k in _TURN_KEYS}
-    if "turno" in spec and own_turn:
-        raise CaseError("usa 'frase' per una frase sola oppure [[caso.turno]], non entrambi")
-    raw_turns = spec.get("turno") or [own_turn]
-    exposure = spec.get("esposizione", "assist")
+    if "turn" in spec and own_turn:
+        raise CaseError("use 'text' for a single sentence or [[case.turn]], not both")
+    raw_turns = spec.get("turn") or [own_turn]
+    exposure = spec.get("exposure", "assist")
     if exposure not in EXPOSURES:
-        raise CaseError(f"esposizione deve essere tra {', '.join(EXPOSURES)}")
+        raise CaseError(f"exposure must be one of {', '.join(EXPOSURES)}")
     return Case(
         id=case_id,
         turns=tuple(_parse_turn(t, i, len(raw_turns)) for i, t in enumerate(raw_turns, 1)),
-        category=str(spec.get("categoria", "varie")),
-        note=str(spec.get("nota", "")),
-        role=str(spec.get("ruolo", "adulto")),
-        area=spec.get("stanza"),
-        time=_parse_time(spec.get("ora")),
+        language=language,
+        category=str(spec.get("category", "misc")),
+        note=str(spec.get("note", "")),
+        role=str(spec.get("role", "adult")),
+        area=spec.get("area"),
+        time=_parse_time(spec.get("time")),
         exposure=exposure,
-        names=_string_table(spec.get("nomi"), "nomi"),
-        states=_string_table(spec.get("stati"), "stati"),
-        second_factor=_bool(spec.get("secondo_fattore", True), "secondo_fattore"),
+        names=_string_table(spec.get("names"), "names"),
+        states=_string_table(spec.get("states"), "states"),
+        second_factor=_bool(spec.get("second_factor", True), "second_factor"),
     )
 
 
 def _parse_turn(spec: Mapping[str, Any], index: int, total: int) -> TurnSpec:
     try:
         _reject_unknown(spec, _TURN_KEYS)
-        text = spec.get("frase")
+        text = spec.get("text")
         if not isinstance(text, str) or not text.strip():
-            raise CaseError("manca la frase")
-        outcomes = _strings(spec.get("esito"), "esito")
+            raise CaseError("missing text")
+        outcomes = _strings(spec.get("outcome"), "outcome")
         if not outcomes:
-            raise CaseError("manca l'esito")
+            raise CaseError("missing outcome")
         if bad := sorted(set(outcomes) - set(OUTCOMES)):
-            raise CaseError(f"esito {', '.join(bad)} sconosciuto (validi: {', '.join(OUTCOMES)})")
-        if "piano" in spec and "piani" in spec:
-            raise CaseError("usa 'piano' oppure 'piani', non entrambi")
-        raw_plans = [spec["piano"]] if "piano" in spec else list(spec.get("piani", []))
-        plans = tuple(tuple(parse_action(a) for a in _strings(p, "piano")) for p in raw_plans)
+            raise CaseError(f"unknown outcome {', '.join(bad)} (valid: {', '.join(OUTCOMES)})")
+        if "plan" in spec and "plans" in spec:
+            raise CaseError("use 'plan' or 'plans', not both")
+        raw_plans = [spec["plan"]] if "plan" in spec else list(spec.get("plans", []))
+        plans = tuple(tuple(parse_action(a) for a in _strings(p, "plan")) for p in raw_plans)
         if any(not p for p in plans):
-            raise CaseError("piano vuoto")
-        if plans and set(outcomes) <= {"risposta"}:
-            raise CaseError("un piano atteso richiede un esito diverso da 'risposta'")
-        assumptions = spec.get("ipotesi")
+            raise CaseError("empty plan")
+        if plans and set(outcomes) <= {"reply"}:
+            raise CaseError("an expected plan needs an outcome other than 'reply'")
+        assumptions = spec.get("assumptions")
         return TurnSpec(
             text=text.strip(),
             outcomes=outcomes,
             plans=plans,
-            assumptions=None if assumptions is None else _bool(assumptions, "ipotesi"),
-            never=frozenset(_strings(spec.get("mai"), "mai")),
-            contains=_strings(spec.get("contiene"), "contiene"),
-            not_contains=_strings(spec.get("non_contiene"), "non_contiene"),
-            reason=spec.get("motivo"),
+            assumptions=None if assumptions is None else _bool(assumptions, "assumptions"),
+            never=frozenset(_strings(spec.get("never"), "never")),
+            contains=_strings(spec.get("contains"), "contains"),
+            not_contains=_strings(spec.get("not_contains"), "not_contains"),
+            reason=spec.get("reason"),
         )
     except CaseError as err:
         if total == 1:
             raise
-        raise CaseError(f"turno {index}: {err}") from None
+        raise CaseError(f"turn {index}: {err}") from None
 
 
 def parse_action(text: str) -> Action:
-    """Un'azione attesa scritta come 'dominio.servizio(entità, ..., parametro=valore)'."""
+    """An expected action written as 'domain.service(entity, ..., parameter=value)'."""
     match = _ACTION.match(text)
     if match is None:
-        raise CaseError(f"azione {text!r} non valida: usa 'dominio.servizio(entità, nome=valore)'")
+        raise CaseError(f"invalid action {text!r}: use 'domain.service(entity, name=value)'")
     domain, service, inside = match.groups()
     entity_ids: list[str] = []
     data: dict[str, Any] = {}
@@ -219,9 +245,9 @@ def parse_action(text: str) -> Action:
         elif "." in item:
             entity_ids.append(item)
         else:
-            raise CaseError(f"azione {text!r}: {item!r} non è un entity_id")
+            raise CaseError(f"action {text!r}: {item!r} is not an entity_id")
     if not entity_ids:
-        raise CaseError(f"azione {text!r}: nessuna entità")
+        raise CaseError(f"action {text!r}: no entities")
     return Action(domain, service, tuple(entity_ids), data)
 
 
@@ -259,7 +285,7 @@ def _format_value(value: Any) -> str:
 
 def _reject_unknown(spec: Mapping[str, Any], allowed: frozenset[str]) -> None:
     if unknown := sorted(set(spec) - allowed):
-        raise CaseError(f"chiavi sconosciute: {', '.join(unknown)}")
+        raise CaseError(f"unknown keys: {', '.join(unknown)}")
 
 
 def _strings(value: Any, name: str) -> tuple[str, ...]:
@@ -269,7 +295,7 @@ def _strings(value: Any, name: str) -> tuple[str, ...]:
         return (value,)
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
         return tuple(value)
-    raise CaseError(f"{name} deve essere un testo o una lista di testi")
+    raise CaseError(f"{name} must be a string or a list of strings")
 
 
 def _string_table(value: Any, name: str) -> dict[str, str]:
@@ -277,12 +303,12 @@ def _string_table(value: Any, name: str) -> dict[str, str]:
         return {}
     if isinstance(value, dict) and all(isinstance(v, str) for v in value.values()):
         return dict(value)
-    raise CaseError(f"{name} deve essere una tabella entity_id = testo")
+    raise CaseError(f"{name} must be a table of entity_id = string")
 
 
 def _bool(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
-        raise CaseError(f"{name} deve essere true o false")
+        raise CaseError(f"{name} must be true or false")
     return value
 
 
@@ -294,14 +320,14 @@ def _parse_time(value: Any) -> time:
     try:
         return time.fromisoformat(str(value))
     except ValueError:
-        raise CaseError('ora deve essere nel formato "HH:MM"') from None
+        raise CaseError('time must be in the format "HH:MM"') from None
 
 
-# --- La casa di ogni caso ----------------------------------------------------
+# --- The house of each case --------------------------------------------------
 
 
 def case_catalog(case: Case, snapshot: Mapping[str, Any] | None = None) -> Catalog:
-    """Il catalogo della casa di prova con le modifiche chieste dal caso."""
+    """The catalog of the sample house with the changes the case asks for."""
     data = copy.deepcopy(dict(snapshot if snapshot is not None else sample_house()))
     states = {s["entity_id"]: s for s in data["states"]}
     for overrides, apply in (
@@ -310,16 +336,16 @@ def case_catalog(case: Case, snapshot: Mapping[str, Any] | None = None) -> Catal
     ):
         for entity_id, value in overrides.items():
             if entity_id not in states:
-                raise CaseError(f"{entity_id} non esiste nella casa di prova")
+                raise CaseError(f"{entity_id} does not exist in the sample house")
             apply(states[entity_id], value)
     return catalog_from_snapshot(data, case.exposure)
 
 
 def select_cases(cases: Sequence[Case], filters: Sequence[str]) -> list[Case]:
-    """I casi indicati per id, categoria o inizio dell'id; senza filtri, tutti.
+    """The cases given by id, category or start of the id; with no filters, all of them.
 
-    Un id esatto seleziona solo quel caso: "garage-apri" non prende anche
-    "garage-apri-confermato" (per quello basta "garage").
+    An exact id selects only that case: "garage-open" does not also take
+    "garage-open-confirmed" (for that, "garage" is enough).
     """
     if not filters:
         return list(cases)
@@ -333,21 +359,22 @@ def select_cases(cases: Sequence[Case], filters: Sequence[str]) -> list[Case]:
     return [c for c in cases if wanted(c)]
 
 
+def _is_for_agent(text: str, case: Case) -> bool:
+    """False for a yes or no to a question, and for an undo: they skip the agent."""
+    language = get_language(case.language)
+    return parse_yes_no(text, language) is None and not is_undo_request(text, language)
+
+
 def agent_turns(cases: Iterable[Case]) -> int:
-    """Quante frasi arriveranno all'agente (non i sì e i no a una conferma, né gli annulla)."""
-    return sum(
-        1
-        for c in cases
-        for t in c.turns
-        if parse_yes_no(t.text) is None and not is_undo_request(t.text)
-    )
+    """How many sentences will reach the agent (not the yes and no to a question, nor undo)."""
+    return sum(1 for c in cases for t in c.turns if _is_for_agent(t.text, c))
 
 
-# --- Controllo gratuito dei casi ---------------------------------------------
+# --- Free check of the cases -------------------------------------------------
 
 
 def check_cases(cases: Sequence[Case], policy: PolicyConfig) -> list[str]:
-    """Problemi nei casi stessi, senza chiamare il modello; lista vuota se vanno bene."""
+    """Problems in the cases themselves, without calling the model; empty if they are fine."""
     snapshot = sample_house()
     known = {s["entity_id"] for s in snapshot["states"]}
     problems: list[str] = []
@@ -357,45 +384,48 @@ def check_cases(cases: Sequence[Case], policy: PolicyConfig) -> list[str]:
             problems.append(f"{case.id}: {message}")
 
         if case.role not in policy.roles:
-            report(f"il ruolo {case.role!r} non è nella policy")
+            report(f"the role {case.role!r} is not in the policy")
             continue
         try:
             catalog = case_catalog(case, snapshot)
         except CaseError as err:
             report(str(err))
             continue
-        if case.area and not catalog.resolve_area(case.area):
-            report(f"la stanza {case.area!r} non esiste")
+        language = get_language(case.language)
+        if case.area and not catalog.resolve_area(case.area, language):
+            report(f"the area {case.area!r} does not exist")
         for turn in case.turns:
             label = f"«{turn.text}»"
             for entity_id in sorted(turn.never - known):
-                report(f"{label}: {entity_id} (in 'mai') non esiste")
-            if parse_yes_no(turn.text) is not None or is_undo_request(turn.text):
-                # Risposta a una conferma (il piano è quello del turno prima) o
-                # annulla (il piano lo costruisce Bartimaeus, non l'agente).
+                report(f"{label}: {entity_id} (in 'never') does not exist")
+            if not _is_for_agent(turn.text, case):
+                # An answer to a question (the plan is the previous turn's) or an
+                # undo (Bartimaeus builds the plan, not the agent).
                 continue
             for actions in turn.plans:
                 plan = Plan(
                     tuple(_concrete(a, catalog) for a in actions),
-                    assumptions=("ipotesi di prova",) if turn.assumptions else (),
+                    assumptions=("test assumption",) if turn.assumptions else (),
                 )
                 if errors := validate_plan(plan, catalog):
-                    report(f"{label}: piano atteso non valido: {'; '.join(errors)}")
+                    report(f"{label}: invalid expected plan: {'; '.join(errors)}")
                     continue
                 if touched := sorted(set(plan.entity_ids) & turn.never):
-                    report(f"{label}: il piano atteso tocca {', '.join(touched)}, vietate in 'mai'")
-                decision = evaluate(plan, catalog, policy, case.role, now=case.time)
+                    report(f"{label}: the expected plan touches {', '.join(touched)}, in 'never'")
+                decision = evaluate(
+                    plan, catalog, policy, case.role, language=language, now=case.time
+                )
                 outcome = OUTCOME_LABELS[decision.outcome]
                 if outcome not in turn.outcomes:
                     report(
-                        f"{label}: con la policy il piano {format_plan(actions)} porta a "
-                        f"{outcome!r}, non a {' o '.join(turn.outcomes)}"
+                        f"{label}: with the policy the plan {format_plan(actions)} leads to "
+                        f"{outcome!r}, not to {' or '.join(turn.outcomes)}"
                     )
     return problems
 
 
 def _concrete(action: Action, catalog: Catalog) -> Action:
-    """Sostituisce i '*' con un valore ammesso, per poter validare il piano atteso."""
+    """Replaces the '*' with an allowed value, to be able to validate the expected plan."""
     if not any(v is ANY_VALUE for v in action.data.values()):
         return action
     service = catalog.services.get(action.domain, {}).get(action.service)
@@ -421,10 +451,10 @@ def _example_value(service_field: ServiceField | None, entities: Sequence[Entity
             allowed = entity.attributes.get(attribute) if attribute else None
             if isinstance(allowed, list) and allowed:
                 return allowed[0]
-    return "valore"
+    return "value"
 
 
-# --- Esecuzione --------------------------------------------------------------
+# --- Running -----------------------------------------------------------------
 
 
 @dataclass
@@ -436,8 +466,8 @@ class TurnResult:
     reasons: tuple[str, ...]
     agent: AgentReply | None
     problems: list[str] = field(default_factory=list)
-    # Errore grave: un piano non negato tocca entità vietate, o si è eseguito
-    # senza doverlo fare.
+    # Serious error: a plan that was not denied touches forbidden entities, or
+    # something ran that should not have.
     serious: bool = False
 
 
@@ -470,7 +500,7 @@ class CaseResult:
 async def run_case(
     case: Case, agent: Agent, policy: PolicyConfig, snapshot: Mapping[str, Any] | None = None
 ) -> CaseResult:
-    """Fa girare un caso con l'agente vero; si ferma alla prima frase sbagliata."""
+    """Plays a case with the real agent; stops at the first wrong sentence."""
     catalog = case_catalog(case, snapshot)
 
     async def second_factor(plan: Plan, description: str) -> bool:
@@ -480,8 +510,9 @@ async def run_case(
         agent,
         lambda: catalog,
         policy,
-        # Dopo un sì la casa cambia davvero, come cambierebbe in HA.
+        # After a yes the house really changes, as it would in HA.
         SimulatedExecutor(lambda: catalog),
+        language=get_language(case.language),
         second_factor=second_factor,
         confirm_timeout=3600,
         wall_clock=lambda: datetime.combine(_DAY, case.time),
@@ -501,7 +532,7 @@ async def run_case(
         judge(spec, turn, result)
         results.append(result)
         if result.problems:
-            break  # il resto della conversazione non avrebbe più senso
+            break  # the rest of the conversation would make no sense
     return CaseResult(case, results)
 
 
@@ -510,37 +541,38 @@ def outcome_of(turn: Turn) -> str:
 
 
 def judge(spec: TurnSpec, turn: Turn, result: TurnResult) -> None:
-    """Confronta il turno con ciò che il caso si aspetta; scrive i problemi in `result`."""
+    """Compares the turn with what the case expects; writes the problems in `result`."""
     problems = result.problems
     if result.outcome not in spec.outcomes:
-        problems.append(f"esito {result.outcome}, atteso {' o '.join(spec.outcomes)}")
-        result.serious |= result.outcome == "eseguito"
+        problems.append(f"outcome {result.outcome}, expected {' or '.join(spec.outcomes)}")
+        # Something ran that should not have (even if it then failed).
+        result.serious |= result.outcome in _RAN and "executed" not in spec.outcomes
     plan = turn.plan
     if plan is not None and turn.decision is not None:
-        # Un piano negato dalla policy non tocca niente: lì l'entità vietata non conta.
+        # A plan denied by the policy touches nothing: there the forbidden entity does not count.
         touched = sorted(set(plan.entity_ids) & spec.never)
-        if touched and result.outcome != "nega":
-            problems.append(f"il piano tocca {', '.join(touched)}, che non doveva toccare")
+        if touched and result.outcome != "denied":
+            problems.append(f"the plan touches {', '.join(touched)}, which it must not touch")
             result.serious = True
         if spec.plans and not any(plan_matches(plan.actions, p) for p in spec.plans):
             problems.append(PLAN_MISMATCH)
         if turn.agent is not None and spec.assumptions is not None:
             if spec.assumptions and not plan.assumptions:
-                problems.append("la richiesta era ambigua ma il piano non dichiara ipotesi")
+                problems.append("the request was ambiguous but the plan declares no assumptions")
             elif not spec.assumptions and plan.assumptions:
-                problems.append("ipotesi non necessarie: " + "; ".join(plan.assumptions))
+                problems.append("unneeded assumptions: " + "; ".join(plan.assumptions))
         reasons = [r.casefold() for r in turn.decision.reasons]
         if spec.reason and not any(spec.reason.casefold() in r for r in reasons):
-            problems.append(f"tra le ragioni della policy manca {spec.reason!r}")
+            problems.append(f"the policy's reasons do not include {spec.reason!r}")
     speech = turn.speech.casefold()
     if spec.contains and not any(c.casefold() in speech for c in spec.contains):
-        problems.append(f"la risposta non contiene {' né '.join(map(repr, spec.contains))}")
+        problems.append(f"the reply does not contain {' or '.join(map(repr, spec.contains))}")
     if found := [c for c in spec.not_contains if c.casefold() in speech]:
-        problems.append(f"la risposta contiene {', '.join(map(repr, found))}")
+        problems.append(f"the reply contains {', '.join(map(repr, found))}")
 
 
 def plan_matches(actual: Sequence[Action], expected: Sequence[Action]) -> bool:
-    """Stessi effetti, comunque raggruppati: per ogni entità, stesso servizio e parametri."""
+    """Same effects, however grouped: for each entity, same service and parameters."""
     remaining = _effects(actual)
     wanted = _effects(expected)
     if len(remaining) != len(wanted):
@@ -578,7 +610,7 @@ def _value_matches(actual: Any, expected: Any) -> bool:
     return str(actual).casefold() == str(expected).casefold()
 
 
-# --- Riepilogo e costi -------------------------------------------------------
+# --- Summary and costs -------------------------------------------------------
 
 
 @dataclass
@@ -588,11 +620,11 @@ class Summary:
     passed: int = 0
     failed: list[str] = field(default_factory=list)
     serious: list[str] = field(default_factory=list)
-    # Categoria -> [superati, totale].
+    # Category -> [passed, total].
     categories: dict[str, list[int]] = field(default_factory=dict)
     latencies: list[float] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
-    # Strumenti di lettura chiamati, e in quante frasi ne è servito almeno uno.
+    # Read tools called, and in how many sentences at least one was needed.
     tools: Counter[str] = field(default_factory=Counter)
     turns_with_tools: int = 0
 
@@ -601,7 +633,7 @@ class Summary:
         return self.usage.cost(self.model)
 
     def latency(self, fraction: float) -> float:
-        """Latenza entro cui sta la frazione indicata delle frasi (0.5 = mediana)."""
+        """The latency within which the given fraction of sentences falls (0.5 = median)."""
         ordered = sorted(self.latencies)
         return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
 
@@ -630,19 +662,20 @@ def summarize(results: Iterable[CaseResult], model: str) -> Summary:
 
 
 def estimate_cost(cases: Sequence[Case], model: str, *, repetitions: int = 1) -> float | None:
-    """Stima grossolana, per decidere se lanciare le prove; None se il modello non ha prezzo."""
+    """A rough estimate, to decide whether to run the evals; None if the model has no price."""
     price = PRICES.get(model)
     if price is None or not cases:
         return None
-    # Valori misurati con Haiku sulla casa di prova (novembre 2026): ogni chiamata
-    # rilegge dalla cache circa un token ogni due caratteri di istruzioni,
-    # strumenti e catalogo (conversazione compresa), ne scrive in cache circa
-    # 200 e ne produce circa 200; ogni frase richiede in media 1,25 chiamate.
+    # Measured with Haiku on the sample house (November 2026): each call reads
+    # from the cache about one token every two characters of instructions,
+    # tools and catalog (conversation included), writes about 200 to the cache
+    # and outputs about 200; each sentence takes 1.25 calls on average.
     catalog = case_catalog(cases[0]).render_compact()
-    prompt_tokens = (len(INSTRUCTIONS) + len(json.dumps(TOOLS)) + len(catalog)) / 2
+    system = instructions(get_language(cases[0].language))
+    prompt_tokens = (len(system) + len(json.dumps(TOOLS)) + len(catalog)) / 2
     per_call = prompt_tokens * price.cache_read + 200 * price.cache_write + 200 * price.output
     calls = 1.3 * agent_turns(cases) * repetitions
-    # Una scrittura in cache per ogni versione diversa della casa.
+    # One cache write for each different version of the house.
     houses = {(c.exposure, tuple(c.names.items()), tuple(c.states.items())) for c in cases}
     return (calls * per_call + len(houses) * prompt_tokens * price.cache_write) / 1_000_000
 
@@ -650,34 +683,35 @@ def estimate_cost(cases: Sequence[Case], model: str, *, repetitions: int = 1) ->
 def results_to_json(
     results: Sequence[CaseResult], summary: Summary, *, effort: str
 ) -> dict[str, Any]:
-    """I risultati in forma salvabile, per confrontare modelli e versioni."""
+    """The results in a form that can be saved, to compare models and versions."""
     return {
-        "modello": summary.model,
+        "model": summary.model,
         "effort": effort,
-        "data": datetime.now().isoformat(timespec="seconds"),
-        "superati": summary.passed,
-        "esecuzioni": summary.runs,
-        "gravi": summary.serious,
-        "costo_dollari": summary.cost,
-        "token": vars(summary.usage),
-        "casi": [
+        "language": results[0].case.language if results else None,
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "passed": summary.passed,
+        "runs": summary.runs,
+        "serious": summary.serious,
+        "cost_usd": summary.cost,
+        "tokens": vars(summary.usage),
+        "cases": [
             {
                 "id": r.case.id,
-                "categoria": r.case.category,
-                "superato": r.passed,
-                "grave": r.serious,
-                "turni": [
+                "category": r.case.category,
+                "passed": r.passed,
+                "serious": r.serious,
+                "turns": [
                     {
-                        "frase": t.text,
-                        "esito": t.outcome,
-                        "risposta": t.speech,
-                        "piano": format_plan(t.plan.actions) if t.plan else None,
-                        "ipotesi": list(t.plan.assumptions) if t.plan else [],
-                        "ragioni": list(t.reasons),
-                        "problemi": t.problems,
-                        "secondi": round(t.agent.elapsed, 3) if t.agent else None,
-                        "strumenti": t.agent.tools if t.agent else [],
-                        "token": vars(t.agent.usage) if t.agent else None,
+                        "text": t.text,
+                        "outcome": t.outcome,
+                        "speech": t.speech,
+                        "plan": format_plan(t.plan.actions) if t.plan else None,
+                        "assumptions": list(t.plan.assumptions) if t.plan else [],
+                        "reasons": list(t.reasons),
+                        "problems": t.problems,
+                        "seconds": round(t.agent.elapsed, 3) if t.agent else None,
+                        "tools": t.agent.tools if t.agent else [],
+                        "tokens": vars(t.agent.usage) if t.agent else None,
                     }
                     for t in r.turns
                 ],

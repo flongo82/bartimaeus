@@ -1,4 +1,4 @@
-"""Configurazione letta dalle variabili d'ambiente (e dal file .env)."""
+"""Settings read from the environment variables (and from the .env file)."""
 
 from __future__ import annotations
 
@@ -12,13 +12,14 @@ from urllib.parse import urlsplit, urlunsplit
 from dotenv import dotenv_values, find_dotenv, load_dotenv
 
 from bartimaeus.agent import DEFAULT_MODEL, EFFORTS
+from bartimaeus.languages import UnsupportedLanguage, get_language
 
 Exposure = Literal["assist", "all"]
 EXPOSURES: tuple[Exposure, ...] = ("assist", "all")
 
 
 class ConfigError(Exception):
-    """Configurazione mancante o non valida."""
+    """Missing or invalid settings."""
 
 
 @dataclass(frozen=True)
@@ -29,31 +30,31 @@ class Settings:
     model: str = DEFAULT_MODEL
     effort: str = "low"
     policy_path: Path | None = None
-    # Registro delle frasi (JSONL); None se disattivato.
+    # Audit log of the sentences (JSONL); None if turned off.
     audit_path: Path | None = None
+    # The language Bartimaeus speaks; None to use the house's.
+    language: str | None = None
 
     @property
     def ha_websocket_url(self) -> str:
         return websocket_url(self.require_ha()[0])
 
     def require_ha(self) -> tuple[str, str]:
-        """URL e token di Home Assistant, o un errore che spiega cosa manca."""
+        """Home Assistant's URL and token, or an error that explains what is missing."""
         missing = [n for n, v in (("HA_URL", self.ha_url), ("HA_TOKEN", self.ha_token)) if not v]
         if missing:
             raise ConfigError(
-                f"Mancano {', '.join(missing)}: copia .env.example in .env e compilalo "
-                "(oppure usa --casa-di-prova)."
+                f"{', '.join(missing)} missing: copy .env.example to .env and fill it in "
+                "(or use --sample-house)."
             )
         return cast(str, self.ha_url), cast(str, self.ha_token)
 
 
 def websocket_url(ha_url: str) -> str:
-    """Ricava l'indirizzo dell'API WebSocket da quello di Home Assistant."""
+    """The WebSocket API address, from Home Assistant's."""
     parts = urlsplit(ha_url)
     if parts.scheme not in ("http", "https", "ws", "wss") or not parts.netloc:
-        raise ConfigError(
-            f"HA_URL non valido: {ha_url!r} (esempio: http://homeassistant.local:8123)"
-        )
+        raise ConfigError(f"Invalid HA_URL: {ha_url!r} (example: http://homeassistant.local:8123)")
     scheme = {"http": "ws", "https": "wss"}.get(parts.scheme, parts.scheme)
     path = parts.path.rstrip("/")
     if not path.endswith("/api/websocket"):
@@ -62,31 +63,31 @@ def websocket_url(ha_url: str) -> str:
 
 
 def _house_file(name: str) -> Path:
-    """Il file indicato da BARTIMAEUS_ENV, se esiste e dice da solo quale casa usare."""
+    """The file BARTIMAEUS_ENV points to, if it exists and says by itself which house to use."""
     path = Path(name).expanduser()
     if not path.is_file():
-        raise ConfigError(f"BARTIMAEUS_ENV indica {name!r}, ma quel file non c'è")
+        raise ConfigError(f"BARTIMAEUS_ENV points to {name!r}, but that file does not exist")
     values = dotenv_values(path)
     missing = [k for k in ("HA_URL", "HA_TOKEN") if not (values.get(k) or "").strip()]
     if missing:
-        # Con uno solo dei due, l'altro verrebbe da .env: l'indirizzo di una
-        # casa col token dell'altra.
+        # With only one of the two, the other would come from .env: one house's
+        # address with the other's token.
         raise ConfigError(
-            f"In {name} mancano {', '.join(missing)}: servono sia HA_URL sia HA_TOKEN, "
-            "così indirizzo e token sono della stessa casa"
+            f"{', '.join(missing)} missing in {name}: it needs both HA_URL and HA_TOKEN, "
+            "so that address and token belong to the same house"
         )
     return path
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Legge la configurazione; senza `env` usa l'ambiente più il file .env.
+    """Read the settings; without `env`, from the environment plus the .env file.
 
-    Se BARTIMAEUS_ENV indica un altro file (per esempio .env.ha-prova), quello
-    si legge prima di .env e vince su di esso: serve a parlare con un'altra
-    casa, come l'HA di prova, senza toccare .env.
+    If BARTIMAEUS_ENV points to another file (for example .env.sandbox), that
+    one is read before .env and wins over it: it is for talking to another
+    house, like the sandbox HA, without touching .env.
     """
     if env is None:
-        # Le variabili già presenti nell'ambiente hanno la precedenza sui file.
+        # Variables already in the environment take precedence over the files.
         extra = os.environ.get("BARTIMAEUS_ENV", "").strip()
         if extra:
             load_dotenv(_house_file(extra))
@@ -100,15 +101,19 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     exposure = env.get("BARTIMAEUS_EXPOSURE", "assist").strip().lower()
     if exposure not in EXPOSURES:
         raise ConfigError(
-            f"BARTIMAEUS_EXPOSURE deve essere uno tra {', '.join(EXPOSURES)}, non {exposure!r}"
+            f"BARTIMAEUS_EXPOSURE must be one of {', '.join(EXPOSURES)}, not {exposure!r}"
         )
     effort = env.get("BARTIMAEUS_EFFORT", "low").strip().lower()
     if effort not in EFFORTS:
-        raise ConfigError(
-            f"BARTIMAEUS_EFFORT deve essere uno tra {', '.join(EFFORTS)}, non {effort!r}"
-        )
+        raise ConfigError(f"BARTIMAEUS_EFFORT must be one of {', '.join(EFFORTS)}, not {effort!r}")
     policy = env.get("BARTIMAEUS_POLICY", "").strip()
-    audit = env.get("BARTIMAEUS_REGISTRO", "").strip()
+    language = env.get("BARTIMAEUS_LANGUAGE", "").strip() or None
+    if language is not None:
+        try:
+            get_language(language)
+        except UnsupportedLanguage as err:
+            raise ConfigError(f"BARTIMAEUS_LANGUAGE: {err}") from None
+    audit = env.get("BARTIMAEUS_AUDIT_LOG", "").strip()
     if audit.lower() in ("no", "off"):
         audit_path = None
     elif audit:
@@ -118,7 +123,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         audit_path = (
             (Path(state) if state else Path.home() / ".local" / "state")
             / "bartimaeus"
-            / "registro.jsonl"
+            / "audit.jsonl"
         )
     return Settings(
         ha_url=url,
@@ -128,4 +133,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         effort=effort,
         policy_path=Path(policy) if policy else None,
         audit_path=audit_path,
+        language=language,
     )

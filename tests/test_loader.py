@@ -22,7 +22,7 @@ async def test_load_catalog_with_assist_exposure(
     catalog = await load_catalog(client, "assist")
 
     assert set(catalog.entities) == ASSIST_ENTITIES
-    # Dettagli (alias, device_class) chiesti solo per le entità visibili.
+    # Details (aliases, device_class) requested only for the visible entities.
     [request] = fake_ha.commands("config/entity_registry/get_entries")
     assert set(request["entity_ids"]) == ASSIST_ENTITIES
 
@@ -37,7 +37,7 @@ async def test_assist_exposure_needs_an_admin(client: HAClient, fake_ha: FakeHom
 
 
 class Changes:
-    """Raccoglie le notifiche di CatalogManager."""
+    """Collects CatalogManager's notifications."""
 
     def __init__(self) -> None:
         self.queue: asyncio.Queue[tuple[Catalog, Catalog]] = asyncio.Queue()
@@ -90,9 +90,9 @@ async def test_manager_tracks_state_changes(
 
 
 async def test_manager_discovers_new_devices(
-    manager: CatalogManager, changes: Changes, fake_ha: FakeHomeAssistant, casa: dict[str, Any]
+    manager: CatalogManager, changes: Changes, fake_ha: FakeHomeAssistant, house: dict[str, Any]
 ) -> None:
-    casa["entity_registry"].append(
+    house["entity_registry"].append(
         {
             "entity_id": "light.bagno",
             "device_id": None,
@@ -102,13 +102,13 @@ async def test_manager_discovers_new_devices(
             "entity_category": None,
         }
     )
-    casa["states"].append(
+    house["states"].append(
         {"entity_id": "light.bagno", "state": "off", "attributes": {"friendly_name": "Luce bagno"}}
     )
-    casa["exposed"]["light.bagno"] = {"conversation": True}
+    house["exposed"]["light.bagno"] = {"conversation": True}
     loads_before = len(fake_ha.commands("get_states"))
 
-    # Una raffica di eventi produce un solo ricaricamento.
+    # A burst of events causes a single reload.
     for _ in range(3):
         await fake_ha.send_event(
             "entity_registry_updated", {"action": "create", "entity_id": "light.bagno"}
@@ -127,7 +127,7 @@ async def test_manager_reloads_for_new_entities_without_registry_entry(
     await fake_ha.send_event(
         "state_changed",
         {
-            "entity_id": "input_boolean.nuovo",
+            "entity_id": "input_boolean.new",
             "old_state": None,
             "new_state": {"state": "off", "attributes": {}},
         },

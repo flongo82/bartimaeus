@@ -1,3 +1,10 @@
+"""The command line, against the sample house or a fake Home Assistant.
+
+No test reads the .env file or writes the real audit log: the settings are
+built by hand (with `audit_path` in tmp_path, or None), and the one test that
+goes through `main` runs from an empty directory.
+"""
+
 import argparse
 from collections.abc import Iterable
 from dataclasses import replace
@@ -9,10 +16,13 @@ import pytest
 
 from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
+from bartimaeus.languages import UnsupportedLanguage
 from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
 from tests.test_dialog_fast_lane import CLOSE_KITCHEN_SHUTTER
+
+RECOGNIZE = "conversation/agent/homeassistant/debug"
 
 
 def settings_for(fake: FakeHomeAssistant) -> Settings:
@@ -36,91 +46,92 @@ def scripted(lines: Iterable[str]) -> cli.ReadLine:
 def test_main_reports_missing_configuration(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.chdir(tmp_path)  # nessun .env da trovare
-    monkeypatch.delenv("HA_URL", raising=False)
-    monkeypatch.delenv("HA_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)  # no .env to find
+    for name in ("HA_URL", "HA_TOKEN", "BARTIMAEUS_ENV", "BARTIMAEUS_LANGUAGE"):
+        monkeypatch.delenv(name, raising=False)
 
-    assert cli.main(["catalogo"]) == 1
+    assert cli.main(["catalog"]) == 1
     err = capsys.readouterr().err
     assert "HA_URL" in err
-    assert "--casa-di-prova" in err
+    assert "--sample-house" in err
 
 
-async def test_catalogo_from_home_assistant(
+async def test_catalog_from_home_assistant(
     fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    args = argparse.Namespace(casa_di_prova=False)
-    assert await cli._catalogo(settings_for(fake_ha), args) == 0
+    args = argparse.Namespace(sample_house=False)
+    assert await cli._catalog(settings_for(fake_ha), args) == 0
 
     out = capsys.readouterr().out
     host = urlsplit(fake_ha.base_url).netloc
     assert out.startswith(
-        f"Home Assistant 2026.11.0 ({host}): 13 entità (esposte ad Assist), 7 stanze, 2 piani"
+        f"Home Assistant 2026.11.0 ({host}): 13 entities (exposed to Assist), 7 rooms, 2 floors"
     )
-    assert "## Soggiorno (alias: salotto)" in out
+    assert "## Soggiorno (aliases: salotto)" in out
 
 
-async def test_catalogo_from_sample_house(capsys: pytest.CaptureFixture[str]) -> None:
-    assert await cli._catalogo(Settings(), argparse.Namespace(casa_di_prova=True)) == 0
-    assert capsys.readouterr().out.startswith("Casa di prova: 13 entità")
+async def test_catalog_from_sample_house(capsys: pytest.CaptureFixture[str]) -> None:
+    assert await cli._catalog(Settings(), argparse.Namespace(sample_house=True)) == 0
+    assert capsys.readouterr().out.startswith("Sample house: 13 entities")
 
 
-async def test_cerca_prints_matches_with_state(
+async def test_search_prints_matches_with_state(
     fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    args = argparse.Namespace(casa_di_prova=False, testo="tapparelle", area="salotto", dominio=None)
-    assert await cli._cerca(settings_for(fake_ha), args) == 0
+    args = argparse.Namespace(sample_house=False, text="tapparelle", area="salotto", domain=None)
+    assert await cli._search(settings_for(fake_ha), args) == 0
 
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1
     assert lines[0].startswith("- cover.tapparella_soggiorno | Tapparella soggiorno")
-    assert lines[0].endswith("| stanza: Soggiorno | stato: open")
+    assert lines[0].endswith("| room: Soggiorno | state: open")
 
 
-async def test_cerca_unknown_area(capsys: pytest.CaptureFixture[str]) -> None:
-    args = argparse.Namespace(casa_di_prova=True, testo="luci", area="cantina", dominio=None)
-    assert await cli._cerca(Settings(), args) == 1
-    assert "cantina" in capsys.readouterr().out
+async def test_search_unknown_area(capsys: pytest.CaptureFixture[str]) -> None:
+    args = argparse.Namespace(sample_house=True, text="luci", area="cantina", domain=None)
+    assert await cli._search(Settings(), args) == 1
+    assert "No room or floor matches 'cantina'." in capsys.readouterr().out
 
 
-async def test_verifica_on_the_test_house(capsys: pytest.CaptureFixture[str]) -> None:
-    # 1: c'è un problema di sicurezza (la presa della caldaia è verde).
-    assert await cli._verifica(Settings(), argparse.Namespace(casa_di_prova=True)) == 1
+async def test_verify_on_the_sample_house(capsys: pytest.CaptureFixture[str]) -> None:
+    # 1: there is a safety problem (the boiler plug is green).
+    assert await cli._verify(Settings(), argparse.Namespace(sample_house=True)) == 1
 
     out = capsys.readouterr().out
-    assert out.startswith("Casa di prova: 13 entità visibili in 7 stanze.\n")
-    assert "Per la policy (predefinita): 4 verdi, 6 gialle, 3 rosse." in out
-    assert '"switch.presa_caldaia" = "giallo"' in out
-    assert "«Tapparella soggiorno» (cover.tapparella_soggiorno): solo come" in out
+    assert out.startswith("Sample house: 13 visible entities in 7 rooms, names in Italian.\n")
+    assert "For the policy (default): 4 green, 6 yellow, 3 red." in out
+    assert '"switch.presa_caldaia" = "yellow"' in out
+    assert '"Tapparella soggiorno" (cover.tapparella_soggiorno): only as' in out
 
 
-async def test_verifica_on_home_assistant(
+async def test_verify_on_home_assistant(
     fake_ha: FakeHomeAssistant, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     policy = tmp_path / "policy.toml"
-    policy.write_text(
-        default_policy_text().replace(
-            '# "switch.presa_caldaia" = "rosso"', '"switch.presa_caldaia" = "rosso"'
-        )
-    )
+    default = default_policy_text()
+    example = '# "switch.boiler_plug" = "red"'
+    assert example in default
+    policy.write_text(default.replace(example, '"switch.presa_caldaia" = "red"'))
     settings = replace(settings_for(fake_ha), policy_path=policy)
 
-    assert await cli._verifica(settings, argparse.Namespace(casa_di_prova=False)) == 0
+    assert await cli._verify(settings, argparse.Namespace(sample_house=False)) == 0
 
     out = capsys.readouterr().out
-    assert f"Per la policy ({policy})" in out
-    assert "Sicurezza" not in out
-    assert "Corsia veloce (1)" in out
+    # The language comes from Home Assistant's settings.
+    assert "names in Italian" in out
+    assert f"For the policy ({policy})" in out
+    assert "Safety" not in out
+    assert "Fast lane (1)" in out
 
 
 def chat_args(**overrides: object) -> argparse.Namespace:
     values = {
-        "casa_di_prova": True,
-        "ruolo": "adulto",
-        "stanza": None,
-        "dettagli": True,
-        "attesa_conferma": 120.0,
-        "senza_corsia_veloce": False,
+        "sample_house": True,
+        "role": "adult",
+        "area": None,
+        "details": True,
+        "confirm_timeout": 120.0,
+        "no_fast_lane": False,
     }
     return argparse.Namespace(**(values | overrides))
 
@@ -133,21 +144,21 @@ async def test_chat_confirms_before_acting(capsys: pytest.CaptureFixture[str]) -
         "cover.tapparella_cameretta",
     ]
     claude = FakeClaude(response(propose(action("cover", "close_cover", shutters))))
-    read = scripted(["abbassa tutte le tapparelle", "sì", "/esci"])
+    read = scripted(["abbassa tutte le tapparelle", "sì", "/quit"])
 
     assert await cli._chat(Settings(), chat_args(), client=claude, read_line=read) == 0
 
     out = capsys.readouterr().out
-    assert "modalità prova" in out
+    assert "dry run" in out
     assert (
         "bartimaeus> Chiudo Tapparella soggiorno, Tapparella cucina, Tapparella camera "
         "e Tapparella cameretta. Confermi?"
     ) in out
-    assert "policy: conferma, rischio giallo" in out
+    assert "policy: confirm, risk yellow" in out
     assert "bartimaeus> Fatto: ho chiuso Tapparella soggiorno" in out
-    assert "1 chiamata;" in out
-    assert "; costo $" in out
-    assert "esecuzione: solo prova, nessuna azione reale" in out
+    assert "1 call;" in out
+    assert "; cost $" in out
+    assert "execution: dry run only, no real action" in out
 
 
 async def test_chat_second_factor_is_simulated_on_the_terminal(
@@ -158,10 +169,10 @@ async def test_chat_second_factor_is_simulated_on_the_terminal(
     )
     read = scripted(["apri il garage", "sì", "n"])
 
-    await cli._chat(Settings(), chat_args(dettagli=False), client=claude, read_line=read)
+    await cli._chat(Settings(), chat_args(details=False), client=claude, read_line=read)
 
     out = capsys.readouterr().out
-    assert "[secondo fattore simulato]" in out
+    assert "[simulated second factor]" in out
     assert "bartimaeus> Il secondo fattore non è stato confermato, quindi non lo faccio." in out
 
 
@@ -170,17 +181,17 @@ async def test_chat_as_guest_and_new_conversation(capsys: pytest.CaptureFixture[
         response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"]))),
         response(text("Ciao!")),
     )
-    read = scripted(["chiudi la tapparella", "/nuova", "ciao"])
+    read = scripted(["chiudi la tapparella", "/new", "ciao"])
 
     await cli._chat(
-        Settings(), chat_args(ruolo="ospite", dettagli=False), client=claude, read_line=read
+        Settings(), chat_args(role="guest", details=False), client=claude, read_line=read
     )
 
     out = capsys.readouterr().out
-    assert "ruolo ospite" in out
-    assert "bartimaeus> Non posso farlo: il ruolo 'ospite'" in out
-    assert "(nuova conversazione)" in out
-    # La nuova conversazione riparte da zero.
+    assert "role guest" in out
+    assert "bartimaeus> Non posso farlo: il ruolo 'guest'" in out
+    assert "(new conversation)" in out
+    # The new conversation starts from scratch.
     assert len(claude.requests[1]["messages"]) == 1
 
 
@@ -189,7 +200,7 @@ async def test_chat_confirmation_wait_is_configurable(capsys: pytest.CaptureFixt
     read = scripted(["accendi la luce della cucina", "sì"])
 
     await cli._chat(
-        Settings(), chat_args(dettagli=False, attesa_conferma=0), client=claude, read_line=read
+        Settings(), chat_args(details=False, confirm_timeout=0), client=claude, read_line=read
     )
 
     assert "bartimaeus> La richiesta è scaduta" in capsys.readouterr().out
@@ -204,19 +215,99 @@ async def test_chat_on_sample_house_applies_confirmed_actions(
     )
     read = scripted(["chiudi la tapparella della cucina", "sì", "com'è la tapparella?"])
 
-    await cli._chat(Settings(), chat_args(dettagli=False), client=claude, read_line=read)
+    await cli._chat(Settings(), chat_args(details=False), client=claude, read_line=read)
 
     later = claude.requests[1]["messages"][-1]["content"]
-    states = next(b["text"] for b in later if b.get("text", "").startswith("(Stato"))
-    assert "- cover.tapparella_cucina: closed (posizione 0%)" in states
-    assert "(prova: nessuna azione eseguita davvero)" in capsys.readouterr().out
+    states = next(b["text"] for b in later if b.get("text", "").startswith("(Current state"))
+    assert "- cover.tapparella_cucina: closed (position 0%)" in states
+    assert "(dry run: no action really ran)" in capsys.readouterr().out
 
 
-# --- Esecuzione vera e registro ------------------------------------------------
+# --- The language ----------------------------------------------------------------
+
+
+async def test_chat_speaks_the_language_of_the_sample_house(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["chiudi la tapparella della cucina", "/quit"])
+
+    await cli._chat(Settings(), chat_args(details=False), client=claude, read_line=read)
+
+    out = capsys.readouterr().out
+    assert "language Italian" in out
+    assert "bartimaeus> Chiudo Tapparella cucina. Confermi?" in out
+    assert "in Italian" in claude.requests[0]["system"][0]["text"]
+
+
+async def test_chat_speaks_the_language_of_the_settings(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["close the kitchen blind", "yes", "/quit"])
+
+    await cli._chat(
+        Settings(language="en"), chat_args(details=False), client=claude, read_line=read
+    )
+
+    out = capsys.readouterr().out
+    assert "language English" in out
+    assert "bartimaeus> I'll close Tapparella cucina. Shall I go ahead?" in out
+    assert "bartimaeus> Done: I closed Tapparella cucina." in out
+    assert "in English" in claude.requests[0]["system"][0]["text"]
+
+
+async def test_chat_speaks_the_language_of_home_assistant(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.data["language"] = "en-GB"
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["close the kitchen blind", "no", "/quit"])
+
+    await cli._chat(
+        settings_for(fake_ha),
+        chat_args(sample_house=False, details=False),
+        client=claude,
+        read_line=read,
+    )
+
+    out = capsys.readouterr().out
+    assert "language English" in out
+    assert "bartimaeus> I'll close Tapparella cucina. Shall I go ahead?" in out
+    assert "bartimaeus> All right, I won't do anything." in out
+    # Home Assistant's recognizer is asked in the same language.
+    [recognize] = fake_ha.commands(RECOGNIZE)
+    assert recognize["language"] == "en"
+
+
+async def test_chat_house_language_not_spoken(fake_ha: FakeHomeAssistant) -> None:
+    fake_ha.data["language"] = "de"
+
+    with pytest.raises(UnsupportedLanguage, match="BARTIMAEUS_LANGUAGE"):
+        await cli._chat(
+            settings_for(fake_ha),
+            chat_args(sample_house=False),
+            client=FakeClaude(),
+            read_line=scripted([]),
+        )
+
+    # The language in the settings wins over the house's.
+    settings = replace(settings_for(fake_ha), language="it")
+    args = chat_args(sample_house=False)
+    assert await cli._chat(settings, args, client=FakeClaude(), read_line=scripted([])) == 0
+
+
+# --- Real execution and the audit log --------------------------------------------
 
 
 def closing_reaction(fake: FakeHomeAssistant) -> Any:
-    """Come HA: dopo close_cover la tapparella manda il suo nuovo stato."""
+    """Like HA: after close_cover the blind sends its new state."""
 
     async def react(message: dict[str, Any]) -> None:
         for entity_id in message["target"]["entity_id"]:
@@ -230,65 +321,67 @@ def closing_reaction(fake: FakeHomeAssistant) -> Any:
     return react
 
 
-async def test_chat_esegui_is_for_home_assistant_only() -> None:
-    with pytest.raises(ConfigError, match="--esegui"):
+async def test_chat_execute_is_for_home_assistant_only() -> None:
+    with pytest.raises(ConfigError, match="--execute"):
         await cli._chat(
-            Settings(), chat_args(esegui=True), client=FakeClaude(), read_line=scripted([])
+            Settings(), chat_args(execute=True), client=FakeClaude(), read_line=scripted([])
         )
 
 
-async def test_chat_esegui_asks_before_connecting_for_real(
+async def test_chat_execute_asks_before_connecting_for_real(
     fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
 ) -> None:
     read = scripted(["n"])
-    args = chat_args(casa_di_prova=False, esegui=True)
+    args = chat_args(sample_house=False, execute=True)
 
     assert await cli._chat(settings_for(fake_ha), args, client=FakeClaude(), read_line=read) == 1
 
     out = capsys.readouterr().out
-    assert "verranno eseguite davvero su Home Assistant 2026.11.0" in out
+    assert "will really run on Home Assistant 2026.11.0" in out
+    assert "Continue? (y/N) n" in out
+    assert "All right, I won't connect." in out
     assert fake_ha.commands("call_service") == []
 
 
-async def test_chat_esegui_runs_verifies_and_logs(
+async def test_chat_execute_runs_verifies_and_logs(
     fake_ha: FakeHomeAssistant, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_ha.on_service = closing_reaction(fake_ha)
-    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "registro.jsonl")
+    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "audit.jsonl")
     claude = FakeClaude(
         response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
     )
-    read = scripted(["s", "chiudi la tapparella della cucina", "sì", "/esci"])
+    read = scripted(["y", "chiudi la tapparella della cucina", "sì", "/quit"])
 
     await cli._chat(
-        settings, chat_args(casa_di_prova=False, esegui=True), client=claude, read_line=read
+        settings, chat_args(sample_house=False, execute=True), client=claude, read_line=read
     )
 
     out = capsys.readouterr().out
-    assert "le azioni confermate vengono eseguite davvero" in out
-    assert f"Registro: {tmp_path / 'registro.jsonl'}" in out
+    assert "confirmed actions really run" in out
+    assert f"Audit log: {tmp_path / 'audit.jsonl'}" in out
     assert "bartimaeus> Fatto: ho chiuso Tapparella cucina." in out
-    assert "cover.tapparella_cucina: open → closed (fatto)" in out
+    assert "cover.tapparella_cucina: open → closed (done)" in out
     [call] = fake_ha.commands("call_service")
     assert (call["domain"], call["service"]) == ("cover", "close_cover")
 
-    assert await cli._registro(settings, argparse.Namespace(ultime=1)) == 0
+    assert await cli._log(settings, argparse.Namespace(last=1)) == 0
     shown = capsys.readouterr().out
-    assert "[adulto] «sì» → eseguito" in shown
-    assert "piano: cover.close_cover → cover.tapparella_cucina" in shown
-    assert "cover.tapparella_cucina: open → closed (fatto)" in shown
-    assert "chiudi la tapparella" not in shown  # solo l'ultima frase
+    assert "[adult] «sì» → executed" in shown
+    assert "plan: cover.close_cover → cover.tapparella_cucina" in shown
+    assert "cover.tapparella_cucina: open → closed (done)" in shown
+    assert "chiudi la tapparella" not in shown  # only the last sentence
 
 
-async def test_registro_when_empty_or_disabled(
+async def test_log_when_empty_or_turned_off(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    args = argparse.Namespace(ultime=10)
-    await cli._registro(Settings(audit_path=tmp_path / "vuoto.jsonl"), args)
-    await cli._registro(Settings(audit_path=None), args)
+    args = argparse.Namespace(last=10)
+    await cli._log(Settings(audit_path=tmp_path / "empty.jsonl"), args)
+    await cli._log(Settings(audit_path=None), args)
     out = capsys.readouterr().out
-    assert "è vuoto" in out
-    assert "disattivato" in out
+    assert "is empty" in out
+    assert "turned off" in out
 
 
 async def test_chat_uses_the_fast_lane_of_home_assistant(
@@ -296,24 +389,26 @@ async def test_chat_uses_the_fast_lane_of_home_assistant(
 ) -> None:
     fake_ha.on_service = closing_reaction(fake_ha)
     fake_ha.recognitions["chiudi la tapparella della cucina"] = CLOSE_KITCHEN_SHUTTER
-    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "registro.jsonl")
-    claude = FakeClaude()  # se venisse chiamato, fallirebbe
-    read = scripted(["s", "chiudi la tapparella della cucina", "sì", "/esci"])
+    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "audit.jsonl")
+    claude = FakeClaude()  # it would fail if it were called
+    read = scripted(["y", "chiudi la tapparella della cucina", "sì", "/quit"])
 
     await cli._chat(
-        settings, chat_args(casa_di_prova=False, esegui=True), client=claude, read_line=read
+        settings, chat_args(sample_house=False, execute=True), client=claude, read_line=read
     )
 
     out = capsys.readouterr().out
-    assert "corsia veloce: usata (HassTurnOff, " in out
+    assert "fast lane: used (HassTurnOff, " in out
     assert "bartimaeus> Fatto: ho chiuso Tapparella cucina." in out
     assert claude.requests == []
+    [recognize] = fake_ha.commands(RECOGNIZE)
+    assert recognize["language"] == "it"
     [call] = fake_ha.commands("call_service")
     assert (call["domain"], call["service"]) == ("cover", "close_cover")
 
-    assert await cli._registro(settings, argparse.Namespace(ultime=2)) == 0
+    assert await cli._log(settings, argparse.Namespace(last=2)) == 0
     shown = capsys.readouterr().out
-    assert "corsia veloce: usata (HassTurnOff)" in shown
+    assert "fast lane: used (HassTurnOff)" in shown
 
 
 async def test_chat_without_the_fast_lane_asks_the_agent(
@@ -323,45 +418,41 @@ async def test_chat_without_the_fast_lane_asks_the_agent(
     claude = FakeClaude(
         response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
     )
-    read = scripted(["chiudi la tapparella della cucina", "/esci"])
+    read = scripted(["chiudi la tapparella della cucina", "/quit"])
 
     await cli._chat(
         settings_for(fake_ha),
-        chat_args(casa_di_prova=False, senza_corsia_veloce=True),
+        chat_args(sample_house=False, no_fast_lane=True),
         client=claude,
         read_line=read,
     )
 
     assert "Chiudo Tapparella cucina. Confermi?" in capsys.readouterr().out
     assert len(claude.requests) == 1
-    assert fake_ha.commands("conversation/agent/homeassistant/debug") == []
+    assert fake_ha.commands(RECOGNIZE) == []
 
 
-async def test_chat_esegui_refuses_red_actions_without_a_real_second_factor(
+async def test_chat_execute_refuses_red_actions_without_a_real_second_factor(
     fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
 ) -> None:
     claude = FakeClaude(
         response(propose(action("cover", "open_cover", ["cover.basculante_garage"])))
     )
-    read = scripted(["s", "apri il garage", "sì", "/esci"])
-    args = chat_args(casa_di_prova=False, esegui=True, dettagli=False)
+    read = scripted(["y", "apri il garage", "sì", "/quit"])
+    args = chat_args(sample_house=False, execute=True, details=False)
 
     await cli._chat(settings_for(fake_ha), args, client=claude, read_line=read)
 
     out = capsys.readouterr().out
-    assert "Le azioni rosse sono rifiutate" in out
-    assert "[secondo fattore simulato]" not in out
+    assert "Red actions are denied" in out
+    assert "[simulated second factor]" not in out
     assert "bartimaeus> Il secondo fattore non è ancora disponibile" in out
     assert fake_ha.commands("call_service") == []
 
 
-async def test_registro_survives_odd_lines(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    path = tmp_path / "registro.jsonl"
-    path.write_text(
-        '{"frase": "vecchia", "piano": {"azioni": [{"dominio": "light"}]}, "policy": []}\n'
-    )
+async def test_log_survives_odd_lines(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "audit.jsonl"
+    path.write_text('{"text": "old", "plan": {"actions": [{"domain": "light"}]}, "policy": []}\n')
 
-    assert await cli._registro(Settings(audit_path=path), argparse.Namespace(ultime=5)) == 0
-    assert "«vecchia»" in capsys.readouterr().out
+    assert await cli._log(Settings(audit_path=path), argparse.Namespace(last=5)) == 0
+    assert "«old»" in capsys.readouterr().out

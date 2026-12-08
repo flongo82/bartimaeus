@@ -1,4 +1,4 @@
-"""Home Assistant finto: parla il protocollo WebSocket con i dati di una casa di esempio."""
+"""Fake Home Assistant: speaks the WebSocket protocol with the data of a sample house."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from aiohttp import WSMsgType, web
 
-TOKEN = "token-di-prova"
+TOKEN = "test-token"
 
 
 class CommandError(Exception):
@@ -18,13 +18,13 @@ class CommandError(Exception):
 
 
 def entity_details(data: dict[str, Any], entity_id: str) -> dict[str, Any] | None:
-    """Come `config/entity_registry/get_entries`: voce del registro più alias e device_class."""
+    """Like `config/entity_registry/get_entries`: registry entry plus aliases and device_class."""
     entry = next((e for e in data["entity_registry"] if e["entity_id"] == entity_id), None)
     if entry is None:
         return None
     return {
         **entry,
-        # Come HA 2026: None sta per "il nome dell'entità".
+        # Like HA 2026: None stands for "the entity's name".
         "aliases": [None],
         "capabilities": None,
         "device_class": None,
@@ -43,13 +43,13 @@ class FakeHomeAssistant:
         self.base_url = ""
         self.received: list[dict[str, Any]] = []
         self.subscriptions: dict[int, str] = {}
-        # Comandi a cui non risponde mai, per provare i timeout.
+        # Commands it never answers, to test timeouts.
         self.silent_commands: set[str] = set()
-        # Servizi ("dominio.servizio") che rispondono con un errore.
+        # Services ("domain.service") that answer with an error.
         self.failing_services: set[str] = set()
-        # Frase -> risultato del riconoscitore di Assist; le altre non le riconosce.
+        # Sentence -> result of Assist's recognizer; it does not recognize the others.
         self.recognitions: dict[str, Any] = {}
-        # Chiamato a ogni call_service prima di rispondere, es. per mandare eventi.
+        # Called at every call_service before answering, e.g. to send events.
         self.on_service: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         self._sockets: list[web.WebSocketResponse] = []
 
@@ -132,6 +132,8 @@ class FakeHomeAssistant:
                 return data["entity_registry"]
             case "config/entity_registry/get_entries":
                 return {eid: entity_details(data, eid) for eid in message["entity_ids"]}
+            case "get_config":
+                return {"language": data.get("language", "en"), "version": self.version}
             case "get_states":
                 return data["states"]
             case "get_services":
@@ -143,7 +145,7 @@ class FakeHomeAssistant:
             case "call_service":
                 key = f"{message['domain']}.{message['service']}"
                 if key in self.failing_services:
-                    raise CommandError("home_assistant_error", f"{key} non riuscito")
+                    raise CommandError("home_assistant_error", f"{key} failed")
                 return {"context": {"id": "ctx"}, "response": None}
             case "conversation/agent/homeassistant/debug":
                 return {"results": [self.recognitions.get(t) for t in message["sentences"]]}

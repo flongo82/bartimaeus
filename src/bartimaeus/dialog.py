@@ -1,11 +1,12 @@
-"""Il dialogo: dalla frase dell'utente alla risposta, passando per piano, policy e conferme.
+"""The dialog: from the user's sentence to the reply, through plan, policy and confirmations.
 
-`Brain` è il punto d'ingresso che useranno sia la chat da terminale sia,
-in futuro, l'integrazione con Home Assistant. Le conferme ("sì" / "no") e
-la richiesta di annullare l'ultimo comando sono interpretate con regole
-fisse, senza LLM. I comandi semplici li riconosce, se c'è, la corsia veloce
-(vedi `fast_lane`); tutto il resto va all'agente. Da qualunque parte arrivi,
-un piano passa per la stessa policy e le stesse conferme.
+`Brain` is the entry point that both the terminal chat and, later, the
+Home Assistant integration use. Confirmations ("yes" / "no") and requests
+to undo the last command are recognized with fixed rules, without an LLM,
+in the language of the house (see `languages`). Simple commands are
+recognized, if there is one, by the fast lane (see `fast_lane`); everything
+else goes to the agent. Wherever it comes from, a plan goes through the
+same policy and the same confirmations.
 """
 
 from __future__ import annotations
@@ -23,22 +24,27 @@ from bartimaeus.audit import AuditLog, turn_entry
 from bartimaeus.execution import WORKED, ExecutionReport, Executor
 from bartimaeus.fast_lane import FastLane, FastLaneResult
 from bartimaeus.ha.catalog import Catalog
-from bartimaeus.plan import Plan, describe_plan, join_names, validate_plan
+from bartimaeus.languages import Language
+from bartimaeus.languages.base import upper_first
+from bartimaeus.plan import Plan, describe_plan, validate_plan
 from bartimaeus.policy import Decision, Outcome, PolicyConfig, evaluate
 from bartimaeus.undo import Snapshot, restore_plan, take_snapshot
 
 _LOGGER = logging.getLogger(__name__)
 
-# Chiede un secondo fattore (es. notifica al telefono di un adulto); True se approvato.
+# Asks for a second factor (e.g. a notification on an adult's phone); True if approved.
 SecondFactor = Callable[[Plan, str], Awaitable[bool]]
 
-# Come si chiama l'esito di un turno nel registro e nell'insieme di prove.
+# What a turn's outcome is called in the audit log and in the evals.
 OUTCOME_LABELS = {
-    Outcome.EXECUTE: "eseguito",
-    Outcome.CONFIRM: "conferma",
-    Outcome.CONFIRM_SECOND_FACTOR: "conferma_secondo_fattore",
-    Outcome.DENY: "nega",
+    Outcome.EXECUTE: "executed",
+    Outcome.CONFIRM: "confirm",
+    Outcome.CONFIRM_SECOND_FACTOR: "confirm_second_factor",
+    Outcome.DENY: "denied",
 }
+
+# What the agent is told when a plan was not its own (see `Brain._tell`).
+_UNDO_NOTE = "the user asked to undo the last command."
 
 
 @dataclass
@@ -47,15 +53,15 @@ class PendingConfirmation:
     decision: Decision
     description: str
     expires_at: float
-    # True se il piano annulla l'ultimo comando.
+    # True if the plan undoes the last command.
     undo: bool = False
-    # Se il piano non viene dall'agente: come presentargli l'esito (vedi `_tell`).
+    # If the plan does not come from the agent: how to tell it the outcome (see `_tell`).
     note: str | None = None
 
 
 @dataclass(frozen=True)
 class LastExecution:
-    """L'ultimo comando eseguito, con lo stato di prima: serve per annullarlo."""
+    """The last command that ran, with the state from before: it is needed to undo it."""
 
     plan: Plan
     snapshot: Snapshot
@@ -64,7 +70,7 @@ class LastExecution:
 
 @dataclass
 class Session:
-    """Una conversazione con una persona, da un certo dispositivo."""
+    """A conversation with one person, from one device."""
 
     role: str | None = None
     area: str | None = None
@@ -76,39 +82,39 @@ class Session:
 
 @dataclass
 class Turn:
-    """Il risultato di una frase: cosa dire, e cosa è successo."""
+    """The result of a sentence: what to say, and what happened."""
 
     speech: str
     plan: Plan | None = None
     decision: Decision | None = None
     executed: bool = False
-    # True se Bartimaeus ha fatto una domanda e aspetta la risposta.
+    # True if Bartimaeus asked a question and is waiting for the answer.
     awaiting_reply: bool = False
     agent: AgentReply | None = None
-    # "comando" (frase per l'agente), "conferma" (sì o no a una domanda), "annulla".
-    kind: str = "comando"
+    # "command" (a sentence for the agent), "confirmation" (yes or no to a question), "undo".
+    kind: str = "command"
     report: ExecutionReport | None = None
-    # Esito del secondo fattore, se è stato chiesto.
+    # Outcome of the second factor, if it was asked for.
     second_factor: bool | None = None
-    # Cosa ha deciso la corsia veloce, se c'è.
+    # What the fast lane decided, if there is one.
     fast_lane: FastLaneResult | None = None
 
     @property
     def outcome(self) -> str:
-        """Esito in una parola: eseguito, fallito, conferma, conferma_secondo_fattore,
-        nega, annullato, oppure risposta (nessun piano)."""
+        """The outcome in one word: executed, failed, confirm, confirm_second_factor,
+        denied, cancelled, or reply (no plan)."""
         if self.executed:
-            return "eseguito" if self.report is None or self.report.worked else "fallito"
+            return "executed" if self.report is None or self.report.worked else "failed"
         if self.decision is None:
-            return "risposta"
+            return "reply"
         if self.awaiting_reply:
-            # Un annulla chiede conferma anche quando la policy direbbe di eseguire.
+            # An undo asks for confirmation even when the policy would run it.
             if self.decision.outcome is Outcome.EXECUTE:
                 return OUTCOME_LABELS[Outcome.CONFIRM]
             return OUTCOME_LABELS[self.decision.outcome]
         if self.decision.outcome is Outcome.DENY:
-            return "nega"
-        return "annullato"
+            return "denied"
+        return "cancelled"
 
 
 class Brain:
@@ -119,6 +125,7 @@ class Brain:
         policy: PolicyConfig,
         executor: Executor,
         *,
+        language: Language,
         second_factor: SecondFactor | None = None,
         confirm_timeout: float = 30.0,
         undo_window: float = 600.0,
@@ -131,6 +138,7 @@ class Brain:
         self._catalog = catalog
         self._policy = policy
         self._executor = executor
+        self.language = language
         self._second_factor = second_factor
         self._confirm_timeout = confirm_timeout
         self._undo_window = undo_window
@@ -159,48 +167,41 @@ class Brain:
                 text,
                 turn,
                 at=self._wall_clock().astimezone(),
+                language=self.language.code,
                 model=self._agent.model,
                 error=error,
             )
             self._audit.write(entry)
         except Exception:
-            _LOGGER.exception("Riga del registro non scritta")
+            _LOGGER.exception("Audit log line not written")
 
     async def _handle(self, session: Session, text: str) -> Turn:
+        lang = self.language
         pending = session.pending
         if pending is not None:
             session.pending = None
-            answer = parse_yes_no(text)
+            answer = parse_yes_no(text, lang)
             if self._clock() > pending.expires_at:
                 self._tell(
-                    session, "Annullato: l'utente non ha confermato in tempo.", note=pending.note
+                    session, "Cancelled: the user did not confirm in time.", note=pending.note
                 )
                 if answer is not None:
-                    # Un sì o un no fuori tempo non va interpretato dall'agente.
-                    return Turn(
-                        "La richiesta è scaduta, quindi non ho fatto niente. Se vuoi, ripetila.",
-                        pending.plan,
-                        pending.decision,
-                        kind="conferma",
-                    )
+                    # A late yes or no must not be interpreted by the agent.
+                    return Turn(lang.expired, pending.plan, pending.decision, kind="confirmation")
             else:
                 if answer is True:
                     return await self._confirmed(session, pending)
                 if answer is False:
-                    self._tell(session, "Annullato dall'utente.", note=pending.note)
-                    return Turn(
-                        "Va bene, non faccio niente.",
-                        pending.plan,
-                        pending.decision,
-                        kind="conferma",
-                    )
+                    self._tell(session, "Cancelled by the user.", note=pending.note)
+                    return Turn(lang.cancelled, pending.plan, pending.decision, kind="confirmation")
                 self._tell(
                     session,
-                    "Annullato: invece di confermare, l'utente ha detto altro (vedi messaggio).",
+                    "Cancelled: instead of confirming, the user said something else "
+                    "(see the message).",
                     note=pending.note,
                 )
 
-        if is_undo_request(text):
+        if is_undo_request(text, lang):
             return self._undo(session)
 
         catalog = self._catalog()
@@ -220,15 +221,12 @@ class Brain:
             turn = Turn("", plan, agent=reply, fast_lane=fast)
 
         decision = self._evaluate(plan, catalog, session)
-        description = describe_plan(plan, catalog)
+        description = describe_plan(plan, catalog, lang)
         turn.decision = decision
         note = None
         if turn.agent is None:
-            # L'agente non ha visto la frase: gli si racconta insieme all'esito.
-            note = (
-                f"l'utente ha detto «{text}» e l'ho capito senza di te: "
-                f"{description[:1].lower()}{description[1:]}."
-            )
+            # The agent did not see the sentence: it is told together with the outcome.
+            note = f"the user said “{text}” and I understood it without you. Plan: {description}."
 
         if decision.outcome is Outcome.DENY:
             self._deny(session, turn, decision, note=note)
@@ -241,29 +239,28 @@ class Brain:
         return turn
 
     def _ask(self, session: Session, turn: Turn, pending: PendingConfirmation) -> None:
-        """Mette il piano in attesa di conferma; in `turn.speech` la domanda da fare."""
+        """Put the plan on hold for confirmation; the question to ask goes in `turn.speech`."""
         pending.expires_at = self._clock() + self._confirm_timeout
         session.pending = pending
-        turn.speech = "Confermi?"
+        turn.speech = self.language.confirm
         if pending.decision.outcome is Outcome.CONFIRM_SECOND_FACTOR:
-            turn.speech = (
-                "È un'azione delicata: dopo il tuo sì servirà anche il secondo fattore. Confermi?"
-            )
+            turn.speech = self.language.confirm_second_factor
         turn.awaiting_reply = True
 
     async def _confirmed(self, session: Session, pending: PendingConfirmation) -> Turn:
-        # Dalla proposta al "sì" la casa può essere cambiata: si ricontrolla
-        # tutto e vale la più severa tra le due decisioni.
+        # Between the proposal and the "yes" the house may have changed: everything
+        # is checked again, and the stricter of the two decisions applies.
+        lang = self.language
         catalog = self._catalog()
-        turn = Turn("", pending.plan, pending.decision, kind="conferma")
+        turn = Turn("", pending.plan, pending.decision, kind="confirmation")
         problems = validate_plan(pending.plan, catalog)
         if problems:
             self._tell(
                 session,
-                "Non eseguito: nel frattempo la casa è cambiata (" + "; ".join(problems) + ").",
+                "Not executed: the house changed in the meantime (" + "; ".join(problems) + ").",
                 note=pending.note,
             )
-            turn.speech = "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
+            turn.speech = lang.house_changed
             return turn
         decision = self._evaluate(pending.plan, catalog, session)
         turn.decision = decision
@@ -272,86 +269,80 @@ class Brain:
             return turn
         if Outcome.CONFIRM_SECOND_FACTOR in (decision.outcome, pending.decision.outcome):
             if self._second_factor is None:
-                self._tell(
-                    session, "Non eseguito: secondo fattore non disponibile.", note=pending.note
-                )
-                turn.speech = "Il secondo fattore non è ancora disponibile, quindi non lo faccio."
+                self._tell(session, "Not executed: second factor not available.", note=pending.note)
+                turn.speech = lang.no_second_factor
                 return turn
             turn.second_factor = await self._second_factor(pending.plan, pending.description)
             if not turn.second_factor:
-                self._tell(session, "Non eseguito: secondo fattore negato.", note=pending.note)
-                turn.speech = "Il secondo fattore non è stato confermato, quindi non lo faccio."
+                self._tell(session, "Not executed: second factor denied.", note=pending.note)
+                turn.speech = lang.second_factor_denied
                 return turn
         await self._run(session, turn, catalog, undo=pending.undo, note=pending.note)
         return turn
 
     def _undo(self, session: Session) -> Turn:
-        """Propone il piano che rimette com'era ciò che l'ultimo comando ha cambiato.
+        """Propose the plan that puts back what the last command changed.
 
-        Chiede sempre conferma, anche se la policy lo lascerebbe eseguire.
+        It always asks for confirmation, even if the policy would let it run.
         """
-        turn = Turn("", kind="annulla")
+        lang = self.language
+        turn = Turn("", kind="undo")
         last = session.last_execution
         if last is None:
-            turn.speech = "Non ho niente da annullare."
+            turn.speech = lang.nothing_to_undo
             return turn
         if self._clock() - last.at > self._undo_window:
             session.last_execution = None
-            turn.speech = (
-                "È passato troppo tempo dall'ultimo comando, quindi non lo annullo. "
-                "Dimmi tu cosa vuoi fare."
-            )
+            turn.speech = lang.undo_too_late
             return turn
         catalog = self._catalog()
         restore = restore_plan(last.snapshot, catalog)
-        lost = (
-            f"Non posso rimettere com'era {join_names(list(restore.lost))}." if restore.lost else ""
-        )
+        lost = lang.cannot_restore(list(restore.lost)) if restore.lost else ""
         if restore.plan is None:
             session.last_execution = None
-            turn.speech = lost or "È già tutto com'era prima."
+            turn.speech = lost or lang.already_restored
             return turn
 
         plan = restore.plan
         decision = self._evaluate(plan, catalog, session)
         turn.plan, turn.decision = plan, decision
         pending = PendingConfirmation(
-            plan, decision, describe_plan(plan, catalog), 0.0, undo=True, note=_UNDO_NOTE
+            plan, decision, describe_plan(plan, catalog, lang), 0.0, undo=True, note=_UNDO_NOTE
         )
         if decision.outcome is Outcome.DENY:
             self._deny(session, turn, decision, note=pending.note)
             return turn
-        # Si chiede conferma anche se la policy direbbe di eseguire: `_ask` lo fa
-        # sempre, e nel registro resta la decisione vera della policy.
+        # Confirmation is asked even if the policy would run it: `_ask` always
+        # does, and the audit log keeps the policy's real decision.
         self._ask(session, turn, pending)
-        description = pending.description
         turn.speech = " ".join(
-            part
-            for part in (
-                f"Per annullare l'ultimo comando: {description[:1].lower()}{description[1:]}.",
-                lost,
-                turn.speech,
-            )
-            if part
+            part for part in (lang.undo_proposal(pending.description), lost, turn.speech) if part
         )
         return turn
 
     def _evaluate(self, plan: Plan, catalog: Catalog, session: Session) -> Decision:
-        return evaluate(plan, catalog, self._policy, session.role, now=self._wall_clock().time())
+        return evaluate(
+            plan,
+            catalog,
+            self._policy,
+            session.role,
+            language=self.language,
+            now=self._wall_clock().time(),
+        )
 
     def _deny(
         self, session: Session, turn: Turn, decision: Decision, *, note: str | None = None
     ) -> None:
         self._tell(
-            session, "Negato dalla policy di sicurezza: " + "; ".join(decision.reasons), note=note
+            session, "Denied by the safety policy: " + "; ".join(decision.reasons), note=note
         )
-        turn.speech = f"Non posso farlo: {decision.reasons[0]}."
+        turn.speech = self.language.denied(decision.reasons[0])
 
     def _tell(self, session: Session, outcome: str, *, note: str | None = None) -> None:
-        """Riferisce all'agente l'esito del suo piano.
+        """Tell the agent the outcome of its plan.
 
-        Con `note`, il piano non era suo (un annulla, la corsia veloce): l'esito
-        gli arriva come nota alla frase dopo, preceduto da `note`.
+        With `note`, the plan was not its own (an undo, the fast lane): the
+        outcome reaches it as a note with the next sentence, after `note`.
         """
         if note is not None:
             session.conversation.add_note(f"{note} {outcome}")
@@ -369,105 +360,62 @@ class Brain:
     ) -> None:
         assert turn.plan is not None
         plan = turn.plan
-        # Lo stato più recente: dalla proposta l'agente può averci messo qualche secondo.
+        # The latest state: the agent may have taken a few seconds since the proposal.
         snapshot = take_snapshot(plan, self._catalog())
         report = await self._executor.execute(plan)
         turn.report, turn.executed = report, True
         if report.sent is not None and report.sent < len(plan.actions):
-            # Annullare riguarda solo ciò che è partito: il resto non l'ha toccato Bartimaeus.
+            # Undo only concerns what went out: Bartimaeus did not touch the rest.
             sent = Plan(plan.actions[: report.sent])
             snapshot = snapshot.restricted_to(take_snapshot(sent, self._catalog()))
-        # Un annulla non si annulla: "annulla" detto due volte non rifà il comando.
+        # An undo is not undone: "undo" said twice does not redo the command.
         session.last_execution = None if undo else LastExecution(plan, snapshot, self._clock())
-        problems = report.problems()
+        problems = report.problems(self.language)
         if report.dry_run:
-            outcome = "Eseguito in modalità prova (nessuna azione reale)."
+            outcome = "Executed in dry-run mode (no real action)."
         elif not report.worked:
-            outcome = "Non eseguito: " + "; ".join(problems) + "."
+            outcome = "Not executed: " + "; ".join(problems) + "."
         elif problems:
-            outcome = "Eseguito in parte: " + "; ".join(problems) + "."
+            outcome = "Partly executed: " + "; ".join(problems) + "."
         else:
-            outcome = "Eseguito."
+            outcome = "Executed."
         self._tell(session, outcome, note=note)
-        turn.speech = _speech_after(plan, catalog, report)
+        turn.speech = _speech_after(plan, catalog, report, self.language)
 
 
-def _speech_after(plan: Plan, catalog: Catalog, report: ExecutionReport) -> str:
-    problems = report.problems()
-    notes = "".join(f" {_sentence(note)}" for note in report.notes())
+def _speech_after(plan: Plan, catalog: Catalog, report: ExecutionReport, lang: Language) -> str:
+    problems = report.problems(lang)
+    notes = "".join(f" {upper_first(note)}." for note in report.notes(lang))
     if not problems:
-        text = describe_plan(plan, catalog, done=True)
-        return f"Fatto: {text[:1].lower()}{text[1:]}.{notes}"
-    speech = f"C'è un problema: {'; '.join(problems)}."
+        return lang.done(describe_plan(plan, catalog, lang, done=True)) + notes
+    speech = lang.problem(problems)
     if worked := report.names(WORKED):
-        speech += f" Il resto l'ho fatto: {join_names(worked)}."
+        speech += " " + lang.rest_done(worked)
     return speech + notes
 
 
-def _sentence(text: str) -> str:
-    return f"{text[:1].upper()}{text[1:]}."
+def is_undo_request(text: str, language: Language) -> bool:
+    """True if the sentence asks to undo the last command, and nothing else."""
+    words = [w for w in _normalize(text).split() if w not in language.fillers]
+    return " ".join(words) in language.undo_phrases
 
 
-_YES = frozenset(
-    "si certo confermo conferma vai ok okay procedi esatto sicuro fallo perfetto".split()
-)
-_NO = frozenset("no annulla stop niente negativo aspetta".split())
-_PHRASES = {
-    "va bene": "ok",
-    "d accordo": "ok",
-    "lascia stare": "no",
-    "lascia perdere": "no",
-    "non farlo": "no",
-    "non lo fare": "no",
-    "meglio di no": "no",
-}
-# Parole che possono accompagnare un sì o un no senza cambiarne il senso.
-_FILLERS = frozenset("grazie pure dai per favore bartimeus bartimaeus allora beh".split())
+def parse_yes_no(text: str, language: Language) -> bool | None:
+    """True for a yes, False for a no, None for any other sentence.
 
-
-_UNDO_NOTE = "l'utente ha chiesto di annullare l'ultimo comando."
-
-# Frasi (normalizzate, senza le parole di riempimento) che chiedono di annullare
-# l'ultimo comando eseguito.
-_UNDO = frozenset(
-    {
-        "annulla",
-        "annulla l ultima azione",
-        "annulla l ultimo comando",
-        "annulla quello che hai fatto",
-        "annulla l ultima cosa",
-        "torna indietro",
-        "rimetti come prima",
-        "rimetti com era",
-        "rimetti tutto come prima",
-        "rimetti tutto com era",
-        "ripristina",
-        "ripristina com era",
-    }
-)
-
-
-def is_undo_request(text: str) -> bool:
-    """True se la frase chiede di annullare l'ultimo comando, e nient'altro."""
-    words = [w for w in _normalize(text).split() if w not in _FILLERS]
-    return " ".join(words) in _UNDO
-
-
-def parse_yes_no(text: str) -> bool | None:
-    """True per un sì, False per un no, None per qualsiasi altra frase.
-
-    Prudente di proposito: "sì, ma solo in cucina" non è un sì, è un
-    comando nuovo.
+    Cautious on purpose: "yes, but only in the kitchen" is not a yes, it is
+    a new command.
     """
     padded = f" {_normalize(text)} "
-    for phrase, meaning in _PHRASES.items():
+    for phrase, meaning in language.yes_no_phrases.items():
         padded = padded.replace(f" {phrase} ", f" {meaning} ")
     words = padded.split()
     if not words:
         return None
-    if all(w in _YES or w in _FILLERS for w in words) and any(w in _YES for w in words):
+    yes, no, fillers = language.yes_words, language.no_words, language.fillers
+    if all(w in yes or w in fillers for w in words) and any(w in yes for w in words):
         return True
-    if all(w in _NO or w in _FILLERS for w in words) and any(w in _NO for w in words):
+    if all(w in no or w in fillers for w in words) and any(w in no for w in words):
         return False
     return None
 

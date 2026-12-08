@@ -10,7 +10,7 @@ from bartimaeus.config import ConfigError, Settings, load_settings, websocket_ur
     ("ha_url", "expected"),
     [
         ("http://homeassistant.local:8123", "ws://homeassistant.local:8123/api/websocket"),
-        ("https://casa.example.org/", "wss://casa.example.org/api/websocket"),
+        ("https://home.example.org/", "wss://home.example.org/api/websocket"),
         ("http://192.168.1.10:8123/api/websocket", "ws://192.168.1.10:8123/api/websocket"),
         ("ws://ha:8123", "ws://ha:8123/api/websocket"),
     ],
@@ -32,6 +32,7 @@ def test_load_settings_defaults() -> None:
     assert settings.model == "claude-opus-5-5"
     assert settings.effort == "low"
     assert settings.policy_path is None
+    assert settings.language is None
 
 
 def test_load_settings_reads_agent_options() -> None:
@@ -48,13 +49,30 @@ def test_load_settings_reads_agent_options() -> None:
 
 
 def test_audit_log_location() -> None:
-    assert load_settings({"XDG_STATE_HOME": "/stato"}).audit_path == Path(
-        "/stato/bartimaeus/registro.jsonl"
+    assert load_settings({"XDG_STATE_HOME": "/state"}).audit_path == Path(
+        "/state/bartimaeus/audit.jsonl"
     )
     default = load_settings({}).audit_path
-    assert default == Path.home() / ".local/state/bartimaeus/registro.jsonl"
-    assert load_settings({"BARTIMAEUS_REGISTRO": "~/r.jsonl"}).audit_path == Path.home() / "r.jsonl"
-    assert load_settings({"BARTIMAEUS_REGISTRO": "no"}).audit_path is None
+    assert default == Path.home() / ".local/state/bartimaeus/audit.jsonl"
+    custom = load_settings({"BARTIMAEUS_AUDIT_LOG": "~/a.jsonl"}).audit_path
+    assert custom == Path.home() / "a.jsonl"
+    for off in ("no", "off", "OFF"):
+        assert load_settings({"BARTIMAEUS_AUDIT_LOG": off}).audit_path is None
+
+
+@pytest.mark.parametrize("value", ["it", "en", "en-GB", " it "])
+def test_language_can_be_chosen(value: str) -> None:
+    assert load_settings({"BARTIMAEUS_LANGUAGE": value}).language == value.strip()
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_without_a_language_the_house_decides(value: str) -> None:
+    assert load_settings({"BARTIMAEUS_LANGUAGE": value}).language is None
+
+
+def test_unsupported_language_is_rejected() -> None:
+    with pytest.raises(ConfigError, match=r"BARTIMAEUS_LANGUAGE: .*'pt'.*available: en, it"):
+        load_settings({"BARTIMAEUS_LANGUAGE": "pt"})
 
 
 def test_home_assistant_is_required_only_when_used() -> None:
@@ -80,43 +98,43 @@ def test_load_settings_rejects_invalid_url() -> None:
 
 @pytest.fixture
 def two_houses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Un .env per la casa vera; l'ambiente del processo è un dizionario vuoto."""
+    """A .env for the real house; the process environment is an empty dictionary."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(os, "environ", {})
     (tmp_path / ".env").write_text(
-        "HA_URL=http://casa:8123\nHA_TOKEN=vero\nBARTIMAEUS_MODEL=claude-haiku-5-5\n"
+        "HA_URL=http://home:8123\nHA_TOKEN=real\nBARTIMAEUS_MODEL=claude-haiku-5-5\n"
     )
     return tmp_path
 
 
 def test_bartimaeus_env_points_to_another_house(two_houses: Path) -> None:
-    (two_houses / ".env.ha-prova").write_text("HA_URL=http://127.0.0.1:8123\nHA_TOKEN=prova\n")
-    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
+    (two_houses / ".env.sandbox").write_text("HA_URL=http://127.0.0.1:8123\nHA_TOKEN=sandbox\n")
+    os.environ["BARTIMAEUS_ENV"] = ".env.sandbox"
 
     settings = load_settings()
-    assert (settings.ha_url, settings.ha_token) == ("http://127.0.0.1:8123", "prova")
-    assert settings.model == "claude-haiku-5-5"  # il resto viene da .env
+    assert (settings.ha_url, settings.ha_token) == ("http://127.0.0.1:8123", "sandbox")
+    assert settings.model == "claude-haiku-5-5"  # the rest comes from .env
 
 
 def test_without_bartimaeus_env_dotenv_is_used(two_houses: Path) -> None:
     settings = load_settings()
-    assert (settings.ha_url, settings.ha_token) == ("http://casa:8123", "vero")
+    assert (settings.ha_url, settings.ha_token) == ("http://home:8123", "real")
 
 
 def test_bartimaeus_env_must_exist(two_houses: Path) -> None:
-    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
-    with pytest.raises(ConfigError, match="non c'è"):
+    os.environ["BARTIMAEUS_ENV"] = ".env.sandbox"
+    with pytest.raises(ConfigError, match="that file does not exist"):
         load_settings()
 
 
 @pytest.mark.parametrize(
     ("content", "missing"),
-    [("HA_URL=http://127.0.0.1:8123\n", "HA_TOKEN"), ("HA_TOKEN=prova\n", "HA_URL")],
+    [("HA_URL=http://127.0.0.1:8123\n", "HA_TOKEN"), ("HA_TOKEN=sandbox\n", "HA_URL")],
 )
 def test_bartimaeus_env_must_name_both_url_and_token(
     two_houses: Path, content: str, missing: str
 ) -> None:
-    (two_houses / ".env.ha-prova").write_text(content)
-    os.environ["BARTIMAEUS_ENV"] = ".env.ha-prova"
-    with pytest.raises(ConfigError, match=f"mancano {missing}"):
+    (two_houses / ".env.sandbox").write_text(content)
+    os.environ["BARTIMAEUS_ENV"] = ".env.sandbox"
+    with pytest.raises(ConfigError, match=f"{missing} missing in .env.sandbox"):
         load_settings()

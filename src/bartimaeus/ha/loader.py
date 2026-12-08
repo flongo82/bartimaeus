@@ -1,4 +1,4 @@
-"""Caricamento del catalogo da Home Assistant e aggiornamento in tempo reale."""
+"""Loading the catalog from Home Assistant and keeping it up to date in real time."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from bartimaeus.ha.client import HAClient, HACommandError, HAError
 
 _LOGGER = logging.getLogger(__name__)
 
-# Eventi che cambiano la struttura della casa: tutti consentiti anche a un
-# utente HA non amministratore.
+# Events that change the structure of the house: all of them allowed even
+# to a non-admin HA user.
 REGISTRY_EVENTS = (
     "floor_registry_updated",
     "area_registry_updated",
@@ -26,16 +26,16 @@ REGISTRY_EVENTS = (
     "service_removed",
 )
 
-# Nome dell'assistente "Assist" nella lista delle entità esposte di HA.
+# Name of the "Assist" assistant in HA's list of exposed entities.
 ASSIST = "conversation"
 
 
 class ExposureUnavailableError(HAError):
-    """La lista delle entità esposte ad Assist non è leggibile con questo token."""
+    """The list of entities exposed to Assist cannot be read with this token."""
 
 
 async def load_catalog(client: HAClient, exposure: Exposure) -> Catalog:
-    """Scarica da HA tutto ciò che serve e costruisce il catalogo."""
+    """Download everything needed from HA and build the catalog."""
     floors, areas, devices, registry, states, services = await asyncio.gather(
         client.command("config/floor_registry/list"),
         client.command("config/area_registry/list"),
@@ -66,16 +66,26 @@ async def load_catalog(client: HAClient, exposure: Exposure) -> Catalog:
 
 
 def sample_house() -> dict[str, Any]:
-    """La casa di prova: un'istantanea di HA con piani, stanze e dispositivi tipici."""
-    text = files("bartimaeus").joinpath("data/casa_di_prova.json").read_text(encoding="utf-8")
+    """The sample house: an HA snapshot with typical floors, rooms and devices.
+
+    Its names are Italian, and its "language" key says so.
+    """
+    text = files("bartimaeus").joinpath("data/sample_house.json").read_text(encoding="utf-8")
     return json.loads(text)
 
 
-def raw_from_snapshot(data: Mapping[str, Any], exposure: Exposure) -> RawHAData:
-    """Dati grezzi da un'istantanea salvata, con le stesse chiavi delle risposte di HA.
+async def ha_language(client: HAClient) -> str | None:
+    """The language set in Home Assistant (e.g. "it", "en-GB"); None if it does not say."""
+    config = await client.command("get_config")
+    language = config.get("language") if isinstance(config, Mapping) else None
+    return language if isinstance(language, str) and language.strip() else None
 
-    Chiavi: floors, areas, devices, entity_registry, entity_details (alias e
-    device_class per entity_id), states, services, exposed (come
+
+def raw_from_snapshot(data: Mapping[str, Any], exposure: Exposure) -> RawHAData:
+    """Raw data from a saved snapshot, with the same keys as HA's answers.
+
+    Keys: floors, areas, devices, entity_registry, entity_details (aliases and
+    device_class by entity_id), states, services, exposed (like
     homeassistant/expose_entity/list).
     """
     details = data.get("entity_details", {})
@@ -108,9 +118,9 @@ async def _fetch_exposed(client: HAClient) -> set[str]:
     except HACommandError as err:
         if err.code == "unauthorized":
             raise ExposureUnavailableError(
-                "Per sapere quali entità sono esposte ad Assist serve un utente "
-                "amministratore di Home Assistant. Usa il token di un amministratore "
-                "oppure imposta BARTIMAEUS_EXPOSURE=all."
+                "Knowing which entities are exposed to Assist takes a Home Assistant "
+                "administrator. Use an administrator's token or set "
+                "BARTIMAEUS_EXPOSURE=all."
             ) from err
         raise
     return {
@@ -121,11 +131,11 @@ async def _fetch_exposed(client: HAClient) -> set[str]:
 
 
 class CatalogManager:
-    """Tiene il catalogo allineato con Home Assistant.
+    """Keeps the catalog in step with Home Assistant.
 
-    Le modifiche ai registri (nuovi dispositivi, stanze, alias, servizi)
-    provocano una ricostruzione completa; gli eventi ravvicinati vengono
-    raggruppati. I cambi di stato aggiornano solo l'entità interessata.
+    Changes to the registries (new devices, areas, aliases, services) cause
+    a full rebuild; events that come close together are grouped. State
+    changes update only the entity concerned.
     """
 
     def __init__(
@@ -146,11 +156,11 @@ class CatalogManager:
     @property
     def catalog(self) -> Catalog:
         if self._catalog is None:
-            raise RuntimeError("Catalogo non ancora caricato: chiama start()")
+            raise RuntimeError("Catalog not loaded yet: call start()")
         return self._catalog
 
     async def start(self) -> None:
-        # Prima le sottoscrizioni, poi il caricamento: nessuna modifica va persa.
+        # Subscriptions first, then the load: no change gets lost.
         for event_type in REGISTRY_EVENTS:
             await self._client.subscribe_events(event_type, self._on_registry_event)
         await self._client.subscribe_events("state_changed", self._on_state_changed)
@@ -177,11 +187,11 @@ class CatalogManager:
         entity_id = data.get("entity_id")
         new_state = data.get("new_state")
         if new_state is None:
-            # Entità rimossa.
+            # Entity removed.
             if entity_id in self._catalog.entities:
                 self._schedule_refresh()
         elif not self._catalog.update_state(entity_id, new_state) and data.get("old_state") is None:
-            # Entità nuova senza voce nel registro (es. definita in YAML).
+            # New entity without a registry entry (e.g. defined in YAML).
             self._schedule_refresh()
 
     def _schedule_refresh(self) -> None:
@@ -194,4 +204,4 @@ class CatalogManager:
         try:
             await self.refresh()
         except HAError:
-            _LOGGER.exception("Aggiornamento del catalogo non riuscito")
+            _LOGGER.exception("Catalog refresh failed")

@@ -1,3 +1,5 @@
+"""The audit log: one private JSON line per sentence."""
+
 import json
 import stat
 from datetime import datetime
@@ -10,15 +12,17 @@ from bartimaeus.audit import AuditLog
 from bartimaeus.dialog import Brain, Session
 from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.ha.catalog import Catalog
+from bartimaeus.languages import get_language
 from bartimaeus.policy import load_policy
 from tests.test_dialog import CLOSE_KITCHEN, Clock, StubAgent
 
+IT = get_language("it")
 NOON = datetime(2026, 12, 7, 12, 0)
 
 
 class FailingAgent(StubAgent):
     async def respond(self, *args: object, **kwargs: object) -> AgentReply:
-        raise AgentError("rete assente")
+        raise AgentError("network down")
 
 
 def brain_for(catalog: Catalog, agent: StubAgent, log: AuditLog) -> Brain:
@@ -28,6 +32,7 @@ def brain_for(catalog: Catalog, agent: StubAgent, log: AuditLog) -> Brain:
         lambda: catalog,
         load_policy(),
         SimulatedExecutor(lambda: catalog),
+        language=IT,
         clock=Clock(),
         wall_clock=lambda: NOON,
         audit=log,
@@ -35,56 +40,63 @@ def brain_for(catalog: Catalog, agent: StubAgent, log: AuditLog) -> Brain:
 
 
 async def test_every_turn_is_logged(catalog: Catalog, tmp_path: Path) -> None:
-    log = AuditLog(tmp_path / "stato" / "registro.jsonl")
+    log = AuditLog(tmp_path / "state" / "audit.jsonl")
     usage = Usage(input_tokens=100, output_tokens=20, calls=1)
     agent = StubAgent(AgentReply(plan=CLOSE_KITCHEN, usage=usage, elapsed=1.234))
     brain = brain_for(catalog, agent, log)
-    session = Session(role="adulto", area="cucina")
+    session = Session(role="adult", area="cucina")
 
     await brain.handle(session, "chiudi la tapparella")
     await brain.handle(session, "sì")
 
     asked, confirmed = list(log.read())
-    assert asked["sessione"] == confirmed["sessione"] == session.id
-    assert asked["ora"] == NOON.astimezone().isoformat(timespec="seconds")
-    assert (asked["ruolo"], asked["stanza"], asked["frase"]) == (
-        "adulto",
+    assert asked["session"] == confirmed["session"] == session.id
+    assert asked["time"] == NOON.astimezone().isoformat(timespec="seconds")
+    assert (asked["role"], asked["area"], asked["language"], asked["text"]) == (
+        "adult",
         "cucina",
+        "it",
         "chiudi la tapparella",
     )
-    assert (asked["tipo"], asked["esito"]) == ("comando", "conferma")
-    assert asked["piano"]["azioni"] == [
-        {
-            "dominio": "cover",
-            "servizio": "close_cover",
-            "entita": ["cover.tapparella_cucina"],
-            "parametri": {},
-        }
-    ]
-    assert asked["policy"]["rischio"] == "giallo"
-    assert asked["agente"]["modello"] == "claude-haiku-5-5"
-    assert asked["agente"]["secondi"] == 1.23
-    assert asked["agente"]["token"]["input"] == 100
-    assert "esecuzione" not in asked
-
-    assert (confirmed["tipo"], confirmed["esito"]) == ("conferma", "eseguito")
-    assert confirmed["esecuzione"] == {
-        "prova": True,
-        "errore": None,
-        "entita": [
+    assert (asked["kind"], asked["outcome"]) == ("command", "confirm")
+    assert asked["speech"] == "Chiudo Tapparella cucina. Confermi?"
+    assert asked["plan"] == {
+        "source": "agent",
+        "actions": [
             {
-                "entita": "cover.tapparella_cucina",
-                "prima": "open",
-                "dopo": "closed",
-                "verifica": "fatto",
+                "domain": "cover",
+                "service": "close_cover",
+                "entity_ids": ["cover.tapparella_cucina"],
+                "data": {},
+            }
+        ],
+        "assumptions": [],
+    }
+    assert asked["policy"]["decision"] == "confirm"
+    assert asked["policy"]["risk"] == "yellow"
+    assert asked["agent"]["model"] == "claude-haiku-5-5"
+    assert asked["agent"]["seconds"] == 1.23
+    assert asked["agent"]["tokens"]["input"] == 100
+    assert "execution" not in asked
+
+    assert (confirmed["kind"], confirmed["outcome"]) == ("confirmation", "executed")
+    assert confirmed["execution"] == {
+        "dry_run": True,
+        "error": None,
+        "entities": [
+            {
+                "entity_id": "cover.tapparella_cucina",
+                "before": "open",
+                "after": "closed",
+                "status": "done",
             }
         ],
     }
-    assert "agente" not in confirmed
+    assert "agent" not in confirmed
 
 
 async def test_the_log_is_private(catalog: Catalog, tmp_path: Path) -> None:
-    log = AuditLog(tmp_path / "stato" / "registro.jsonl")
+    log = AuditLog(tmp_path / "state" / "audit.jsonl")
     brain = brain_for(catalog, StubAgent(AgentReply(text="Ciao")), log)
 
     await brain.handle(Session(), "ciao")
@@ -94,19 +106,36 @@ async def test_the_log_is_private(catalog: Catalog, tmp_path: Path) -> None:
 
 
 async def test_errors_are_logged_and_raised(catalog: Catalog, tmp_path: Path) -> None:
-    log = AuditLog(tmp_path / "registro.jsonl")
+    log = AuditLog(tmp_path / "audit.jsonl")
     brain = brain_for(catalog, FailingAgent(), log)
 
     with pytest.raises(AgentError):
         await brain.handle(Session(), "accendi la luce")
 
     [entry] = log.read()
-    assert entry["esito"] == "errore"
-    assert entry["errore"] == "AgentError: rete assente"
+    assert entry["outcome"] == "error"
+    assert entry["error"] == "AgentError: network down"
+    assert (entry["text"], entry["language"]) == ("accendi la luce", "it")
+    assert "kind" not in entry
+
+
+async def test_an_undo_is_logged_as_such(catalog: Catalog, tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+    brain = brain_for(catalog, StubAgent(AgentReply(plan=CLOSE_KITCHEN)), log)
+    session = Session(role="adult")
+
+    for text in ("chiudi la tapparella", "sì", "annulla", "no"):
+        await brain.handle(session, text)
+
+    *_, undo, cancelled = log.read()
+    assert (undo["kind"], undo["outcome"]) == ("undo", "confirm")
+    assert undo["plan"]["source"] == "undo"
+    assert undo["plan"]["actions"][0]["data"] == {"position": 80}
+    assert (cancelled["kind"], cancelled["outcome"]) == ("confirmation", "cancelled")
 
 
 async def test_a_broken_log_does_not_stop_bartimaeus(catalog: Catalog, tmp_path: Path) -> None:
-    log = AuditLog(tmp_path)  # una cartella: non si può scrivere
+    log = AuditLog(tmp_path)  # a directory: it cannot be written
     brain = brain_for(catalog, StubAgent(AgentReply(text="Ciao")), log)
 
     turn = await brain.handle(Session(), "ciao")
@@ -115,34 +144,34 @@ async def test_a_broken_log_does_not_stop_bartimaeus(catalog: Catalog, tmp_path:
 
 
 def test_unreadable_lines_are_skipped(tmp_path: Path) -> None:
-    path = tmp_path / "registro.jsonl"
-    path.write_text('{"frase": "uno"}\nnon json\n' + json.dumps({"frase": "due"}) + "\n")
-    assert [e["frase"] for e in AuditLog(path).read()] == ["uno", "due"]
-    assert list(AuditLog(tmp_path / "manca.jsonl").read()) == []
+    path = tmp_path / "audit.jsonl"
+    path.write_text('{"text": "one"}\nnot json\n' + json.dumps({"text": "two"}) + "\n")
+    assert [e["text"] for e in AuditLog(path).read()] == ["one", "two"]
+    assert list(AuditLog(tmp_path / "missing.jsonl").read()) == []
 
 
 async def test_bad_bytes_from_the_terminal_do_not_crash(catalog: Catalog, tmp_path: Path) -> None:
-    log = AuditLog(tmp_path / "registro.jsonl")
+    log = AuditLog(tmp_path / "audit.jsonl")
     brain = brain_for(catalog, StubAgent(AgentReply(text="Ciao")), log)
 
     turn = await brain.handle(Session(), "ciao\udcff")
 
     assert turn.speech == "Ciao"
     [entry] = log.read()
-    assert entry["frase"].startswith("ciao")
+    assert entry["text"].startswith("ciao")
 
 
 def test_an_existing_log_becomes_private(tmp_path: Path) -> None:
-    path = tmp_path / "registro.jsonl"
+    path = tmp_path / "audit.jsonl"
     path.write_text("")
     path.chmod(0o644)
 
-    AuditLog(path).write({"frase": "ciao"})
+    AuditLog(path).write({"text": "ciao"})
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_lines_that_are_not_entries_are_skipped(tmp_path: Path) -> None:
-    path = tmp_path / "registro.jsonl"
-    path.write_bytes(b'[1, 2]\n"testo"\n{"frase": "ok \xff"}\n')
-    assert [e["frase"] for e in AuditLog(path).read()] == ["ok �"]
+    path = tmp_path / "audit.jsonl"
+    path.write_bytes(b'[1, 2]\n"text"\n{"text": "ok \xff"}\n')
+    assert [e["text"] for e in AuditLog(path).read()] == ["ok �"]

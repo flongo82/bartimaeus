@@ -1,4 +1,4 @@
-# Segreti: mai in git (.env e i file per altre case, come .env.ha-prova)
+# Secrets: never in git (.env and the files for other houses, like .env.sandbox)
 .env
 .env.*
 !.env.example
@@ -11,9 +11,9 @@ __pycache__/
 build/
 dist/
 
-# Strumenti
+# Tools
 .pytest_cache/
 .ruff_cache/
 
-# Documentazione di progetto: resta privata
+# Project documentation: stays private
 docs/
