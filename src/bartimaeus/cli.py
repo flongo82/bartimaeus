@@ -21,6 +21,7 @@ from bartimaeus.audit import AuditLog
 from bartimaeus.config import ConfigError, Settings, load_settings
 from bartimaeus.dialog import Brain, SecondFactor, Session, Turn
 from bartimaeus.execution import DryRunExecutor, Executor, HAExecutor, SimulatedExecutor
+from bartimaeus.fast_lane import FastLane
 from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
 from bartimaeus.ha.client import HAClient, HAError
 from bartimaeus.ha.loader import CatalogManager, catalog_from_snapshot, load_catalog, sample_house
@@ -82,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="con --esegui, accetta come secondo fattore una risposta nel terminale "
         "(solo per l'HA di prova: senza, le azioni rosse sono rifiutate)",
+    )
+    chat.add_argument(
+        "--senza-corsia-veloce",
+        action="store_true",
+        help="manda ogni frase all'agente, senza provare prima il riconoscitore di Home Assistant",
     )
     chat.add_argument("--ruolo", default="adulto", help="ruolo di chi parla (default: adulto)")
     chat.add_argument("--stanza", help="stanza da cui si parla, es. 'soggiorno'")
@@ -254,6 +260,8 @@ async def _chat(
                 second_factor=_terminal_second_factor(read) if terminal_factor else None,
                 confirm_timeout=args.attesa_conferma,
                 audit=audit,
+                # Con la casa di prova non c'è un Home Assistant che riconosca le frasi.
+                fast_lane=None if ha is None or args.senza_corsia_veloce else FastLane(ha),
             )
             role = policy.role(args.ruolo).name
             mode = (
@@ -539,6 +547,14 @@ def _terminal_second_factor(read: ReadLine) -> SecondFactor:
 
 def _turn_details(turn: Turn, model: str) -> str:
     lines = []
+    if (fast := turn.fast_lane) is not None:
+        intent = f"{fast.intent}, " if fast.intent else ""
+        elapsed = f"{fast.elapsed * 1000:.0f} ms" if fast.elapsed else "senza chiedere a HA"
+        lines.append(
+            f"  corsia veloce: usata ({intent}{elapsed})"
+            if fast.plan is not None
+            else f"  corsia veloce: no, {fast.reason} ({intent}{elapsed})"
+        )
     if turn.plan is not None:
         for action in turn.plan.actions:
             data = f" {dict(action.data)}" if action.data else ""
@@ -601,6 +617,13 @@ def _format_entry(entry: dict[str, Any]) -> str:
         lines.append(f"  errore: {entry['errore']}")
     if response := entry.get("risposta"):
         lines.append(f"  risposta: {response}")
+    if fast := table(entry.get("corsia_veloce")):
+        intent = f" ({fast['intento']})" if fast.get("intento") else ""
+        lines.append(
+            f"  corsia veloce: usata{intent}"
+            if fast.get("usata")
+            else f"  corsia veloce: no{intent}, {fast.get('motivo')}"
+        )
     for item in table(entry.get("piano")).get("azioni") or []:
         item = table(item)
         data = f" {item['parametri']}" if item.get("parametri") else ""

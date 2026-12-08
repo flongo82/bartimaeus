@@ -139,6 +139,36 @@ def test_describe_plan_uses_parameters_and_shortens_long_lists(catalog: Catalog)
     )
 
 
+def test_describe_plan_says_every_parameter(catalog: Catalog) -> None:
+    # Il sì dell'utente vale per tutto ciò che verrà eseguito, quindi la frase dice tutto.
+    def light(**data: object) -> Plan:
+        return plan(Action("light", "turn_on", ("light.cucina",), data))
+
+    assert describe_plan(light(brightness_pct=40), catalog) == "Accendo Luce cucina al 40%"
+    assert describe_plan(light(brightness_pct=80), catalog, done=True) == (
+        "Ho acceso Luce cucina all'80%"
+    )
+    assert describe_plan(light(color_name="red"), catalog) == (
+        "Accendo Luce cucina (color_name red)"
+    )
+    assert describe_plan(light(brightness_pct=40, transition=2), catalog) == (
+        "Accendo Luce cucina al 40% (transition 2)"
+    )
+    both = Action(
+        "climate",
+        "set_temperature",
+        ("climate.termostato",),
+        {"temperature": 21, "hvac_mode": "heat"},
+    )
+    assert describe_plan(plan(both), catalog) == (
+        "Imposto Termostato di casa a 21 gradi in modalità heat"
+    )
+    unlock = Action("lock", "unlock", ("lock.porta_ingresso",), {"code": "1234"})
+    text = describe_plan(plan(unlock), catalog)
+    assert text.endswith("(con il codice)")
+    assert "1234" not in text
+
+
 def test_describe_plan_falls_back_to_service_name(catalog: Catalog) -> None:
     text = describe_plan(plan(Action("light", "flash", ("light.cucina",), {"volte": 3})), catalog)
     assert text == "Eseguo light.flash (volte=3) su Luce cucina"

@@ -33,7 +33,9 @@ def test_wanted_entities_follow_the_test_house(prepara: ModuleType, casa: dict[s
 
     plafoniera = wanted["light.plafoniera_soggiorno"]
     assert plafoniera["name"] == "Plafoniera soggiorno"
-    assert plafoniera["aliases"] == ["luce grande"]  # senza il segnaposto del nome
+    assert plafoniera["aliases"] == [None, "luce grande"]  # None: il nome dell'entità
+    assert wanted["cover.tapparella_soggiorno"]["aliases"] == ["persiana del salotto"]
+    assert wanted["cover.tapparella_cucina"]["aliases"] == [None]  # solo il nome
     assert plafoniera["area_id"] == "soggiorno"  # dal dispositivo
     assert wanted["cover.tapparella_cucina"]["device_class"] == "shutter"  # dallo stato
     assert wanted["cover.basculante_garage"]["device_class"] == "garage"

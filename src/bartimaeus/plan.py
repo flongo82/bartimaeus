@@ -1,6 +1,6 @@
 """Il piano: l'elenco di azioni su Home Assistant che Bartimaeus propone.
 
-Un piano arriva dall'agente (o, in futuro, dalla corsia veloce) e non viene
+Un piano arriva dall'agente o dalla corsia veloce, e non viene
 mai eseguito così com'è: prima lo si valida contro il catalogo, poi lo
 giudica la policy. Anche la frase con cui lo si descrive all'utente è
 costruita qui, dal piano validato, e non dal testo dell'LLM: ciò che
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from string import Formatter
 from typing import Any
 
 from bartimaeus.ha.catalog import Catalog, Entity, Service
@@ -137,9 +138,17 @@ def _validate_value(
 
 # Frasi con cui descrivere le azioni all'utente: la prima per proporle, la
 # seconda a cose fatte. Le chiavi "dominio.servizio" vincono su quelle col
-# solo servizio; {nomi} sono i dispositivi, gli altri segnaposto i parametri.
+# solo servizio, e una chiave con i parametri ("servizio+parametro") vince su
+# quella senza. {nomi} sono i dispositivi, gli altri segnaposto i parametri;
+# {al_x} è il numero x con l'articolo ("al 40", "all'80"). I parametri che la
+# frase non nomina vengono elencati dopo: l'utente conferma tutto ciò che
+# verrà eseguito, non solo ciò che la frase sa dire.
 _PHRASES: dict[str, tuple[str, str]] = {
     "turn_on": ("accendo {nomi}", "ho acceso {nomi}"),
+    "light.turn_on+brightness_pct": (
+        "accendo {nomi} {al_brightness_pct}%",
+        "ho acceso {nomi} {al_brightness_pct}%",
+    ),
     "turn_off": ("spengo {nomi}", "ho spento {nomi}"),
     "toggle": ("inverto {nomi}", "ho invertito {nomi}"),
     "open_cover": ("apro {nomi}", "ho aperto {nomi}"),
@@ -149,6 +158,10 @@ _PHRASES: dict[str, tuple[str, str]] = {
     "set_temperature": (
         "imposto {nomi} a {temperature} gradi",
         "ho impostato {nomi} a {temperature} gradi",
+    ),
+    "set_temperature+hvac_mode+temperature": (
+        "imposto {nomi} a {temperature} gradi in modalità {hvac_mode}",
+        "ho impostato {nomi} a {temperature} gradi in modalità {hvac_mode}",
     ),
     "set_hvac_mode": (
         "imposto {nomi} in modalità {hvac_mode}",
@@ -192,15 +205,21 @@ def _describe_action(action: Action, catalog: Catalog, done: bool) -> str:
     if action.domain in _NOUNS:
         singular, plural = _NOUNS[action.domain]
         targets = f"{singular if len(names) == 1 else plural} {targets}"
-    phrases = _PHRASES.get(f"{action.domain}.{action.service}") or _PHRASES.get(action.service)
+    phrases = _phrases_for(action)
     if phrases is not None:
+        template = phrases[1 if done else 0]
         data = {name: _spoken(value) for name, value in action.data.items()}
-        if _is_number(action.data.get("position")):
-            data["al_position"] = _al(action.data["position"])
+        for name, value in action.data.items():
+            if _is_number(value):
+                data[f"al_{name}"] = _al(value)
         try:
-            return phrases[1 if done else 0].format(**data, nomi=targets)
+            text = template.format(**data, nomi=targets)
         except (KeyError, IndexError, ValueError, TypeError):
             pass
+        else:
+            used = {f.removeprefix("al_") for _, f, _, _ in Formatter().parse(template) if f}
+            unsaid = [_say_parameter(k, v) for k, v in action.data.items() if k not in used]
+            return text + (f" ({', '.join(unsaid)})" if unsaid else "")
     details = ", ".join(f"{k}={v}" for k, v in action.data.items())
     verb = "ho eseguito" if done else "eseguo"
     return (
@@ -208,6 +227,26 @@ def _describe_action(action: Action, catalog: Catalog, done: bool) -> str:
         + (f" ({details})" if details else "")
         + f" su {targets}"
     )
+
+
+def _phrases_for(action: Action) -> tuple[str, str] | None:
+    """La frase che dice più parametri dell'azione; a parità, quella del dominio."""
+    best: tuple[tuple[int, bool], tuple[str, str]] | None = None
+    for key, phrases in _PHRASES.items():
+        base, *params = key.split("+")
+        if base not in (f"{action.domain}.{action.service}", action.service):
+            continue
+        if not set(params) <= set(action.data):
+            continue
+        score = (len(params), base != action.service)
+        if best is None or score > best[0]:
+            best = (score, phrases)
+    return best[1] if best else None
+
+
+def _say_parameter(name: str, value: Any) -> str:
+    # Un codice non si ripete ad alta voce.
+    return "con il codice" if name == "code" else f"{name} {_spoken(value)}"
 
 
 def _spoken(value: Any) -> Any:

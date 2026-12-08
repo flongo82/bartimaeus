@@ -11,6 +11,7 @@ from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
+from tests.test_dialog_fast_lane import CLOSE_KITCHEN_SHUTTER
 
 
 def settings_for(fake: FakeHomeAssistant) -> Settings:
@@ -88,6 +89,7 @@ def chat_args(**overrides: object) -> argparse.Namespace:
         "stanza": None,
         "dettagli": True,
         "attesa_conferma": 120.0,
+        "senza_corsia_veloce": False,
     }
     return argparse.Namespace(**(values | overrides))
 
@@ -256,6 +258,52 @@ async def test_registro_when_empty_or_disabled(
     out = capsys.readouterr().out
     assert "è vuoto" in out
     assert "disattivato" in out
+
+
+async def test_chat_uses_the_fast_lane_of_home_assistant(
+    fake_ha: FakeHomeAssistant, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.on_service = closing_reaction(fake_ha)
+    fake_ha.recognitions["chiudi la tapparella della cucina"] = CLOSE_KITCHEN_SHUTTER
+    settings = replace(settings_for(fake_ha), audit_path=tmp_path / "registro.jsonl")
+    claude = FakeClaude()  # se venisse chiamato, fallirebbe
+    read = scripted(["s", "chiudi la tapparella della cucina", "sì", "/esci"])
+
+    await cli._chat(
+        settings, chat_args(casa_di_prova=False, esegui=True), client=claude, read_line=read
+    )
+
+    out = capsys.readouterr().out
+    assert "corsia veloce: usata (HassTurnOff, " in out
+    assert "bartimaeus> Fatto: ho chiuso Tapparella cucina." in out
+    assert claude.requests == []
+    [call] = fake_ha.commands("call_service")
+    assert (call["domain"], call["service"]) == ("cover", "close_cover")
+
+    assert await cli._registro(settings, argparse.Namespace(ultime=2)) == 0
+    shown = capsys.readouterr().out
+    assert "corsia veloce: usata (HassTurnOff)" in shown
+
+
+async def test_chat_without_the_fast_lane_asks_the_agent(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_ha.recognitions["chiudi la tapparella della cucina"] = CLOSE_KITCHEN_SHUTTER
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["chiudi la tapparella della cucina", "/esci"])
+
+    await cli._chat(
+        settings_for(fake_ha),
+        chat_args(casa_di_prova=False, senza_corsia_veloce=True),
+        client=claude,
+        read_line=read,
+    )
+
+    assert "Chiudo Tapparella cucina. Confermi?" in capsys.readouterr().out
+    assert len(claude.requests) == 1
+    assert fake_ha.commands("conversation/agent/homeassistant/debug") == []
 
 
 async def test_chat_esegui_refuses_red_actions_without_a_real_second_factor(

@@ -46,6 +46,8 @@ class FakeHomeAssistant:
         self.silent_commands: set[str] = set()
         # Servizi ("dominio.servizio") che rispondono con un errore.
         self.failing_services: set[str] = set()
+        # Frase -> risultato del riconoscitore di Assist; le altre non le riconosce.
+        self.recognitions: dict[str, Any] = {}
         # Chiamato a ogni call_service prima di rispondere, es. per mandare eventi.
         self.on_service: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         self._sockets: list[web.WebSocketResponse] = []
@@ -142,6 +144,8 @@ class FakeHomeAssistant:
                 if key in self.failing_services:
                     raise CommandError("home_assistant_error", f"{key} non riuscito")
                 return {"context": {"id": "ctx"}, "response": None}
+            case "conversation/agent/homeassistant/debug":
+                return {"results": [self.recognitions.get(t) for t in message["sentences"]]}
             case "subscribe_events":
                 self.subscriptions[message["id"]] = message.get("event_type", "*")
                 return None

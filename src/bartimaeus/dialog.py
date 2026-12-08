@@ -3,7 +3,9 @@
 `Brain` è il punto d'ingresso che useranno sia la chat da terminale sia,
 in futuro, l'integrazione con Home Assistant. Le conferme ("sì" / "no") e
 la richiesta di annullare l'ultimo comando sono interpretate con regole
-fisse, senza LLM.
+fisse, senza LLM. I comandi semplici li riconosce, se c'è, la corsia veloce
+(vedi `fast_lane`); tutto il resto va all'agente. Da qualunque parte arrivi,
+un piano passa per la stessa policy e le stesse conferme.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from datetime import datetime
 from bartimaeus.agent import Agent, AgentReply, Conversation
 from bartimaeus.audit import AuditLog, turn_entry
 from bartimaeus.execution import WORKED, ExecutionReport, Executor
+from bartimaeus.fast_lane import FastLane, FastLaneResult
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.plan import Plan, describe_plan, join_names, validate_plan
 from bartimaeus.policy import Decision, Outcome, PolicyConfig, evaluate
@@ -46,6 +49,8 @@ class PendingConfirmation:
     expires_at: float
     # True se il piano annulla l'ultimo comando.
     undo: bool = False
+    # Se il piano non viene dall'agente: come presentargli l'esito (vedi `_tell`).
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,8 @@ class Turn:
     report: ExecutionReport | None = None
     # Esito del secondo fattore, se è stato chiesto.
     second_factor: bool | None = None
+    # Cosa ha deciso la corsia veloce, se c'è.
+    fast_lane: FastLaneResult | None = None
 
     @property
     def outcome(self) -> str:
@@ -118,6 +125,7 @@ class Brain:
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] = datetime.now,
         audit: AuditLog | None = None,
+        fast_lane: FastLane | None = None,
     ) -> None:
         self._agent = agent
         self._catalog = catalog
@@ -129,6 +137,7 @@ class Brain:
         self._clock = clock
         self._wall_clock = wall_clock
         self._audit = audit
+        self._fast_lane = fast_lane
 
     async def handle(self, session: Session, text: str) -> Turn:
         try:
@@ -164,7 +173,7 @@ class Brain:
             answer = parse_yes_no(text)
             if self._clock() > pending.expires_at:
                 self._tell(
-                    session, "Annullato: l'utente non ha confermato in tempo.", undo=pending.undo
+                    session, "Annullato: l'utente non ha confermato in tempo.", note=pending.note
                 )
                 if answer is not None:
                     # Un sì o un no fuori tempo non va interpretato dall'agente.
@@ -178,7 +187,7 @@ class Brain:
                 if answer is True:
                     return await self._confirmed(session, pending)
                 if answer is False:
-                    self._tell(session, "Annullato dall'utente.", undo=pending.undo)
+                    self._tell(session, "Annullato dall'utente.", note=pending.note)
                     return Turn(
                         "Va bene, non faccio niente.",
                         pending.plan,
@@ -188,28 +197,46 @@ class Brain:
                 self._tell(
                     session,
                     "Annullato: invece di confermare, l'utente ha detto altro (vedi messaggio).",
-                    undo=pending.undo,
+                    note=pending.note,
                 )
 
         if is_undo_request(text):
             return self._undo(session)
 
         catalog = self._catalog()
-        reply = await self._agent.respond(session.conversation, text, catalog, area=session.area)
-        if reply.plan is None:
-            return Turn(reply.text or "", agent=reply)
+        fast = None
+        if self._fast_lane is not None:
+            fast = await self._fast_lane.propose(text, catalog)
+        if fast is not None and fast.plan is not None:
+            plan = fast.plan
+            turn = Turn("", plan, fast_lane=fast)
+        else:
+            reply = await self._agent.respond(
+                session.conversation, text, catalog, area=session.area
+            )
+            if reply.plan is None:
+                return Turn(reply.text or "", agent=reply, fast_lane=fast)
+            plan = reply.plan
+            turn = Turn("", plan, agent=reply, fast_lane=fast)
 
-        plan = reply.plan
         decision = self._evaluate(plan, catalog, session)
         description = describe_plan(plan, catalog)
-        turn = Turn("", plan, decision, agent=reply)
+        turn.decision = decision
+        note = None
+        if turn.agent is None:
+            # L'agente non ha visto la frase: gli si racconta insieme all'esito.
+            note = (
+                f"l'utente ha detto «{text}» e l'ho capito senza di te: "
+                f"{description[:1].lower()}{description[1:]}."
+            )
 
         if decision.outcome is Outcome.DENY:
-            self._deny(session, turn, decision)
+            self._deny(session, turn, decision, note=note)
         elif decision.outcome is Outcome.EXECUTE:
-            await self._run(session, turn, catalog)
+            await self._run(session, turn, catalog, note=note)
         else:
-            self._ask(session, turn, PendingConfirmation(plan, decision, description, 0.0))
+            pending = PendingConfirmation(plan, decision, description, 0.0, note=note)
+            self._ask(session, turn, pending)
             turn.speech = f"{description}. {turn.speech}"
         return turn
 
@@ -234,28 +261,28 @@ class Brain:
             self._tell(
                 session,
                 "Non eseguito: nel frattempo la casa è cambiata (" + "; ".join(problems) + ").",
-                undo=pending.undo,
+                note=pending.note,
             )
             turn.speech = "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
             return turn
         decision = self._evaluate(pending.plan, catalog, session)
         turn.decision = decision
         if decision.outcome is Outcome.DENY:
-            self._deny(session, turn, decision, undo=pending.undo)
+            self._deny(session, turn, decision, note=pending.note)
             return turn
         if Outcome.CONFIRM_SECOND_FACTOR in (decision.outcome, pending.decision.outcome):
             if self._second_factor is None:
                 self._tell(
-                    session, "Non eseguito: secondo fattore non disponibile.", undo=pending.undo
+                    session, "Non eseguito: secondo fattore non disponibile.", note=pending.note
                 )
                 turn.speech = "Il secondo fattore non è ancora disponibile, quindi non lo faccio."
                 return turn
             turn.second_factor = await self._second_factor(pending.plan, pending.description)
             if not turn.second_factor:
-                self._tell(session, "Non eseguito: secondo fattore negato.", undo=pending.undo)
+                self._tell(session, "Non eseguito: secondo fattore negato.", note=pending.note)
                 turn.speech = "Il secondo fattore non è stato confermato, quindi non lo faccio."
                 return turn
-        await self._run(session, turn, catalog, undo=pending.undo)
+        await self._run(session, turn, catalog, undo=pending.undo, note=pending.note)
         return turn
 
     def _undo(self, session: Session) -> Turn:
@@ -288,9 +315,11 @@ class Brain:
         plan = restore.plan
         decision = self._evaluate(plan, catalog, session)
         turn.plan, turn.decision = plan, decision
-        pending = PendingConfirmation(plan, decision, describe_plan(plan, catalog), 0.0, undo=True)
+        pending = PendingConfirmation(
+            plan, decision, describe_plan(plan, catalog), 0.0, undo=True, note=_UNDO_NOTE
+        )
         if decision.outcome is Outcome.DENY:
-            self._deny(session, turn, decision, undo=pending.undo)
+            self._deny(session, turn, decision, note=pending.note)
             return turn
         # Si chiede conferma anche se la policy direbbe di eseguire: `_ask` lo fa
         # sempre, e nel registro resta la decisione vera della policy.
@@ -311,24 +340,32 @@ class Brain:
         return evaluate(plan, catalog, self._policy, session.role, now=self._wall_clock().time())
 
     def _deny(
-        self, session: Session, turn: Turn, decision: Decision, *, undo: bool = False
+        self, session: Session, turn: Turn, decision: Decision, *, note: str | None = None
     ) -> None:
         self._tell(
-            session, "Negato dalla policy di sicurezza: " + "; ".join(decision.reasons), undo=undo
+            session, "Negato dalla policy di sicurezza: " + "; ".join(decision.reasons), note=note
         )
         turn.speech = f"Non posso farlo: {decision.reasons[0]}."
 
-    def _tell(self, session: Session, outcome: str, *, undo: bool = False) -> None:
-        """Riferisce all'agente l'esito: del suo piano, o di un annulla che lui non ha visto."""
-        if undo:
-            session.conversation.add_note(
-                f"l'utente ha chiesto di annullare l'ultimo comando. {outcome}"
-            )
+    def _tell(self, session: Session, outcome: str, *, note: str | None = None) -> None:
+        """Riferisce all'agente l'esito del suo piano.
+
+        Con `note`, il piano non era suo (un annulla, la corsia veloce): l'esito
+        gli arriva come nota alla frase dopo, preceduto da `note`.
+        """
+        if note is not None:
+            session.conversation.add_note(f"{note} {outcome}")
         else:
             session.conversation.record_outcome(outcome)
 
     async def _run(
-        self, session: Session, turn: Turn, catalog: Catalog, *, undo: bool = False
+        self,
+        session: Session,
+        turn: Turn,
+        catalog: Catalog,
+        *,
+        undo: bool = False,
+        note: str | None = None,
     ) -> None:
         assert turn.plan is not None
         plan = turn.plan
@@ -351,7 +388,7 @@ class Brain:
             outcome = "Eseguito in parte: " + "; ".join(problems) + "."
         else:
             outcome = "Eseguito."
-        self._tell(session, outcome, undo=undo)
+        self._tell(session, outcome, note=note)
         turn.speech = _speech_after(plan, catalog, report)
 
 
@@ -387,6 +424,8 @@ _PHRASES = {
 # Parole che possono accompagnare un sì o un no senza cambiarne il senso.
 _FILLERS = frozenset("grazie pure dai per favore bartimeus bartimaeus allora beh".split())
 
+
+_UNDO_NOTE = "l'utente ha chiesto di annullare l'ultimo comando."
 
 # Frasi (normalizzate, senza le parole di riempimento) che chiedono di annullare
 # l'ultimo comando eseguito.

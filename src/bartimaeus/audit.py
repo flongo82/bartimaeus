@@ -110,6 +110,14 @@ def turn_entry(
                 for r in turn.report.results
             ],
         }
+    if turn.fast_lane is not None:
+        fast = turn.fast_lane
+        entry["corsia_veloce"] = {
+            "usata": fast.plan is not None,
+            "intento": fast.intent,
+            "motivo": fast.reason or None,
+            "secondi": round(fast.elapsed, 3),
+        }
     if turn.agent is not None:
         usage = turn.agent.usage
         entry["agente"] = {

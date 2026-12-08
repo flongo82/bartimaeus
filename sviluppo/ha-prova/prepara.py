@@ -74,7 +74,10 @@ def wanted_entities(house: dict[str, Any]) -> dict[str, dict[str, Any]]:
         attrs = attributes.get(entity_id, {})
         wanted[entity_id] = {
             "name": entry.get("name") or attrs.get("friendly_name") or entry.get("original_name"),
-            "aliases": [a for a in detail.get("aliases", []) if a],
+            # None sta per "il nome dell'entità": senza, Assist non la
+            # riconosce per nome ma solo per alias. Come in HA, se la casa dei
+            # test non dice niente vale il solo nome.
+            "aliases": list(detail.get("aliases") or [None]),
             "area_id": entry.get("area_id") or device.get("area_id"),
             "device_class": detail.get("original_device_class") or attrs.get("device_class"),
             "hidden_by": entry.get("hidden_by"),

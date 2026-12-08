@@ -8,6 +8,7 @@ Assistente vocale agentico per Home Assistant: lo chiami per nome, gli parli in 
 
 - **Catalogo delle capacità.** Bartimaeus si collega a Home Assistant, legge piani, stanze, dispositivi, entità e servizi, e resta aggiornato quando aggiungi o modifichi qualcosa.
 - **Agente** (Claude). Capisce la richiesta e propone un piano di azioni.
+- **Corsia veloce.** I comandi semplici ("spegni la luce della cucina", "tapparella del soggiorno al 30%") li riconosce Home Assistant in pochi millisecondi, senza LLM. Il piano che ne esce passa dalla stessa policy e dalle stesse conferme di quelli dell'agente.
 - **Policy di sicurezza** con ruoli. Decide se eseguire, chiedere conferma o chiedere anche un secondo fattore. Sulle azioni delicate non va a intuito: se l'agente ha dovuto fare ipotesi, le rifiuta. Si configura in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
 - **Conferme vocali.** Il "sì" e il "no" sono interpretati con regole fisse, senza LLM.
 - **Esecuzione con verifica.** Le azioni confermate partono verso Home Assistant, e Bartimaeus controlla che ogni dispositivo reagisca. Al primo errore si ferma e dice cosa ha fatto e cosa no.
@@ -50,9 +51,24 @@ Dopo ogni azione Bartimaeus segue gli eventi di HA e controlla che lo stato camb
 
 "Annulla", "torna indietro" o "rimetti com'era" rimettono com'era ciò che l'ultimo comando ha cambiato, entro 10 minuti. Sono frasi fisse, riconosciute senza LLM. Bartimaeus costruisce dallo stato di prima un piano come quelli dell'agente: lo valida, lo giudica con la policy e chiede sempre conferma. Per esempio "Per annullare l'ultimo comando: porto Tapparella cucina all'80%. Confermi?". Annullare una porta chiusa a chiave vuol dire sbloccarla, quindi serve il secondo fattore. Si ripristinano acceso/spento e luminosità, posizioni, modalità e temperature, serrature, valvole e volume. Ciò che non si può rimettere com'era viene detto: un colore, un brano in pausa, uno script già eseguito.
 
+### Corsia veloce
+
+Collegata a Home Assistant, la chat prova prima il riconoscitore di frasi di HA, quello di Assist, che risponde in 5–30 ms. Lo usa solo per capire la frase, mai per eseguirla. Se HA riconosce un comando semplice, Bartimaeus ne fa un piano senza chiamare l'agente; altrimenti la frase va all'agente, che ci mette 2–3 secondi. La corsia gestisce accendi/spegni, apri/chiudi, luminosità, posizione delle tapparelle, temperatura e scene, su luci, prese, ventilatori, tapparelle, termostati e TV.
+
+È prudente di proposito: basta un dubbio e decide l'agente. Vanno all'agente:
+
+- domande, negazioni, condizioni e tempi ("non", "se", "tra 5 minuti", "anzi"...);
+- frasi riconosciute solo in parte;
+- frasi senza stanza ("accendi la luce"), finché non si saprà da quale stanza si parla (Fase 2);
+- dispositivi delicati, cioè serrature, allarmi, valvole, garage, cancelli e porte;
+- un nome condiviso da più dispositivi;
+- frasi personalizzate e automazioni di HA.
+
+Poi, alla frase dopo, l'agente viene informato di cosa è stato fatto senza di lui. Sull'insieme di prove la corsia prende circa un quarto delle frasi e non ne sbaglia nessuna. HA riconosce un dispositivo per nome solo se è esposto ad Assist e se tra i suoi alias c'è anche il nome. `--senza-corsia-veloce` manda tutto all'agente, per confrontare.
+
 ### Registro
 
-Ogni frase aggiunge una riga a `~/.local/state/bartimaeus/registro.jsonl`, un file leggibile solo da te. La riga contiene ora, sessione, ruolo, stanza, frase, risposta, piano, decisione della policy con le ragioni, secondo fattore ed esito, con lo stato di ogni dispositivo prima e dopo. Per l'agente registra anche tempi, token e costo. `bartimaeus registro` mostra le ultime righe. Per spostarlo: `BARTIMAEUS_REGISTRO=percorso`; per disattivarlo: `BARTIMAEUS_REGISTRO=no`.
+Ogni frase aggiunge una riga a `~/.local/state/bartimaeus/registro.jsonl`, un file leggibile solo da te. La riga contiene ora, sessione, ruolo, stanza, frase, risposta, piano, decisione della policy con le ragioni, secondo fattore ed esito, con lo stato di ogni dispositivo prima e dopo. Per l'agente registra anche tempi, token e costo; per la corsia veloce, se è stata usata, l'intento riconosciuto e, se no, il motivo. `bartimaeus registro` mostra le ultime righe. Per spostarlo: `BARTIMAEUS_REGISTRO=percorso`; per disattivarlo: `BARTIMAEUS_REGISTRO=no`.
 
 ## Home Assistant di prova
 
