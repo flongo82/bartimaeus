@@ -103,7 +103,7 @@ The sample house and the eval set are in Italian: device names, sentences and ex
 
 To try Bartimaeus on a real Home Assistant there is a script that runs one with Podman, rootless and without Docker, as a systemd service of your user. It uses the official image and the Demo integration, which creates fake devices: lights, blinds, thermostats, locks, an alarm and more.
 
-The sandbox sees only the fake devices. The container has its own network, and port 8123 is open on this computer only. The configuration leaves out the integrations that look for devices on the network (zeroconf, ssdp, dhcp, bluetooth, usb). With the computer's network, at the first start HA had added the real Chromecast in the living room by itself.
+The sandbox sees only the fake devices. The container has its own network, and port 8123 is open on this computer only. The configuration leaves out the integrations that look for devices on the network (zeroconf, ssdp, dhcp, bluetooth, usb). With the computer's network, at the first start HA added a real media player it found on the home network by itself.
 
 ```bash
 dev/sandbox/sandbox.sh install   # once: data folder, service, image
@@ -166,6 +166,41 @@ At the end the command sums up:
 - the agent's latency: median, 90th percentile and maximum;
 - tokens and cost, in total and per sentence.
 
+## Code map
+
+The path of a sentence through the code, all under [`src/bartimaeus`](src/bartimaeus):
+
+```
+cli.py (chat) ─► dialog.py (Brain)
+                  ├─ yes / no / undo: fixed phrases of the language pack, no LLM
+                  ├─ fast_lane.py: HA's recognizer ─┐
+                  ├─ agent.py: Claude, read-only tools ┴─► plan.py: validated against the catalog
+                  ├─ policy.py: run, confirm, second factor or deny
+                  ├─ execution.py: run on HA and check the effect
+                  └─ audit.py: one JSON line per sentence
+```
+
+| Module | What it does |
+|---|---|
+| [`ha/client.py`](src/bartimaeus/ha/client.py) | Client for Home Assistant's WebSocket API. |
+| [`ha/catalog.py`](src/bartimaeus/ha/catalog.py) | The catalog: floors, areas, devices, entities and services; the text the agent reads; search. |
+| [`ha/loader.py`](src/bartimaeus/ha/loader.py) | Builds the catalog from HA (or from the sample house) and keeps it up to date in real time. |
+| [`agent.py`](src/bartimaeus/agent.py) | The agent's instructions and tools. The model only reads and proposes: it never runs anything. |
+| [`fast_lane.py`](src/bartimaeus/fast_lane.py) | HA's sentence recognizer, used only to understand simple commands. |
+| [`plan.py`](src/bartimaeus/plan.py) | The plan: actions, parameters and assumptions; validation and description in words. |
+| [`policy.py`](src/bartimaeus/policy.py) | Risk levels, roles, quiet hours and limits, configured in [`data/policy.toml`](src/bartimaeus/data/policy.toml). |
+| [`dialog.py`](src/bartimaeus/dialog.py) | The conversation: confirmations and their expiry, second factor, undo requests. |
+| [`execution.py`](src/bartimaeus/execution.py) | Executors: dry run, simulated (sample house), real HA with verification of the effect. |
+| [`simulation.py`](src/bartimaeus/simulation.py) | The expected state of an entity after an action. |
+| [`undo.py`](src/bartimaeus/undo.py) | The state before each command, and the plan that puts it back. |
+| [`audit.py`](src/bartimaeus/audit.py) | The audit log. |
+| [`verify.py`](src/bartimaeus/verify.py) | `bartimaeus verify`. |
+| [`evals.py`](src/bartimaeus/evals.py) | The eval set, with the cases in [`data/evals.toml`](src/bartimaeus/data/evals.toml). |
+| [`languages/`](src/bartimaeus/languages) | The language packs. |
+| [`config.py`](src/bartimaeus/config.py), [`cli.py`](src/bartimaeus/cli.py) | Environment variables and terminal commands. |
+
+For a safety review, the places where a mistake costs the most are `policy.py` with `policy.toml`, the confirmations in `dialog.py`, `execution.py`, and the instructions in `agent.py`. The tests replace HA and Claude with [`tests/fake_ha.py`](tests/fake_ha.py) and [`tests/fake_claude.py`](tests/fake_claude.py).
+
 ## Tests
 
 ```bash
@@ -174,3 +209,7 @@ At the end the command sums up:
 ```
 
 The tests need neither Home Assistant nor the Claude API. They use a fake server that speaks the same WebSocket protocol as HA and a fake Claude that answers from a script.
+
+## License
+
+Copyright 2026 Francesco Longo. Licensed under the [Apache License, Version 2.0](LICENSE).

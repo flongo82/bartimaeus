@@ -3,6 +3,8 @@ name = "bartimaeus"
 version = "0.1.0"
 description = "Agentic voice assistant for Home Assistant"
 readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "Francesco Longo" }]
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.9",
@@ -16,6 +18,9 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
 ]
+
+[project.urls]
+Repository = "https://github.com/flongo82/bartimaeus"
 
 [project.scripts]
 bartimaeus = "bartimaeus.cli:main"

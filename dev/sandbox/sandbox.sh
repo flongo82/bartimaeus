@@ -16,8 +16,8 @@
 #   - It sits in a private Podman network, and port 8123 is open on
 #     localhost only. With the computer's network (Network=host) HA received
 #     the announcements of the devices in the house and, before onboarding,
-#     added them without asking: that is how the real Chromecast in the living
-#     room got in. And anyone on the home network could do the onboarding and
+#     added them without asking: that is how a real media player got in.
+#     And anyone on the home network could do the onboarding and
 #     become its owner. The sandbox must see only the fake devices.
 #   - Right after boot it waits 10 seconds: Podman's first command creates
 #     its pause process (catatonit) and, if systemd reloads its units in the
