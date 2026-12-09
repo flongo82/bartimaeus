@@ -13,6 +13,9 @@ conversation ID: "sì" answers the "Confermi?" before it. A turn passes if
 Bartimaeus's outcome is the expected one: confirm, confirm_second_factor,
 executed, partial, failed, cancelled, denied, reply, undo (the sentence was
 taken as an undo) or false_wake (played only with --two-step, see below).
+A turn may also give the plan, written as in the eval set, for example
+"plan": ["cover.close_cover(cover.tapparella_soggiorno)"]: then the plan
+Bartimaeus proposed or ran must do the same.
 
 With --two-step the bench does what a client checking the wake word would do:
 speech to text first; then, on a turn that starts with the wake word, the text
@@ -49,6 +52,8 @@ import aiohttp
 
 from bartimaeus.config import load_settings
 from bartimaeus.dialog import strip_name
+from bartimaeus.evals import format_plan, parse_action, plan_matches
+from bartimaeus.plan import Action
 
 RATE = 16_000
 CHUNK = RATE * 2 // 10  # 100 ms of 16-bit mono audio
@@ -66,6 +71,8 @@ class TurnResult:
     kind: str | None = None
     speech: str | None = None
     expects: str | None = None
+    plan: str | None = None
+    expected_plan: str | None = None
     listen: bool = False
     error: str | None = None
     stt_s: float | None = None  # from the end of the audio to the text
@@ -211,7 +218,16 @@ async def play_turn(
     result.listen = output.get("continue_conversation") is True
     if entry := audit.last_entry():
         result.outcome, result.kind = entry.get("outcome"), entry.get("kind")
+        actions = (entry.get("plan") or {}).get("actions") or []
+        if actions:
+            result.plan = format_plan(_action(a) for a in actions)
     return output.get("conversation_id") or conversation_id
+
+
+def _action(entry: dict[str, Any]) -> Action:
+    return Action(
+        entry["domain"], entry["service"], tuple(entry["entity_ids"]), entry.get("data") or {}
+    )
 
 
 async def transcribe(
@@ -242,6 +258,11 @@ def _between(start: float | None, end: float | None) -> float | None:
 
 
 def _passed(result: TurnResult) -> bool:
+    if result.expected_plan is not None:
+        expected = [parse_action(a) for a in result.expected_plan.split(" + ")]
+        actual = [parse_action(a) for a in result.plan.split(" + ")] if result.plan else []
+        if not plan_matches(actual, expected):
+            return False
     if result.expect == "undo":
         return result.kind == "undo"
     return result.outcome == result.expect
@@ -291,6 +312,8 @@ async def main(argv: list[str] | None = None) -> int:
                 result = TurnResult(
                     dialog["dialog"], turn["said"], turn["expect"], turn.get("wake", not listen)
                 )
+                if "plan" in turn:
+                    result.expected_plan = " + ".join(turn["plan"])
                 wav = turn.get("wav_named", turn["wav"]) if args.two_step else turn["wav"]
                 pcm = read_pcm(args.bench / wav)
                 conversation_id = await play_turn(
@@ -313,6 +336,8 @@ def _print(r: TurnResult) -> None:
     got = r.kind if r.expect == "undo" else r.outcome
     print(f"  {mark} «{r.said}» → heard «{r.heard}»" + (" (wake)" if r.wake else ""))
     print(f"      {got} (expected {r.expect}) · {timing}")
+    if r.expected_plan is not None:
+        print(f"      plan {r.plan} (expected {r.expected_plan})")
     if r.speech:
         print(f"      «{r.speech}»" + (f" · expects {r.expects}" if r.expects else ""))
     if r.error:

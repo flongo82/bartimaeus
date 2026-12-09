@@ -113,6 +113,9 @@ Restart=on-failure
 RestartSec=30
 # The first start downloads the model.
 TimeoutStartSec=900
+# The model stays in memory: after hours of silence the system had moved
+# half of it to swap, and the first sentence took 2 seconds instead of 0.3.
+MemorySwapMax=0
 EOF
 }
 
