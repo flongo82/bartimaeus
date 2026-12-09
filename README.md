@@ -93,7 +93,7 @@ Codes are never written: a parameter named `code`, `pin`, `password` or `passcod
 
 ### What leaves the house
 
-The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
+The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome, and neither do "thanks", "ok" or the name alone; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
 
 Bartimaeus never receives audio: through Home Assistant, speech becomes text in the Assist pipeline. With Whisper on your own computer, as in the sandbox, the audio stays in the house; with a cloud speech service it does not. Between Home Assistant and `bartimaeus serve` there is only text, on this computer unless you move the service elsewhere.
 
@@ -136,6 +136,13 @@ What keeps it safe:
 - If Bartimaeus does not answer, the integration says so; if it refuses the secret, Home Assistant asks for the new one.
 
 Bartimaeus answers in the pipeline's language if it speaks it (Italian, English), otherwise in its own. The integration is tried on the sandbox HA, below; it has no automatic tests, because the project's tests do not install Home Assistant.
+
+For voice clients, such as a phone app with its own wake word:
+- a sentence may start with the name ("Bartimeus, …", even as speech recognition writes it, "Bartimaus"), after one or two short words at most: Bartimaeus leaves it out. The name alone gets "Dimmi." ("I'm listening.") and the microphone stays open, while a confirmation waiting for its answer keeps waiting;
+- "thanks", "ok" and the like get a short answer without the agent, unless they answer one of its questions;
+- the reply's `extra_data` (in `intent_output.response.speech.plain` of the pipeline's `intent-end` event) holds Bartimaeus's `outcome` and what it `expects` next: `yes_no` (a confirmation), `answer` (any other question) or `nothing`. A client can use it to wait less for the end of a yes than of a whole sentence.
+
+Deciding whether a sentence came from a false wake-up is up to the client: Home Assistant does not tell an agent whether the text followed a wake word, was typed, or came from a satellite that strips the wake word itself.
 
 ## Languages
 
@@ -201,6 +208,8 @@ BARTIMAEUS_ENV=.env.sandbox BARTIMAEUS_MODEL=claude-haiku-5-5 .venv/bin/bartimae
 
 For voice, `install --whisper` also installs Whisper (the Wyoming server of the Home Assistant ecosystem): a second service, `bartimaeus-whisper`, on localhost:10300 only, which starts and stops with HA. The image takes 2.4 GB; at the first start it downloads the model, [Canary-1b-v2](https://huggingface.co/istupakov/canary-1b-v2-onnx) (int8, about 1 GB, CC BY 4.0), into `~/.local/share/bartimaeus/whisper`, and from then on the audio never leaves this computer. Canary is told the language; Whisper's default for Italian, Fluid Speech Pro, guesses it from the audio, and wrote a lone "sì" as the English letter "C". In HA: Settings → Devices & services → Add integration → Wyoming Protocol, host `127.0.0.1`, port `10300`; then a pipeline with Whisper as speech to text.
 
+To replay recorded voice turns through the pipeline, [`dev/voice_bench.py`](dev/voice_bench.py) reads a folder with the audio a voice client would send and a `manifest.json` of dialogs, each with the outcome expected at every turn; it plays every dialog as one conversation and reads the outcome from the audit log (`--two-step` first turns speech into text and checks the name, as a client with a wake word would). It needs `serve` running with the same settings: `BARTIMAEUS_ENV=.env.sandbox .venv/bin/python dev/voice_bench.py BENCH_DIR`.
+
 The other commands are `stop`, `status`, `log` (`log whisper` for Whisper's), `show` and `remove`; `remove --data` also deletes data, users, tokens and models. The service does not start by itself at boot. HA's data lives in `~/.local/share/bartimaeus/sandbox` (`BARTIMAEUS_SANDBOX_DATA` to change it), outside the repository.
 
 ## Eval set
@@ -231,7 +240,7 @@ The path of a sentence through the code, all under [`src/bartimaeus`](src/bartim
 ```
 cli.py (chat)
 server.py (serve, for HA) ─► dialog.py (Brain)
-                  ├─ yes / no / undo: fixed phrases of the language pack, no LLM
+                  ├─ name, thanks, yes / no / undo: fixed phrases of the language pack, no LLM
                   ├─ fast_lane.py: HA's recognizer ─┐
                   ├─ agent.py: Claude, read-only tools ┴─► plan.py: validated against the catalog
                   ├─ policy.py: run, confirm, second factor or deny

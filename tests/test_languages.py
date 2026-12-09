@@ -156,6 +156,13 @@ def test_misheard_words_are_normalized(language: Language) -> None:
 
 
 @pytest.mark.parametrize("language", PACKS, ids=LANGUAGES)
+def test_small_talk_is_normalized(language: Language) -> None:
+    # Compared with the whole normalized sentence, like the misheard words.
+    words = re.compile(r"[a-z0-9]+( [a-z0-9]+)*")
+    assert [k for k in language.small_talk if not words.fullmatch(k)] == []
+
+
+@pytest.mark.parametrize("language", PACKS, ids=LANGUAGES)
 def test_every_undo_phrase_can_be_recognized(language: Language) -> None:
     # The fillers are removed before comparing: a phrase with one would never match.
     assert [p for p in language.undo_phrases if set(p.split()) & language.fillers] == []

@@ -9,7 +9,11 @@ to say, and whether to listen again because a question waits for its answer.
     POST /api/conversation  {"text", "conversation_id", "language",
                              "user_id", "device_id", "area"}
                         ->  {"speech", "continue_conversation", "outcome",
-                             "conversation_id", "language"}
+                             "expects", "conversation_id", "language"}
+
+"expects" says what the next sentence should be: "yes_no" (a confirmation),
+"answer" (any other question) or "nothing". A voice client can use it, for
+example, to wait less for the end of a yes than of a whole sentence.
     GET  /api/status    ->  {"name", "version", "language", "languages", "dry_run"}
 
 What keeps it safe:
@@ -177,6 +181,7 @@ class Service:
             "speech": speech,
             "continue_conversation": listen,
             "outcome": outcome,
+            "expects": _expects(outcome, listen),
             "conversation_id": conversation_id,
             "language": language.code,
         }
@@ -286,3 +291,10 @@ async def start(service: Service, secret: str, host: str, port: int) -> web.AppR
         await runner.cleanup()
         raise
     return runner
+
+
+def _expects(outcome: str, listen: bool) -> str:
+    """What the next sentence should be: "yes_no", "answer" or "nothing"."""
+    if not listen:
+        return "nothing"
+    return "yes_no" if outcome in ("confirm", "confirm_second_factor") else "answer"

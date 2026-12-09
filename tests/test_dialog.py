@@ -7,7 +7,14 @@ from typing import Any
 import pytest
 
 from bartimaeus.agent import AgentReply, Conversation
-from bartimaeus.dialog import Brain, Session, is_doubt, parse_yes_no
+from bartimaeus.dialog import (
+    DRY_RUN_OUTCOME,
+    Brain,
+    Session,
+    is_doubt,
+    parse_yes_no,
+    strip_name,
+)
 from bartimaeus.execution import DryRunExecutor, EntityResult, ExecutionReport, Status
 from bartimaeus.ha.catalog import Catalog, build_catalog
 from bartimaeus.languages import Language, get_language
@@ -118,6 +125,106 @@ async def test_a_question_from_the_agent_waits_for_the_answer(
     assert turn.outcome == "reply"
 
 
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        ("Bartimeus, accendi la luce.", "accendi la luce."),
+        ("Bartimaus", ""),  # how Canary wrote it
+        ("bartimeo annulla", "annulla"),
+        ("Barti meus chiudi", "chiudi"),
+        ("ok, Bartimeus, spegni", "spegni"),  # what the wake word let through first
+        ("accendi la luce", "accendi la luce"),
+        ("Bartolomeo dorme", "Bartolomeo dorme"),
+        ("accendi la luce, Bartimeus", "accendi la luce, Bartimeus"),  # only at the start
+        ("luce Bartimeus", "luce Bartimeus"),  # a real word first, not a leftover
+        ("o s' Bartimeus apri", "apri"),
+    ],
+)
+def test_strip_name(text: str, left: str) -> None:
+    assert strip_name(text) == left
+
+
+async def test_the_name_is_left_out(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(text="Ci sono 20 gradi."))
+    await brain.handle(Session(role="adult"), "Bartimeus, che temperatura c'è?")
+    assert agent.heard == ["che temperatura c'è?"]
+
+
+async def test_the_name_alone_waits_for_the_request(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock)
+    turn = await brain.handle(Session(role="adult"), "Bartimaus.")
+    assert turn.speech == "Dimmi."
+    assert turn.awaiting_reply
+    assert turn.outcome == "reply"
+    assert agent.heard == []
+
+
+async def test_the_name_alone_keeps_a_confirmation_waiting(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=LIGHT_ON))
+    session = Session(role="adult")
+    await brain.handle(session, "accendi la luce in cucina")
+
+    turn = await brain.handle(session, "Bartimeus")
+    assert turn.speech == "Dimmi."
+    turn = await brain.handle(session, "sì")
+
+    assert turn.executed
+    assert executor.executed == [LIGHT_ON]
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "reply"),
+    [
+        (IT, "Grazie.", "Prego."),
+        (IT, "Bartimeus, va bene", "Ok."),
+        (EN, "Thank you!", "You're welcome."),
+        (EN, "ok", "Okay."),
+    ],
+)
+async def test_thanks_and_ok_need_no_agent(
+    catalog: Catalog,
+    executor: DryRunExecutor,
+    clock: Clock,
+    language: Language,
+    text: str,
+    reply: str,
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, language=language)
+    turn = await brain.handle(Session(role="adult"), text)
+    assert turn.speech == reply
+    assert not turn.awaiting_reply
+    assert turn.outcome == "reply"
+    assert agent.heard == []
+
+
+async def test_ok_after_a_question_is_an_answer(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(text="Accendo quella della cucina?"),
+        AgentReply(plan=LIGHT_ON),
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "accendi la luce")
+
+    turn = await brain.handle(session, "ok")
+
+    assert agent.heard == ["accendi la luce", "ok"]
+    assert turn.plan == LIGHT_ON
+    # Only the next sentence answers the question: later, "ok" is just "ok".
+    await brain.handle(session, "no")
+    assert (await brain.handle(session, "ok")).speech == "Ok."
+
+
 async def test_green_plan_runs_when_confirmation_is_not_required(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
@@ -131,7 +238,7 @@ async def test_green_plan_runs_when_confirmation_is_not_required(
     assert turn.executed
     assert turn.outcome == "executed"
     assert executor.executed == [LIGHT_ON]
-    assert outcome(session) == "Executed in dry-run mode (no real action)."
+    assert outcome(session) == DRY_RUN_OUTCOME
 
 
 async def test_confirm_then_yes(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:
@@ -466,6 +573,7 @@ async def test_quiet_hours_use_the_wall_clock(
         ("C no", None),
         ("A nulla.", False),
         ("nulla.", False),
+        ("Da nulla.", False),
     ],
 )
 def test_parse_yes_no(text: str, expected: bool | None) -> None:
@@ -527,7 +635,7 @@ async def test_english_confirm_then_yes(
     assert turn.executed
     assert executor.executed == [CLOSE_KITCHEN]
     assert agent.heard == ["close the kitchen blind"]
-    assert outcome(session) == "Executed in dry-run mode (no real action)."
+    assert outcome(session) == DRY_RUN_OUTCOME
 
 
 async def test_english_confirm_then_no(
@@ -685,7 +793,7 @@ async def speech_after(
         clock=clock,
     )
     session = Session(role="adult")
-    turn = await brain.handle(session, "...")
+    turn = await brain.handle(session, "fallo")
     return turn.speech, turn.outcome, outcome(session)
 
 

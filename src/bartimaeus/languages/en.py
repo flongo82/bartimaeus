@@ -41,6 +41,17 @@ class English(Language):
             "thank you": "thanks",
         }
     )
+    small_talk = MappingProxyType(
+        {
+            **dict.fromkeys(
+                ("thanks", "thank you", "thanks a lot", "ok thanks", "okay thanks"),
+                "You're welcome.",
+            ),
+            **dict.fromkeys(
+                ("ok", "okay", "good", "great", "fine", "all right", "alright"), "Okay."
+            ),
+        }
+    )
     fillers = frozenset("please thanks thx bartimaeus bartimeus well just then oh".split())
     undo_phrases = frozenset(
         {
@@ -206,6 +217,7 @@ class English(Language):
     gave_up = "I couldn't work out what to do. Could you say it another way?"
     unavailable = "Sorry, I can't answer right now. Please try again in a moment."
     dry_run = "This was only a trial run: nothing really happened."
+    listening = "I'm listening."
 
     access_words = MappingProxyType(
         {

@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from bartimaeus.agent import AgentReply
-from bartimaeus.dialog import Session, is_undo_request
+from bartimaeus.dialog import DRY_RUN_OUTCOME, Session, is_undo_request
 from bartimaeus.execution import EntityResult, ExecutionReport, SimulatedExecutor, Status
 from bartimaeus.ha.catalog import Catalog, build_catalog
 from bartimaeus.languages import get_language
@@ -40,6 +40,8 @@ def simulated(catalog: Catalog) -> SimulatedExecutor:
         ("rimetti com'era", True),
         ("A nulla.", True),  # how Canary writes it
         ("nulla.", True),  # when the audio starts right on the "a"
+        ("Da nulla.", True),  # the same, heard with a "d"
+        ("è una cosa da nulla", False),
         ("non serve a nulla", False),
         ("non fare nulla", False),
         ("annulla e accendi la luce", False),
@@ -210,13 +212,13 @@ async def test_the_agent_hears_about_the_undo(catalog: Catalog, clock: Clock) ->
     assert notes == [
         {
             "type": "text",
-            "text": "(Meanwhile: the user asked to undo the last command. "
-            "Executed in dry-run mode (no real action).)",
+            "text": "(Already handled, not a request: the user asked to undo the last "
+            f"command. {DRY_RUN_OUTCOME})",
         }
     ]
     # The outcome of the agent's plan stays its own.
     [result] = session.conversation.take_pending_results()
-    assert result["content"] == "Executed in dry-run mode (no real action)."
+    assert result["content"] == DRY_RUN_OUTCOME
 
 
 class TroubledExecutor:

@@ -8,7 +8,7 @@ import pytest
 
 from bartimaeus.agent import AgentReply
 from bartimaeus.audit import AuditLog
-from bartimaeus.dialog import Session
+from bartimaeus.dialog import DRY_RUN_OUTCOME, Session
 from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.fast_lane import FastLane
 from bartimaeus.ha.catalog import Catalog
@@ -65,8 +65,8 @@ async def test_simple_command_skips_the_agent(catalog: Catalog, clock: Clock) ->
     assert catalog.entities["light.cucina"].state == "on"
     # The agent will hear about it with the next sentence.
     assert notes(session) == [
-        "(Meanwhile: the user said “accendi la luce della cucina” and I understood it without "
-        "you. Plan: Accendo Luce cucina. Executed in dry-run mode (no real action).)"
+        "(Already handled, not a request: the user said “accendi la luce della cucina” and I "
+        f"understood it without you. Plan: Accendo Luce cucina. {DRY_RUN_OUTCOME})"
     ]
 
 
@@ -93,8 +93,8 @@ async def test_fast_lane_plans_are_confirmed_like_the_agents(
     assert turn.speech == "Fatto: ho chiuso Tapparella cucina."
     assert agent.heard == []
     assert notes(session) == [
-        "(Meanwhile: the user said “chiudi la tapparella della cucina” and I understood it "
-        "without you. Plan: Chiudo Tapparella cucina. Executed in dry-run mode (no real action).)"
+        "(Already handled, not a request: the user said “chiudi la tapparella della cucina” "
+        f"and I understood it without you. Plan: Chiudo Tapparella cucina. {DRY_RUN_OUTCOME})"
     ]
 
 
@@ -112,8 +112,8 @@ async def test_refusing_a_fast_lane_plan_is_told_to_the_agent(
     assert turn.speech == "Va bene, non faccio niente."
     assert catalog.entities["cover.tapparella_cucina"].state == "open"
     assert notes(session) == [
-        "(Meanwhile: the user said “chiudi la tapparella della cucina” and I understood it "
-        "without you. Plan: Chiudo Tapparella cucina. Cancelled by the user.)"
+        "(Already handled, not a request: the user said “chiudi la tapparella della cucina” "
+        "and I understood it without you. Plan: Chiudo Tapparella cucina. Cancelled by the user.)"
     ]
 
 
@@ -258,8 +258,8 @@ async def test_english_fast_lane_command(catalog: Catalog, clock: Clock) -> None
     assert turn.speech == "Done: I closed Tapparella cucina."
     assert agent.heard == []
     assert notes(session) == [
-        "(Meanwhile: the user said “close the kitchen blind” and I understood it without you. "
-        "Plan: I'll close Tapparella cucina. Executed in dry-run mode (no real action).)"
+        "(Already handled, not a request: the user said “close the kitchen blind” and I "
+        f"understood it without you. Plan: I'll close Tapparella cucina. {DRY_RUN_OUTCOME})"
     ]
 
 

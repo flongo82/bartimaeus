@@ -11,6 +11,7 @@ same policy and the same confirmations.
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 import time
@@ -47,6 +48,19 @@ OUTCOME_LABELS = {
 # What the agent is told when a plan was not its own (see `Brain._tell`).
 _UNDO_NOTE = "the user asked to undo the last command."
 
+# The assistant's name, as it may open a sentence ("Bartimeus, turn on…").
+ASSISTANT_NAMES = ("bartimaeus", "bartimeus")
+# How close a word must be to the name: speech recognition writes it in many
+# ways (Bartimaus, Bartimeo, "Barti meus").
+NAME_CLOSE = 0.75
+
+# What the agent is told after a dry run. The user has already heard that it
+# was only a test (`Language.dry_run`).
+DRY_RUN_OUTCOME = (
+    "Executed in dry-run mode: nothing really ran, so the states stay as they were. "
+    "The user knows: do not point it out and do not offer to try again."
+)
+
 
 @dataclass
 class PendingConfirmation:
@@ -78,6 +92,8 @@ class Session:
     conversation: Conversation = field(default_factory=Conversation)
     pending: PendingConfirmation | None = None
     last_execution: LastExecution | None = None
+    # True while one of the agent's questions waits for the answer.
+    question: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
 
@@ -182,7 +198,18 @@ class Brain:
 
     async def _handle(self, session: Session, text: str) -> Turn:
         lang = self.language
+        text = strip_name(text)
+        # A question of the agent is answered by the next sentence, not later.
+        asked, session.question = session.question, False
+        if not _normalize(text):
+            # The name alone: the request comes next. Whatever was waiting
+            # for an answer (a confirmation, a question) keeps waiting.
+            session.question = asked
+            return Turn(lang.listening, awaiting_reply=True)
         pending = session.pending
+        if pending is None and not asked and (reply := small_talk(text, lang)) is not None:
+            # "Thanks", "ok": nothing to do, and no reason to wait for the agent.
+            return Turn(reply)
         if pending is not None:
             session.pending = None
             answer = parse_yes_no(text, lang)
@@ -239,7 +266,8 @@ class Brain:
                 speech = reply.text or ""
                 # A question waits for the answer: by voice, the microphone reopens.
                 # Anywhere in the reply, not only at the end: "Which light? I have…".
-                return Turn(speech, agent=reply, fast_lane=fast, awaiting_reply="?" in speech)
+                session.question = "?" in speech
+                return Turn(speech, agent=reply, fast_lane=fast, awaiting_reply=session.question)
             plan = reply.plan
             turn = Turn("", plan, agent=reply, fast_lane=fast)
 
@@ -410,7 +438,9 @@ class Brain:
         session.last_execution = None if undo else LastExecution(plan, snapshot, self._clock())
         problems = report.problems(self.language)
         if report.dry_run:
-            outcome = "Executed in dry-run mode (no real action)."
+            # The states do not move: without this the model, seeing the device
+            # as before, offers the same command again.
+            outcome = DRY_RUN_OUTCOME
         elif not report.worked:
             outcome = "Not executed: " + "; ".join(problems) + "."
         elif problems:
@@ -461,6 +491,36 @@ def _only(plan: Plan, entity_ids: Collection[str]) -> Plan:
         if kept:
             actions.append(replace(action, entity_ids=kept))
     return replace(plan, actions=tuple(actions))
+
+
+def strip_name(text: str) -> str:
+    """The sentence without the assistant's name at its start, if it is there.
+
+    One or two short words may come before the name ("ok", "eh", the end of
+    the word before the wake word), and it may be split in two ("Barti meus").
+    """
+    words = text.split()
+    for start in range(min(3, len(words))):
+        if start and len(_normalize(words[start - 1])) > 3:
+            break
+        for size in (1, 2):
+            if start + size <= len(words) and _is_name("".join(words[start : start + size])):
+                return " ".join(words[start + size :]).lstrip(" ,.;:!")
+    return text
+
+
+def _is_name(word: str) -> bool:
+    word = _normalize(word).replace(" ", "")
+    return any(
+        abs(len(word) - len(name)) <= 2
+        and difflib.SequenceMatcher(None, word, name).ratio() >= NAME_CLOSE
+        for name in ASSISTANT_NAMES
+    )
+
+
+def small_talk(text: str, language: Language) -> str | None:
+    """The reply to a sentence that only thanks or acknowledges, or None."""
+    return language.small_talk.get(_heard(text, language))
 
 
 def is_undo_request(text: str, language: Language) -> bool:

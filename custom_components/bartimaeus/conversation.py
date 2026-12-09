@@ -103,7 +103,10 @@ class BartimaeusConversationEntity(
             if reply.get("outcome") == "error":
                 response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, speech)
             else:
-                response.async_set_speech(speech)
+                # For voice clients (e.g. Ogion): what Bartimaeus decided, and
+                # what it waits for. Older versions of Bartimaeus send no "expects".
+                extra = {key: reply[key] for key in ("outcome", "expects") if key in reply}
+                response.async_set_speech(speech, extra_data=extra or None)
         chat_log.async_add_assistant_content_without_tools(
             conversation.AssistantContent(agent_id=user_input.agent_id, content=speech)
         )

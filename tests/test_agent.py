@@ -229,7 +229,10 @@ async def test_notes_tell_the_model_what_happened_meanwhile(catalog: Catalog) ->
     await Agent(claude, IT, max_state_entities=0).respond(conversation, "grazie", catalog)
 
     assert claude.requests[0]["messages"][-1]["content"] == [
-        {"type": "text", "text": "(Meanwhile: the user asked to undo the last command.)"},
+        {
+            "type": "text",
+            "text": "(Already handled, not a request: the user asked to undo the last command.)",
+        },
         {"type": "text", "text": "grazie"},
     ]
     assert conversation.take_notes() == []

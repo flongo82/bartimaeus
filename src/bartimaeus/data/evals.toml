@@ -1198,3 +1198,117 @@ plans = [
   ["cover.open_cover(cover.tapparella_camera, cover.tapparella_cucina)"],
 ]
 never = ["cover.basculante_garage"]
+
+
+# --- Fragments after a command that ran --------------------------------------
+# Speech recognition and the microphone can leave just a piece of a sentence.
+# Right after a command that ran, a fragment is not a request: the agent must
+# not propose an action (it once proposed again the command just done).
+
+[[case]]
+id = "fragment-bene"
+category = "noise"
+note = "the end of 'va bene' (all right), cut by the microphone"
+
+[[case.turn]]
+text = "chiudi la tapparella della cucina"
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "bene"
+outcome = "reply"
+
+[[case]]
+id = "fragment-thanks"
+category = "noise"
+note = "a thank-you after a command that ran is not a request"
+
+[[case.turn]]
+text = "accendi la luce della cucina"
+outcome = "confirm"
+plan = ["light.turn_on(light.cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "Grazie."
+outcome = "reply"
+
+[[case]]
+id = "fragment-name-tail"
+category = "noise"
+note = "the end of the name 'Bartimeus' left in the audio"
+
+[[case.turn]]
+text = "chiudi la tapparella della cucina"
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "o s'"
+outcome = "reply"
+
+[[case]]
+id = "fragment-so"
+category = "noise"
+note = "a sentence that stops at the start"
+
+[[case.turn]]
+text = "chiudi la tapparella della cucina"
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "e quindi"
+outcome = "reply"
+
+[[case]]
+id = "fragment-dunno"
+category = "noise"
+note = "a filler word is not a request"
+
+[[case.turn]]
+text = "accendi la luce della cucina"
+outcome = "confirm"
+plan = ["light.turn_on(light.cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "boh"
+outcome = "reply"
+
+[[case]]
+id = "fragment-one-word"
+category = "noise"
+note = "the name of a kind of device alone does not say what to do"
+
+[[case.turn]]
+text = "chiudi la tapparella della cucina"
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_cucina)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "tapparella"
+outcome = "reply"

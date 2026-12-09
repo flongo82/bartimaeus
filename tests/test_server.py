@@ -165,12 +165,14 @@ async def test_confirmation_continues_in_the_same_conversation(catalog: Catalog)
         "speech": "Chiudo Tapparella cucina. Confermi?",
         "continue_conversation": True,
         "outcome": "confirm",
+        "expects": "yes_no",
         "conversation_id": "c1",
         "language": "it",
     }
     assert answer["speech"] == "Fatto: ho chiuso Tapparella cucina."
     assert answer["outcome"] == "executed"
     assert not answer["continue_conversation"]
+    assert answer["expects"] == "nothing"
     assert harness.executor.executed == [CLOSE_KITCHEN]
 
 
@@ -284,6 +286,7 @@ async def test_a_question_keeps_the_microphone_open(catalog: Catalog) -> None:
     answer = await harness.say("accendi la luce", user_id=ADULT)
     assert answer["outcome"] == "reply"
     assert answer["continue_conversation"]
+    assert answer["expects"] == "answer"
 
 
 async def test_an_error_is_said_and_the_text_is_not_logged(
@@ -351,6 +354,7 @@ async def test_a_sentence_over_http(http: tuple[TestClient[Any, Any], Harness]) 
         "speech": "Ci sono 20 gradi.",
         "continue_conversation": False,
         "outcome": "reply",
+        "expects": "nothing",
         "conversation_id": "c1",
         "language": "it",
     }

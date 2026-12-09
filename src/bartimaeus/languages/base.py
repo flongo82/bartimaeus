@@ -54,6 +54,10 @@ class Language(ABC):
     # no accents or punctuation): replaced before looking for a yes, a no, an
     # undo or a doubt, and only there. Only what was really heard.
     misheard: ClassVar[Mapping[str, str]] = MappingProxyType({})
+    # Whole sentences (normalized, like `misheard`) that only thank or
+    # acknowledge, with their reply: when nothing waits for an answer, they
+    # need no agent. After one of its questions, "ok" is an answer instead.
+    small_talk: ClassVar[Mapping[str, str]]
     # Words that change what a command means (negations, conditions, times):
     # with any of them the sentence goes to the agent, not the fast lane.
     agent_words: ClassVar[frozenset[str]]
@@ -100,6 +104,7 @@ class Language(ABC):
     gave_up: ClassVar[str]  # the agent ran out of rounds or said nothing
     unavailable: ClassVar[str]  # an error: no reply can be given (Claude or HA unreachable)
     dry_run: ClassVar[str]  # after "done" when nothing really ran (`serve` without --execute)
+    listening: ClassVar[str]  # the name alone: the request comes next
 
     # --- Vocabulary for `bartimaeus verify` ------------------------------------------
     # Head words of names that suggest access to the house or a sensitive

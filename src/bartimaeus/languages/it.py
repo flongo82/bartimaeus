@@ -41,8 +41,19 @@ class Italian(Language):
             # Canary-1b-v2 splits it...
             "a nulla": "annulla",
             # ...or, when the audio starts right on the "a" (said straight
-            # after the name), drops it. After "a nulla", in this order.
+            # after the name), hears a "d" in it or drops it. Before "nulla",
+            # in this order.
+            "da nulla": "annulla",
             "nulla": "annulla",
+        }
+    )
+    small_talk = MappingProxyType(
+        {
+            **dict.fromkeys(
+                ("grazie", "grazie mille", "ok grazie", "va bene grazie", "perfetto grazie"),
+                "Prego.",
+            ),
+            **dict.fromkeys(("ok", "okay", "va bene", "bene", "perfetto", "ottimo"), "Ok."),
         }
     )
     fillers = frozenset("grazie pure dai per favore bartimeus bartimaeus allora beh".split())
@@ -208,6 +219,7 @@ class Italian(Language):
     gave_up = "Non sono riuscito a capire cosa fare. Puoi ripetere in un altro modo?"
     unavailable = "Scusa, in questo momento non riesco a rispondere. Riprova tra poco."
     dry_run = "Era solo una prova: in realtà non ho fatto niente."
+    listening = "Dimmi."
 
     access_words = MappingProxyType(
         {
