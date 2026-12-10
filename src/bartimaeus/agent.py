@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import anthropic
@@ -328,12 +329,21 @@ class Agent:
         self._max_state_entities = max_state_entities
 
     async def respond(
-        self, conversation: Conversation, text: str, catalog: Catalog, *, area: str | None = None
+        self,
+        conversation: Conversation,
+        text: str,
+        catalog: Catalog,
+        *,
+        area: str | None = None,
+        now: datetime | None = None,
     ) -> AgentReply:
         started = time.monotonic()
         usage = Usage()
         tools: list[str] = []
         content = conversation.take_pending_results() + conversation.take_notes()
+        if now is not None:
+            # In the user's turn, not in the system prompt, which so stays in the cache.
+            content.append({"type": "text", "text": f"(Now: {_when(now)}.)"})
         if area:
             content.append(
                 {"type": "text", "text": f"(The user is speaking from the room: {area}.)"}
@@ -439,6 +449,18 @@ def _system_prompt(catalog: Catalog, language: Language) -> list[dict[str, Any]]
             "cache_control": {"type": "ephemeral"},
         },
     ]
+
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+
+
+def _when(now: datetime) -> str:
+    """The date and time in words, the same whatever the system's locale."""
+    return f"{_WEEKDAYS[now.weekday()]} {now.day} {_MONTHS[now.month - 1]} {now.year}, {now:%H:%M}"
 
 
 def _check_plan(data: Any, catalog: Catalog) -> tuple[Plan | None, list[str]]:

@@ -41,7 +41,13 @@ class StubAgent:
         self.heard: list[str] = []
 
     async def respond(
-        self, conversation: Conversation, text: str, catalog: Catalog, *, area: str | None = None
+        self,
+        conversation: Conversation,
+        text: str,
+        catalog: Catalog,
+        *,
+        area: str | None = None,
+        now: datetime | None = None,
     ) -> AgentReply:
         self.heard.append(text)
         conversation.take_pending_results()
@@ -318,6 +324,85 @@ async def test_a_doubt_runs_nothing_and_asks_again(
     turn = await brain.handle(session, "sì, confermo")
     assert turn.executed
     assert executor.executed == [CLOSE_KITCHEN]
+
+
+@pytest.mark.parametrize("heard", ["a zero", "Grazie.", "sono"])
+async def test_a_word_or_two_neither_yes_nor_no_asks_again(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, heard: str
+) -> None:
+    # As speech recognition got "annulla" or a murmur in the voice tests.
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    turn = await brain.handle(session, heard)
+
+    assert executor.executed == []
+    assert turn.speech == "Non ho capito. Chiudo Tapparella cucina. Confermi? Rispondi sì o no."
+    assert turn.awaiting_reply
+    assert (turn.kind, turn.outcome) == ("confirmation", "confirm")
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+
+    # The plan is still on hold: "annulla" cancels it, it does not undo an older command.
+    turn = await brain.handle(session, "annulla")
+    assert (turn.kind, turn.outcome) == ("confirmation", "cancelled")
+    assert executor.executed == []
+
+
+async def test_only_once_then_the_agent_answers(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=CLOSE_KITCHEN),
+        AgentReply(text="Non ho capito: vuoi che la chiuda?"),
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+    await brain.handle(session, "a zero")
+
+    turn = await brain.handle(session, "boh")
+
+    assert turn.speech == "Non ho capito: vuoi che la chiuda?"
+    assert agent.heard[-1] == "boh"
+    assert session.pending is None
+    assert executor.executed == []
+
+
+async def test_a_longer_sentence_still_goes_to_the_agent(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=CLOSE_KITCHEN),
+        AgentReply(text="Quale?"),
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    await brain.handle(session, "no, quella del soggiorno")
+
+    assert agent.heard[-1] == "no, quella del soggiorno"
+
+
+async def test_english_asks_again_after_a_word_not_understood(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(
+        catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), language=get_language("en")
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "close the kitchen shutter")
+
+    turn = await brain.handle(session, "Thanks.")
+
+    assert turn.speech.startswith("I didn't catch that. ")
+    assert turn.speech.endswith("Please answer yes or no.")
+    assert turn.awaiting_reply
 
 
 async def test_the_question_says_why_a_value_is_unusual(

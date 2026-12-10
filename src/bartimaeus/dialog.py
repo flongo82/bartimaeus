@@ -72,6 +72,9 @@ class PendingConfirmation:
     undo: bool = False
     # If the plan does not come from the agent: how to tell it the outcome (see `_tell`).
     note: str | None = None
+    # True once the question was asked again after an answer not understood:
+    # a second one goes to the agent.
+    asked_again: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,14 +229,20 @@ class Brain:
                 if answer is False:
                     self._tell(session, "Cancelled by the user.", note=pending.note)
                     return Turn(lang.cancelled, pending.plan, pending.decision, kind="confirmation")
-                if is_doubt(text, lang):
+                doubt = is_doubt(text, lang)
+                # A word or two that is neither yes nor no is most likely a yes or
+                # a no misheard ("a zero" for "annulla", "Grazie." made up from a
+                # murmur), not a new request: asked once more, it is not lost.
+                unclear = not doubt and not pending.asked_again and _short(text, lang)
+                if doubt or unclear:
                     # "Are you sure?" is not a yes: nothing runs, the plan stays
                     # on hold and the question is asked again, plainly.
+                    pending.asked_again = pending.asked_again or unclear
                     turn = Turn("", pending.plan, pending.decision, kind="confirmation")
                     self._ask(session, turn, pending)
                     turn.speech = " ".join(
                         (
-                            lang.not_done_yet,
+                            lang.not_done_yet if doubt else lang.not_understood,
                             f"{pending.description}.",
                             *pending.decision.notices,
                             turn.speech,
@@ -260,7 +269,11 @@ class Brain:
             turn = Turn("", plan, fast_lane=fast)
         else:
             reply = await self._agent.respond(
-                session.conversation, text, catalog, area=session.area
+                session.conversation,
+                text,
+                catalog,
+                area=session.area,
+                now=self._wall_clock().astimezone(),
             )
             if reply.plan is None:
                 speech = reply.text or ""
@@ -533,6 +546,11 @@ def is_doubt(text: str, language: Language) -> bool:
     """True if the sentence doubts a confirmation or asks to hear it again ("are you sure?")."""
     words = [w for w in _heard(text, language).split() if w not in language.fillers]
     return bool(words) and " ".join(words) in language.doubt_phrases
+
+
+def _short(text: str, language: Language) -> bool:
+    """One or two words, as heard."""
+    return len(_heard(text, language).split()) <= 2
 
 
 def parse_yes_no(text: str, language: Language) -> bool | None:

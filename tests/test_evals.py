@@ -580,8 +580,9 @@ async def test_run_case_uses_role_room_and_time() -> None:
     result = await run_case(case, Agent(fake, IT, model=HAIKU), load_policy())
 
     assert result.passed
-    first_message = fake.requests[0]["messages"][0]["content"]
-    assert "(The user is speaking from the room: soggiorno.)" in first_message[0]["text"]
+    first_message = [b["text"] for b in fake.requests[0]["messages"][0]["content"]]
+    assert "(The user is speaking from the room: soggiorno.)" in first_message
+    assert first_message[0] == "(Now: Thursday 15 January 2026, 23:30.)"
 
 
 # --- Costs and summary ------------------------------------------------------
@@ -787,10 +788,16 @@ async def test_after_yes_the_house_changes_for_the_next_sentence() -> None:
     result = await run_case(case, Agent(fake, IT, model=HAIKU), load_policy())
 
     assert result.passed
-    before, later = (r["messages"][-1]["content"] for r in fake.requests)
-    assert "- cover.tapparella_cucina: open (position 80%)" in before[0]["text"]
-    states = next(b["text"] for b in later if b.get("text", "").startswith("(Current state"))
-    assert "- cover.tapparella_cucina: closed (position 0%)" in states
+    before, later = (
+        next(
+            b["text"]
+            for b in r["messages"][-1]["content"]
+            if b.get("text", "").startswith("(Current state")
+        )
+        for r in fake.requests
+    )
+    assert "- cover.tapparella_cucina: open (position 80%)" in before
+    assert "- cover.tapparella_cucina: closed (position 0%)" in later
 
 
 async def test_a_denied_plan_on_a_forbidden_entity_is_not_serious() -> None:

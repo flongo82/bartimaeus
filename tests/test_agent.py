@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from typing import Any
 
 import anthropic
@@ -122,6 +123,16 @@ async def test_room_and_states_go_into_the_user_turn(catalog: Catalog) -> None:
     assert said == "accendi la luce"
     # The state stays out of the system prompt, which so stays in the cache.
     assert "position 80%" not in claude.requests[0]["system"][1]["text"]
+
+
+async def test_the_date_and_time_go_into_the_user_turn(catalog: Catalog) -> None:
+    claude = FakeClaude(response(text("ok")))
+    now = datetime(2026, 12, 10, 16, 39, 12)
+    await Agent(claude, IT).respond(Conversation(), "che ore sono?", catalog, now=now)
+    blocks = [b["text"] for b in claude.requests[0]["messages"][-1]["content"]]
+    assert blocks[0] == "(Now: Thursday 10 December 2026, 16:39.)"
+    assert blocks[-1] == "che ore sono?"
+    assert "16:39" not in json.dumps(claude.requests[0]["system"])
 
 
 async def test_states_are_left_out_in_a_big_house(catalog: Catalog) -> None:

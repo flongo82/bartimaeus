@@ -200,6 +200,7 @@ class English(Language):
         "Shall I go ahead?"
     )
     not_done_yet = "I haven't done anything yet."
+    not_understood = "I didn't catch that."
     answer_yes_or_no = "Please answer yes or no."
     house_changed = "Something changed in the house in the meantime, so I won't do it."
     no_second_factor = (

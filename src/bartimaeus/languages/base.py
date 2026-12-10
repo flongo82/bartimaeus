@@ -93,6 +93,7 @@ class Language(ABC):
     confirm_second_factor: ClassVar[str]
     # Before the plan, when the answer to a confirmation was a doubt.
     not_done_yet: ClassVar[str]
+    not_understood: ClassVar[str]  # before a confirmation asked again
     answer_yes_or_no: ClassVar[str]  # after the question asked again
     house_changed: ClassVar[str]  # the plan is no longer valid after the yes
     no_second_factor: ClassVar[str]

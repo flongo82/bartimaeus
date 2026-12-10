@@ -41,9 +41,10 @@ class Italian(Language):
             # Canary-1b-v2 splits it...
             "a nulla": "annulla",
             # ...or, when the audio starts right on the "a" (said straight
-            # after the name), hears a "d" in it or drops it. Before "nulla",
-            # in this order.
+            # after the name), hears a "d" in it or drops it: the "s" of the
+            # name sticks to it. Before "nulla", in this order.
             "da nulla": "annulla",
+            "dannule": "annulla",
             "nulla": "annulla",
         }
     )
@@ -202,6 +203,7 @@ class Italian(Language):
         "È un'azione delicata: dopo il tuo sì servirà anche il secondo fattore. Confermi?"
     )
     not_done_yet = "Non ho ancora fatto niente."
+    not_understood = "Non ho capito."
     answer_yes_or_no = "Rispondi sì o no."
     house_changed = "Nel frattempo qualcosa è cambiato in casa, quindi non lo faccio."
     no_second_factor = (

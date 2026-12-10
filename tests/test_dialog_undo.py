@@ -41,6 +41,7 @@ def simulated(catalog: Catalog) -> SimulatedExecutor:
         ("A nulla.", True),  # how Canary writes it
         ("nulla.", True),  # when the audio starts right on the "a"
         ("Da nulla.", True),  # the same, heard with a "d"
+        ("Dannule.", True),  # and so
         ("è una cosa da nulla", False),
         ("non serve a nulla", False),
         ("non fare nulla", False),
