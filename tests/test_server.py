@@ -262,13 +262,29 @@ async def test_a_language_bartimaeus_does_not_speak_falls_back(
 # --- What is said ----------------------------------------------------------------------------
 
 
-async def test_dry_run_says_so(catalog: Catalog) -> None:
-    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN), dry_run=True)
+async def test_dry_run_says_so_once_to_each_speaker(catalog: Catalog) -> None:
+    harness = Harness(
+        catalog,
+        AgentReply(plan=CLOSE_KITCHEN),
+        AgentReply(plan=CLOSE_KITCHEN),
+        AgentReply(plan=CLOSE_KITCHEN),
+        dry_run=True,
+    )
     await harness.say("chiudi la tapparella", user_id=ADULT)
     answer = await harness.say("sì", user_id=ADULT)
     assert answer["speech"] == (
         "Fatto: ho chiuso Tapparella cucina. Era solo una prova: in realtà non ho fatto niente."
     )
+
+    # The same person knows by now, even in a new conversation.
+    await harness.say("chiudi la tapparella", user_id=ADULT, conversation_id="another")
+    answer = await harness.say("sì", user_id=ADULT, conversation_id="another")
+    assert answer["speech"] == "Fatto: ho chiuso Tapparella cucina."
+
+    # From another device it is said again: someone else may be speaking.
+    await harness.say("chiudi la tapparella", user_id=ADULT, device_id="phone", conversation_id="3")
+    answer = await harness.say("sì", user_id=ADULT, device_id="phone", conversation_id="3")
+    assert answer["speech"].endswith("Era solo una prova: in realtà non ho fatto niente.")
 
 
 async def test_red_actions_are_denied_without_a_second_factor(catalog: Catalog) -> None:

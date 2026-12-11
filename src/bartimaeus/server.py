@@ -146,6 +146,8 @@ class Service:
         self._max = max_conversations
         self._conversations: dict[_Key, _Conversation] = {}
         self._reported: set[str] = set()
+        # Speakers (HA user, device) already told that nothing really runs.
+        self._told_dry_run: set[tuple[str | None, str | None]] = set()
 
     def status(self) -> dict[str, Any]:
         return {
@@ -174,7 +176,11 @@ class Service:
                 speech, outcome, listen = language.unavailable, "error", False
             else:
                 speech, outcome, listen = turn.speech, turn.outcome, turn.awaiting_reply
-                if turn.executed and self.dry_run:
+                speaker = (utterance.user_id, utterance.device_id)
+                if turn.executed and self.dry_run and speaker not in self._told_dry_run:
+                    # Once for each speaker: after that they know, and hearing it
+                    # at every command only wastes their time.
+                    self._told_dry_run.add(speaker)
                     speech = f"{speech} {language.dry_run}"
             conversation.last_used = self._clock()
         return {

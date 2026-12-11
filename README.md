@@ -115,7 +115,7 @@ client (HA app, satellite, phone) ─► Home Assistant: Assist pipeline, speech
 The integration decides nothing. It sends `bartimaeus serve` the sentence, the conversation, the language, the HA user who is speaking, the device and its room, and says what Bartimaeus answers. When a question waits for its answer ("Shall I go ahead?"), it tells Assist to keep listening.
 
 ```bash
-.venv/bin/bartimaeus serve              # dry run: nothing really runs, and it says so
+.venv/bin/bartimaeus serve              # dry run: nothing really runs, and it says so to each speaker the first time
 .venv/bin/bartimaeus serve --execute    # confirmed actions really run
 ```
 
