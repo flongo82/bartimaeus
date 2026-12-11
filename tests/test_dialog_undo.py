@@ -81,8 +81,8 @@ async def test_undo_restores_after_confirmation(catalog: Catalog, clock: Clock) 
     assert turn.speech == "Non ho niente da annullare."
 
 
-async def test_undo_always_asks_even_when_policy_would_not(catalog: Catalog, clock: Clock) -> None:
-    brain, _ = make_brain(
+async def test_undo_runs_at_once_where_the_command_did(catalog: Catalog, clock: Clock) -> None:
+    brain, agent = make_brain(
         catalog, simulated(catalog), clock, AgentReply(plan=LIGHT_ON), policy=RELAXED
     )
     session = Session(role="adult")
@@ -91,11 +91,33 @@ async def test_undo_always_asks_even_when_policy_would_not(catalog: Catalog, clo
 
     turn = await brain.handle(session, "annulla")
 
-    assert turn.decision is not None
-    assert turn.decision.outcome is Outcome.EXECUTE  # the audit log keeps the real one
+    assert turn.decision is not None and turn.decision.outcome is Outcome.EXECUTE
+    assert turn.speech == "Fatto: ho spento Luce cucina."
+    assert (turn.kind, turn.outcome) == ("undo", "executed")
+    assert not turn.awaiting_reply
+    assert session.pending is None
+    assert catalog.entities["light.cucina"].state == "off"
+    # Without the agent, and an undo is not undone.
+    assert agent.heard == ["accendi la luce della cucina"]
+    turn = await brain.handle(session, "annulla")
+    assert turn.speech == IT.nothing_to_undo
+
+
+async def test_undo_still_asks_where_the_command_did(catalog: Catalog, clock: Clock) -> None:
+    brain, _ = make_brain(
+        catalog, simulated(catalog), clock, AgentReply(plan=CLOSE_KITCHEN), policy=RELAXED
+    )
+    session = Session(role="adult")
+    turn = await brain.handle(session, "chiudi la tapparella della cucina")
+    assert turn.awaiting_reply  # yellow: asked even when green actions are not
+    await brain.handle(session, "sì")
+
+    turn = await brain.handle(session, "annulla")
+
+    assert turn.speech.startswith("Per annullare l'ultimo comando: ")
+    assert turn.speech.endswith("Confermi?")
     assert turn.outcome == "confirm"
     assert turn.awaiting_reply
-    assert catalog.entities["light.cucina"].state == "on"
 
 
 async def test_undo_of_a_lock_needs_the_second_factor(house: dict[str, Any], clock: Clock) -> None:
@@ -206,7 +228,6 @@ async def test_the_agent_hears_about_the_undo(catalog: Catalog, clock: Clock) ->
     session = Session(role="adult")
     await brain.handle(session, "accendi la luce della cucina")
     await brain.handle(session, "annulla")
-    await brain.handle(session, "sì")
 
     notes = session.conversation.take_notes()
 

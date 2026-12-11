@@ -258,7 +258,7 @@ class Brain:
                 )
 
         if is_undo_request(text, lang):
-            return self._undo(session)
+            return await self._undo(session)
 
         catalog = self._catalog()
         fast = None
@@ -348,10 +348,12 @@ class Brain:
         await self._run(session, turn, catalog, undo=pending.undo, note=pending.note)
         return turn
 
-    def _undo(self, session: Session) -> Turn:
-        """Propose the plan that puts back what the last command changed.
+    async def _undo(self, session: Session) -> Turn:
+        """Put back what the last command changed.
 
-        It always asks for confirmation, even if the policy would let it run.
+        The plan goes through the policy like any other: where a command would
+        run without asking (a light, when green actions need no confirmation),
+        so does its undo; the rest is proposed and waits for a yes.
         """
         lang = self.language
         turn = Turn("", kind="undo")
@@ -382,8 +384,13 @@ class Brain:
         if decision.outcome is Outcome.DENY:
             self._deny(session, turn, decision, note=pending.note)
             return turn
-        # Confirmation is asked even if the policy would run it: `_ask` always
-        # does, and the audit log keeps the policy's real decision.
+        if decision.outcome is Outcome.EXECUTE:
+            # A command that ran without asking is undone the same way. Asking
+            # here would put a spoken yes, the answer most easily misheard,
+            # between the user and the correction of a command misheard.
+            await self._run(session, turn, catalog, undo=True, note=pending.note)
+            turn.speech = " ".join(part for part in (turn.speech, lost) if part)
+            return turn
         self._ask(session, turn, pending)
         turn.speech = " ".join(
             part for part in (lang.undo_proposal(pending.description), lost, turn.speech) if part

@@ -205,9 +205,9 @@ async def test_undo_works_after_a_fast_lane_command(catalog: Catalog, clock: Clo
     await brain.handle(session, "accendi la luce della cucina")
 
     turn = await brain.handle(session, "annulla")
-    assert turn.speech == "Per annullare l'ultimo comando: spengo Luce cucina. Confermi?"
-    turn = await brain.handle(session, "sì")
 
+    # Green like the command, so at once like the command.
+    assert turn.speech == "Fatto: ho spento Luce cucina."
     assert turn.executed
     assert catalog.entities["light.cucina"].state == "off"
     assert agent.heard == []
