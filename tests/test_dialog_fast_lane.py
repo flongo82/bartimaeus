@@ -296,7 +296,11 @@ async def test_a_misheard_name_is_always_confirmed(
     turn = await brain.handle(Session(role="adult"), heard)
 
     assert agent.heard == []
-    assert turn.speech == "Chiudo Tapparella camera e Tapparella cameretta. Confermi?"
+    # The correction is said: the user hears what was guessed.
+    assert turn.speech == (
+        "Ho inteso «tappadelle» come «tapparella». "
+        "Chiudo Tapparella camera e Tapparella cameretta. Confermi?"
+    )
     assert turn.awaiting_reply
     (entry,) = audit.read()
     assert entry["fast_lane"]["corrections"] == [["tappadelle", "tapparella"]]

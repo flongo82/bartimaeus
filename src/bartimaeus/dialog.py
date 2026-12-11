@@ -302,7 +302,9 @@ class Brain:
         else:
             pending = PendingConfirmation(plan, decision, description, 0.0, note=note)
             self._ask(session, turn, pending)
-            turn.speech = " ".join((f"{description}.", *decision.notices, turn.speech))
+            turn.speech = " ".join(
+                (*_guesses(plan), f"{description}.", *decision.notices, turn.speech)
+            )
         return turn
 
     def _ask(self, session: Session, turn: Turn, pending: PendingConfirmation) -> None:
@@ -468,6 +470,17 @@ class Brain:
             outcome += f" Already as requested, so nothing changed: {', '.join(already)}."
         self._tell(session, outcome, note=note)
         turn.speech = _speech_after(plan, catalog, report, self.language)
+
+
+def _guesses(plan: Plan) -> list[str]:
+    """What was guessed, to be said before the plan: a yes is worth something only
+    if the user knows what was guessed ("the only light that is off", "«prendi»
+    taken as turn on"), not just which device came out of it."""
+    sentences = []
+    for guess in plan.assumptions:
+        sentence = upper_first(guess.strip())
+        sentences.append(sentence if sentence.endswith((".", "!", "?")) else f"{sentence}.")
+    return sentences
 
 
 def _speech_after(plan: Plan, catalog: Catalog, report: ExecutionReport, lang: Language) -> str:

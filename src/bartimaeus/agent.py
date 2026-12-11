@@ -64,6 +64,10 @@ living room has only one light) and translating common expressions (e.g. \
 "halfway" means 50%). If the request is clear, leave the list empty: do not \
 describe the plan and do not explain what you ruled out. Every assumption \
 makes the user confirm once more.
+- Each assumption is read aloud to the user just before the plan and the \
+confirmation question: write it as one short sentence in {language}, said to \
+the user, with the reason for the guess (e.g. "You didn't say which light: I \
+picked the only one that is off.").
 - If you are told the room the user is speaking from, "the light" or "the \
 blinds" with no other details refer to that room.
 - Reminders, timers, web searches, weather and general questions are not \
@@ -177,7 +181,10 @@ TOOLS: list[dict[str, Any]] = [
                 "assumptions": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": ("Only what you had to guess. Empty if the request is clear."),
+                    "description": (
+                        "Only what you had to guess, each as one short sentence read aloud "
+                        "to the user. Empty if the request is clear."
+                    ),
                 },
             },
             "required": ["actions", "assumptions"],

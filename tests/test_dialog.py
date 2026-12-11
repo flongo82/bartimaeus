@@ -267,6 +267,29 @@ async def test_confirm_then_yes(catalog: Catalog, executor: DryRunExecutor, cloc
     assert agent.heard == ["chiudi la tapparella della cucina"]
 
 
+async def test_a_guess_is_said_before_the_plan(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    guess = replace(
+        LIGHT_ON,
+        assumptions=("non hai detto quale luce: ho scelto l'unica spenta", "  Va bene?  "),
+    )
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=guess))
+    session = Session(role="adult")
+
+    turn = await brain.handle(session, "accendi la luce")
+
+    assert turn.speech == (
+        "Non hai detto quale luce: ho scelto l'unica spenta. Va bene? "
+        "Accendo Luce cucina. Confermi?"
+    )
+    assert turn.awaiting_reply
+
+    # Asked again, the plan alone: the guess has already been heard.
+    turn = await brain.handle(session, "Grazie.")
+    assert turn.speech == "Non ho capito. Accendo Luce cucina. Confermi? Rispondi sì o no."
+
+
 async def test_confirm_then_no(catalog: Catalog, executor: DryRunExecutor, clock: Clock) -> None:
     brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
     session = Session(role="adult")
