@@ -11,7 +11,10 @@ from bartimaeus.dialog import (
     DRY_RUN_OUTCOME,
     Brain,
     Session,
+    hint_items,
+    is_contradiction,
     is_doubt,
+    is_hint_echo,
     parse_yes_no,
     strip_name,
 )
@@ -28,6 +31,11 @@ EN = get_language("en")
 LIGHT_ON = Plan((Action("light", "turn_on", ("light.cucina",)),))
 CLOSE_KITCHEN = Plan((Action("cover", "close_cover", ("cover.tapparella_cucina",)),))
 OPEN_GARAGE = Plan((Action("cover", "open_cover", ("cover.basculante_garage",)),))
+# What the speech service was told to expect: the name, the answers, some names of the house.
+HINTS = (
+    "Bartimeus. Sì, no, annulla, lascia stare. Luce cucina, Plafoniera soggiorno, "
+    "Tapparella cucina. Cucina, Soggiorno, Camera matrimoniale, Cameretta, Garage."
+)
 HEAT_TO_30 = Plan(
     (Action("climate", "set_temperature", ("climate.termostato",), {"temperature": 30}),)
 )
@@ -370,6 +378,114 @@ async def test_a_word_or_two_neither_yes_nor_no_asks_again(
     turn = await brain.handle(session, "annulla")
     assert (turn.kind, turn.outcome) == ("confirmation", "cancelled")
     assert executor.executed == []
+
+
+async def test_an_answer_with_both_yes_and_no_asks_again(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    # As speech recognition wrote on a cough in the voice tests: the first
+    # words of the list of words it was told to expect.
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    turn = await brain.handle(session, "Sì, no, annulla, lascia.")
+
+    assert executor.executed == []
+    assert turn.speech == "Non ho capito. Chiudo Tapparella cucina. Confermi? Rispondi sì o no."
+    assert turn.awaiting_reply
+    assert (turn.kind, turn.outcome) == ("confirmation", "confirm")
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+
+    # The plan is still on hold: an unequivocal yes runs it.
+    turn = await brain.handle(session, "sì")
+    assert turn.executed
+    assert executor.executed == [CLOSE_KITCHEN]
+
+
+async def test_an_echo_of_the_speech_hints_asks_again(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    # As speech recognition wrote on a noise in the voice tests: a piece of its hints.
+    brain, agent = make_brain(
+        catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), speech_hints=HINTS
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    turn = await brain.handle(session, "Cucina, Soggiorno, Garage.")
+
+    assert executor.executed == []
+    assert turn.speech == "Non ho capito. Chiudo Tapparella cucina. Confermi? Rispondi sì o no."
+    assert turn.awaiting_reply
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+
+    # A second one in a row gives up on the confirmation, still without the agent.
+    turn = await brain.handle(session, "Cucina, Soggiorno, Garage.")
+    assert turn.speech == "Non ho capito."
+    assert not turn.awaiting_reply
+    assert session.pending is None
+    assert executor.executed == []
+    assert agent.heard == ["chiudi la tapparella della cucina"]
+    assert outcome(session) == "Cancelled: the answer to the confirmation was not understood."
+
+
+async def test_a_clear_no_made_of_hints_is_still_a_no(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, _ = make_brain(
+        catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN), speech_hints=HINTS
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella della cucina")
+
+    turn = await brain.handle(session, "No, annulla, lascia stare.")
+
+    assert (turn.kind, turn.outcome) == ("confirmation", "cancelled")
+    assert turn.speech == "Va bene, non faccio niente."
+
+
+async def test_an_echo_of_the_speech_hints_is_not_a_request(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, speech_hints=HINTS)
+    session = Session(role="adult")
+
+    turn = await brain.handle(session, "Cucina, Soggiorno, Garage.")
+
+    assert turn.speech == "Non ho capito."
+    assert not turn.awaiting_reply
+    assert (turn.kind, turn.outcome) == ("command", "reply")
+    assert agent.heard == []
+
+
+async def test_without_speech_hints_the_agent_hears_everything(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(catalog, executor, clock, AgentReply(text="Non ho capito."))
+
+    await brain.handle(Session(role="adult"), "Cucina, Soggiorno, Garage.")
+
+    assert agent.heard == ["Cucina, Soggiorno, Garage."]
+
+
+async def test_the_answer_to_a_question_can_be_made_of_hints(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock
+) -> None:
+    brain, agent = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(text="In quali stanze?"),
+        AgentReply(text="Va bene."),
+        speech_hints=HINTS,
+    )
+    session = Session(role="adult")
+    await brain.handle(session, "abbassa le tapparelle")
+
+    await brain.handle(session, "Cucina, soggiorno.")
+
+    assert agent.heard[-1] == "Cucina, soggiorno."
 
 
 async def test_only_once_then_the_agent_answers(
@@ -725,6 +841,70 @@ def test_parse_yes_no_in_english(text: str, expected: bool | None) -> None:
 )
 def test_a_yes_in_another_language_is_not_an_answer(text: str, language: Language) -> None:
     assert parse_yes_no(text, language) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "expected"),
+    [
+        ("Sì, no, annulla, lascia.", IT, True),
+        ("sì no", IT, True),
+        ("No, va bene.", IT, True),
+        ("sì, non farlo", IT, True),
+        ("sì", IT, False),
+        ("no, annulla, lascia stare", IT, False),
+        ("sì, ma solo in cucina", IT, False),
+        ("no, quella del soggiorno", IT, False),
+        ("Cucina, Soggiorno, Garage.", IT, False),
+        ("", IT, False),
+        ("Yes, no, cancel, never.", EN, True),
+        ("yes please", EN, False),
+        ("no, just the kitchen", EN, False),
+    ],
+)
+def test_is_contradiction(text: str, language: Language, expected: bool) -> None:
+    assert is_contradiction(text, language) is expected
+
+
+def test_hint_items() -> None:
+    assert hint_items("Sì, no. Lascia stare;  Luce cucina\nGarage!") == (
+        ("si",),
+        ("no",),
+        ("lascia", "stare"),
+        ("luce", "cucina"),
+        ("garage",),
+    )
+    assert hint_items(None) == ()
+    assert hint_items(" , . ") == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Sì, no, annulla, lascia.", True),
+        ("Cucina, Soggiorno, Garage.", True),
+        ("Cucina, Soggiorno,", True),
+        ("cucina soggiorno", True),
+        ("Luce cucina, Tapparella.", True),
+        # One hint alone is said for real.
+        ("Sì.", False),
+        ("Cucina.", False),
+        ("Lascia stare.", False),
+        ("Luce", False),
+        # Shuffled, or with anything else in it, it is a sentence.
+        ("Soggiorno, cucina.", False),
+        ("Cucina, cucina.", False),
+        ("accendi la luce cucina", False),
+        ("Luce cucina, accendila", False),
+        ("Cucina e soggiorno", False),
+        ("", False),
+    ],
+)
+def test_is_hint_echo(text: str, expected: bool) -> None:
+    assert is_hint_echo(text, hint_items(HINTS)) is expected
+
+
+def test_without_hints_nothing_is_an_echo() -> None:
+    assert not is_hint_echo("Sì, no, annulla.", hint_items(None))
 
 
 async def test_english_confirm_then_yes(

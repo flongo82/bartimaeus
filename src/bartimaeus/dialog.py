@@ -12,12 +12,13 @@ same policy and the same confirmations.
 from __future__ import annotations
 
 import difflib
+import functools
 import logging
 import re
 import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
@@ -157,6 +158,7 @@ class Brain:
         wall_clock: Callable[[], datetime] = datetime.now,
         audit: AuditLog | None = None,
         fast_lane: FastLane | None = None,
+        speech_hints: str | None = None,
     ) -> None:
         self._agent = agent
         self._catalog = catalog
@@ -170,6 +172,7 @@ class Brain:
         self._wall_clock = wall_clock
         self._audit = audit
         self._fast_lane = fast_lane
+        self._hints = hint_items(speech_hints)
 
     async def handle(self, session: Session, text: str) -> Turn:
         try:
@@ -213,6 +216,9 @@ class Brain:
         if pending is None and not asked and (reply := small_talk(text, lang)) is not None:
             # "Thanks", "ok": nothing to do, and no reason to wait for the agent.
             return Turn(reply)
+        # Speech recognition repeating its own hints, on a cough or a noise: nobody
+        # said that. A clear yes or no is never one, nor is the answer to a question.
+        echo = not asked and parse_yes_no(text, lang) is None and is_hint_echo(text, self._hints)
         if pending is not None:
             session.pending = None
             answer = parse_yes_no(text, lang)
@@ -233,7 +239,13 @@ class Brain:
                 # A word or two that is neither yes nor no is most likely a yes or
                 # a no misheard ("a zero" for "annulla", "Grazie." made up from a
                 # murmur), not a new request: asked once more, it is not lost.
-                unclear = not doubt and not pending.asked_again and _short(text, lang)
+                # The same for an answer that says both yes and no and nothing else,
+                # and for one that only repeats the speech hints.
+                unclear = (
+                    not doubt
+                    and not pending.asked_again
+                    and (_short(text, lang) or is_contradiction(text, lang) or echo)
+                )
                 if doubt or unclear:
                     # "Are you sure?" is not a yes: nothing runs, the plan stays
                     # on hold and the question is asked again, plainly.
@@ -252,10 +264,16 @@ class Brain:
                     return turn
                 self._tell(
                     session,
-                    "Cancelled: instead of confirming, the user said something else "
+                    "Cancelled: the answer to the confirmation was not understood."
+                    if echo
+                    else "Cancelled: instead of confirming, the user said something else "
                     "(see the message).",
                     note=pending.note,
                 )
+
+        if echo:
+            # Nothing to do, and nothing for the agent to make sense of.
+            return Turn(lang.not_understood)
 
         if is_undo_request(text, lang):
             return await self._undo(session)
@@ -594,6 +612,60 @@ def parse_yes_no(text: str, language: Language) -> bool | None:
     if all(w in no or w in fillers for w in words) and any(w in no for w in words):
         return False
     return None
+
+
+def is_contradiction(text: str, language: Language) -> bool:
+    """True if the sentence is made only of answer words and says both yes and no.
+
+    "Yes, no, cancel, never": nobody answers so. It is what speech recognition
+    writes on a cough, out of the words it was told to expect, and it asks for
+    nothing. A phrase cut short ("never" for "never mind") counts as an answer
+    word. "No, the one in the living room" is not one: it is a new request.
+    """
+    padded = f" {_heard(text, language)} "
+    for phrase, meaning in language.yes_no_phrases.items():
+        padded = padded.replace(f" {phrase} ", f" {meaning} ")
+    words = padded.split()
+    yes, no = language.yes_words, language.no_words
+    pieces = {word for phrase in language.yes_no_phrases for word in phrase.split()}
+    known = yes | no | language.fillers | pieces
+    return (
+        all(w in known for w in words)
+        and any(w in yes for w in words)
+        and any(w in no for w in words)
+    )
+
+
+def hint_items(hints: str | None) -> tuple[tuple[str, ...], ...]:
+    """The speech hints one by one, each as its normalized words."""
+    pieces = re.split(r"[,.;:!?\n]+", hints or "")
+    return tuple(words for piece in pieces if (words := tuple(_normalize(piece).split())))
+
+
+def is_hint_echo(text: str, hints: Sequence[tuple[str, ...]]) -> bool:
+    """True if the sentence only repeats two or more of the speech hints, in their order.
+
+    Whisper, given a list of words to expect, writes a piece of that list on a
+    cough: "Yes, no, cancel, never." or "Kitchen, Living room, Garage.". The
+    hints may be skipped but not shuffled, and the last one may be cut short.
+    One hint alone is not an echo: "Yes." and "Kitchen." are said for real.
+    """
+    words = tuple(_normalize(text).split())
+
+    @functools.cache
+    def fits(at: int, after: int, found: int) -> bool:
+        rest = words[at:]
+        if not rest:
+            return found >= 2
+        for index in range(after, len(hints)):
+            hint = hints[index]
+            if found and len(rest) < len(hint) and hint[: len(rest)] == rest:
+                return True
+            if rest[: len(hint)] == hint and fits(at + len(hint), index + 1, min(found + 1, 2)):
+                return True
+        return False
+
+    return bool(words) and fits(0, 0, 0)
 
 
 def _heard(text: str, language: Language) -> str:

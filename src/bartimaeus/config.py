@@ -36,6 +36,9 @@ class Settings:
     language: str | None = None
     # Shared with Home Assistant's custom component, for `bartimaeus serve`.
     secret: str | None = None
+    # The words speech recognition was told to expect, if any: a sentence that
+    # only repeats some of them is not something the user said.
+    speech_hints: str | None = None
 
     @property
     def ha_websocket_url(self) -> str:
@@ -156,4 +159,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         audit_path=audit_path,
         language=language,
         secret=secret,
+        speech_hints=env.get("BARTIMAEUS_SPEECH_HINTS", "").strip() or None,
     )

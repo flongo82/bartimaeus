@@ -140,6 +140,13 @@ def test_bartimaeus_env_must_name_both_url_and_token(
         load_settings()
 
 
+def test_the_speech_hints_are_optional() -> None:
+    assert load_settings({}).speech_hints is None
+    assert load_settings({"BARTIMAEUS_SPEECH_HINTS": "  "}).speech_hints is None
+    hints = "Yes, no, cancel. Kitchen light."
+    assert load_settings({"BARTIMAEUS_SPEECH_HINTS": f" {hints} "}).speech_hints == hints
+
+
 def test_the_secret_for_home_assistant() -> None:
     assert load_settings({}).secret is None
     secret = "s" * 24

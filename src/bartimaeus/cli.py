@@ -369,6 +369,7 @@ async def _chat(
                 second_factor=_terminal_second_factor(read) if terminal_factor else None,
                 confirm_timeout=args.confirm_timeout,
                 audit=audit,
+                speech_hints=settings.speech_hints,
                 # With the sample house there is no Home Assistant to recognize sentences.
                 fast_lane=None if ha is None or args.no_fast_lane else FastLane(ha, language),
             )
@@ -467,6 +468,7 @@ async def _serve(
                     second_factor=None,
                     confirm_timeout=args.confirm_timeout,
                     audit=audit,
+                    speech_hints=settings.speech_hints,
                     fast_lane=FastLane(ha, lang) if fast_lane and ha is not None else None,
                 )
 

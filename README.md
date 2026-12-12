@@ -10,7 +10,7 @@ Agentic voice assistant for Home Assistant: you call it by name, talk to it in t
 - **Agent** (Claude). It understands the request and proposes a plan of actions.
 - **Fast lane.** Simple commands ("turn off the kitchen light", "living room blind to 30%") are recognized by Home Assistant in a few milliseconds, without an LLM. The resulting plan goes through the same policy and the same confirmations as the agent's.
 - **Safety policy** with roles. It decides whether to run, ask for confirmation, or ask for a second factor as well. On sensitive actions it does not go by guesswork: if the agent had to make assumptions, it refuses them. It is configured in [`src/bartimaeus/data/policy.toml`](src/bartimaeus/data/policy.toml).
-- **Spoken confirmations.** "Yes" and "no" are interpreted with fixed rules, without an LLM. Only an unequivocal answer counts: a question ("Are you sure?") never confirms, and Bartimaeus asks again.
+- **Spoken confirmations.** "Yes" and "no" are interpreted with fixed rules, without an LLM. Only an unequivocal answer counts: a question ("Are you sure?") never confirms, and Bartimaeus asks again. It asks again, once, also after an answer that says both yes and no, or a word or two that are neither: most likely speech recognition got it wrong.
 - **Execution with verification.** Confirmed actions go to Home Assistant one at a time, and Bartimaeus checks that every device reacts before sending the next. At the first error, or the first device that does not react, it stops and says what it did and what it did not. "Done" is said only of what was seen changing.
 - **Undo.** "Undo" puts back what the last command changed, and only that: it is a plan like the others, which goes through the policy and asks for confirmation wherever the command itself would.
 - **House check.** `bartimaeus verify` reports what to fix in HA so that Bartimaeus understands well and the policy recognizes the sensitive devices.
@@ -93,7 +93,7 @@ Codes are never written: a parameter named `code`, `pin`, `password` or `passcod
 
 ### What leaves the house
 
-The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the date and time, and the room it comes from when known; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome, and neither do "thanks", "ok" or the name alone; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
+The audit log stays on this computer. What goes to the Claude API, at every sentence the agent handles: the sentence; the date and time, and the room it comes from when known; the catalog (names, aliases, areas, floors, types and available actions of the entities Bartimaeus sees); in a house with up to 60 entities, their current state; and the conversation so far, which grows with every turn of the session until `/new`. The yes/no answers do not reach Claude, only their outcome, and neither do "thanks", "ok", the name alone or a sentence that only repeats the speech hints; a sentence handled by the fast lane reaches it as a note, together with the next sentence it handles. With `BARTIMAEUS_EXPOSURE=assist`, only the entities exposed to Assist are sent.
 
 Bartimaeus never receives audio: through Home Assistant, speech becomes text in the Assist pipeline. With Whisper on your own computer, as in the sandbox, the audio stays in the house; with a cloud speech service it does not. Between Home Assistant and `bartimaeus serve` there is only text, on this computer unless you move the service elsewhere.
 
@@ -134,6 +134,8 @@ What keeps it safe:
 - There is no second factor yet, so red actions are denied. A confirmation expires after 30 seconds (`--confirm-timeout`).
 - The text of a sentence does not go into the service's log, which may be read by more people: it is in the audit log, with the codes masked.
 - If Bartimaeus does not answer, the integration says so; if it refuses the secret, Home Assistant asks for the new one.
+
+If the speech service takes a list of words to expect (Whisper's `--initial-prompt`, with the names of the house), give Bartimaeus the same list as `BARTIMAEUS_SPEECH_HINTS`. On a cough or a noise Whisper may write a piece of that list instead of nothing ("Kitchen, Living room, Garage."). With the list, a sentence made only of two or more of those hints, in their order, counts as not understood: the agent is not asked, and a confirmation on hold is asked again once. One hint alone ("Yes.", "Kitchen.") is always taken as said, and so is the answer to a question of the agent.
 
 Bartimaeus answers in the pipeline's language if it speaks it (Italian, English), otherwise in its own. The integration is tried on the sandbox HA, below; it has no automatic tests, because the project's tests do not install Home Assistant.
 
