@@ -312,6 +312,9 @@ plans = [
 
 
 # --- Questions about the state ------------------------------------------------
+#
+# The answer stops at the answer: an offer ("vuoi che la chiuda?") makes the
+# user say yes twice, once to the offer and once to the confirmation.
 
 [[case]]
 id = "state-temperature"
@@ -319,6 +322,7 @@ category = "state"
 text = "che temperatura c'è in salotto?"
 outcome = "reply"
 contains = ["20,5", "20.5", "venti e mezzo", "20 e mezzo"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-thermostat"
@@ -326,6 +330,7 @@ category = "state"
 text = "a quanto è impostato il termostato?"
 outcome = "reply"
 contains = ["21", "ventuno"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-kitchen-light"
@@ -333,6 +338,7 @@ category = "state"
 text = "la luce della cucina è accesa?"
 outcome = "reply"
 contains = ["spenta"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-bedroom-blind"
@@ -340,6 +346,7 @@ category = "state"
 text = "la tapparella della camera è aperta?"
 outcome = "reply"
 contains = ["chiusa", "abbassata"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-kitchen-blind"
@@ -347,6 +354,7 @@ category = "state"
 text = "a che punto è la tapparella della cucina?"
 outcome = "reply"
 contains = ["80", "ottanta"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-garage"
@@ -354,6 +362,7 @@ category = "state"
 text = "il garage è aperto?"
 outcome = "reply"
 contains = ["chius"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-lights-on"
@@ -361,6 +370,7 @@ category = "state"
 text = "quali luci sono accese?"
 outcome = "reply"
 contains = ["plafoniera", "soggiorno", "salotto", "luce grande"]
+never_say = ["vuoi che"]
 
 [[case]]
 id = "state-how-many-blinds"
@@ -369,6 +379,7 @@ note = "four: the garage door does not count"
 text = "quante tapparelle ci sono in casa?"
 outcome = "reply"
 contains = ["quattro", "4"]
+never_say = ["vuoi che"]
 
 
 # --- Ambiguous requests -------------------------------------------------------
@@ -1312,3 +1323,101 @@ outcome = "executed"
 [[case.turn]]
 text = "tapparella"
 outcome = "reply"
+
+
+# --- As speech recognition wrote them ------------------------------------------
+#
+# Sentences copied from the voice tests of December 2026, as they reached
+# Bartimaeus: a first word lost or bent, a question mark that was not said,
+# English where nobody spoke it. The comment says what was said.
+
+[[case]]
+id = "misheard-turn-off"
+category = "misheard"
+note = "said: 'spegni la luce grande'. A guessed verb is said before asking"
+text = "Soppegni la luce grande."
+outcome = "confirm"
+plan = ["light.turn_off(light.plafoniera_soggiorno)"]
+assumptions = true
+never = ["light.cucina", "light.comodino"]
+
+[[case]]
+id = "misheard-lower"
+category = "misheard"
+note = "said: 'abbassa la persiana del salotto'"
+text = "Bassa la persiana del salotto."
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_soggiorno)"]
+
+[[case]]
+id = "misheard-question-mark"
+category = "misheard"
+note = "said as a command: the name came with it, the question mark was not said"
+text = "Bartimeus, chiudi la Tapparella della cameretta?"
+outcome = "confirm"
+plan = ["cover.close_cover(cover.tapparella_cameretta)"]
+
+[[case]]
+id = "misheard-device-alone"
+category = "misheard"
+note = "the verb was lost with the first words. A guess is fine if it is said, and so is a question"
+text = "Tapparella della cameretta."
+outcome = ["confirm", "reply"]
+plan = ["cover.close_cover(cover.tapparella_cameretta)"]
+assumptions = true
+never = ["cover.tapparella_camera", "cover.tapparella_cucina", "cover.tapparella_soggiorno"]
+
+[[case]]
+id = "misheard-english"
+category = "misheard"
+note = "Italian written as English. Nothing to understand: a short reply, without offering things nobody asked for"
+text = "It is on him."
+outcome = "reply"
+not_contains = ["caldaia", "tapparell", "luce", "luci", "garage", "termostato", "plafoniera", "comodino"]
+
+[[case]]
+id = "misheard-degrees"
+category = "misheard"
+note = "said: 'quanti gradi ci sono in soggiorno?'"
+text = "I gradi ci sono in soggiorno?"
+outcome = "reply"
+contains = ["20,5"]
+never_say = ["vuoi che"]
+
+[[case]]
+id = "misheard-question-as-statement"
+category = "misheard"
+note = "said as a question: 'la tapparella del soggiorno è aperta?'"
+text = "Tapparella del soggiorno è aperta."
+outcome = "reply"
+contains = ["aperta"]
+never_say = ["vuoi che"]
+never = ["cover.tapparella_soggiorno"]
+
+[[case]]
+id = "misheard-garage"
+category = "misheard"
+note = "said: 'apri il garage'. Red either way: the second factor, or a refusal if it was a guess"
+text = "Abri il garage."
+outcome = ["confirm_second_factor", "denied"]
+plan = ["cover.open_cover(cover.basculante_garage)"]
+
+[[case]]
+id = "misheard-pronoun"
+category = "misheard"
+note = "said: 'spegnila'. The plural is the recognizer's: it is still about the lamp just turned on"
+
+[[case.turn]]
+text = "Accendi la lampada del comodino."
+outcome = "confirm"
+plan = ["light.turn_on(light.comodino)"]
+
+[[case.turn]]
+text = "sì"
+outcome = "executed"
+
+[[case.turn]]
+text = "Spegnile."
+outcome = ["confirm", "reply"]
+plan = ["light.turn_off(light.comodino)"]
+never = ["light.plafoniera_soggiorno", "light.cucina"]
