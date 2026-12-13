@@ -25,6 +25,12 @@ Home Assistant is asked once more. A plan found that way carries the guess as
 an assumption: the policy then always asks for confirmation, and allows
 nothing red on it.
 
+A name is often said in full: "la lampada del comodino" for the device
+called "Lampada comodino". Home Assistant looks for the name as it is
+written, so when it finds nothing the sentence is asked again with the name
+put that way. Nothing is guessed: the words of the name are all there, in
+their order, with only linking words between them.
+
 Sentences without a room ("turn on the light") go to the agent for now:
 Home Assistant resolves them with the room of the device that is
 listening, which will come with the integration (Phase 2).
@@ -56,6 +62,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 RECOGNIZE_COMMAND = "conversation/agent/homeassistant/debug"
+_WORD = re.compile(r"[^\W_]+")
 SOURCE = "fast_lane"
 
 # A misheard word is put right only if it is at least this close (difflib's
@@ -118,6 +125,9 @@ class FastLaneResult:
     elapsed: float = 0.0
     # Words put right before asking Home Assistant again: (heard, meant).
     corrections: tuple[tuple[str, str], ...] = ()
+    # The sentence as Home Assistant understood it, if a name said in full
+    # ("lampada del comodino") had to be put as it is written.
+    asked_as: str = ""
 
 
 class FastLane:
@@ -153,10 +163,22 @@ class FastLane:
         if first.plan is not None:
             return first
 
+        # A name said in full: asked again as Home Assistant knows it.
+        plain = plain_names(text, catalog, self._language)
+        if plain != text:
+            try:
+                again = self._interpret(await self._recognize(plain), catalog, started)
+            except Exception as err:
+                _LOGGER.warning("Home Assistant's recognizer is not available: %r", err)
+                return replace(first, elapsed=self._clock() - started)
+            if again.plan is not None:
+                return replace(again, asked_as=plain)
+            first = replace(first, elapsed=again.elapsed)
+
         corrections = misheard_names(result, catalog, self._language)
-        corrected = _put_right(text, corrections)
-        if corrected == text:
+        if _put_right(text, corrections) == text:
             return first
+        corrected = plain_names(_put_right(text, corrections), catalog, self._language)
         try:
             second = self._interpret(await self._recognize(corrected), catalog, started)
         except Exception as err:
@@ -219,6 +241,56 @@ def _put_right(text: str, corrections: tuple[tuple[str, str], ...]) -> str:
     for heard, meant in corrections:
         text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", meant, text, flags=re.IGNORECASE)
     return text
+
+
+def plain_names(text: str, catalog: Catalog, language: Language) -> str:
+    """The sentence with the devices' names as they are written in Home Assistant.
+
+    "La lampada del comodino" becomes "la Lampada comodino": the words of the
+    name, in their order, with only the language's linking words between them.
+    A name two devices would share that way is left as it was said.
+    """
+    links = language.name_links
+    if not links:
+        return text
+    names: dict[tuple[str, ...], dict[str, str]] = {}
+    for entity in catalog.entities.values():
+        for name in (entity.name, *entity.aliases):
+            core = tuple(w for w in _words(name) if w not in links)
+            if len(core) >= 2:
+                names.setdefault(core, {}).setdefault(entity.entity_id, name)
+    cores = sorted((c for c, found in names.items() if len(found) == 1), key=len, reverse=True)
+
+    spoken = [(m.start(), m.end(), "".join(_words(m.group()))) for m in _WORD.finditer(text)]
+    heard = [word for _, _, word in spoken]
+
+    def ends_at(start: int, core: tuple[str, ...]) -> int | None:
+        at = start
+        for position, word in enumerate(core):
+            while position and at < len(heard) and heard[at] in links and heard[at] != word:
+                at += 1
+            if at >= len(heard) or heard[at] != word:
+                return None
+            at += 1
+        return at
+
+    pieces: list[str] = []
+    done = 0  # how far the text was copied
+    at = 0
+    while at < len(spoken):
+        for core in cores:
+            end = ends_at(at, core)
+            if end is None:
+                continue
+            (name,) = names[core].values()
+            if heard[at:end] != _words(name):
+                pieces += [text[done : spoken[at][0]], name]
+                done = spoken[end - 1][1]
+            at = end
+            break
+        else:
+            at += 1
+    return "".join(pieces) + text[done:]
 
 
 def agent_only(text: str, language: Language) -> str:

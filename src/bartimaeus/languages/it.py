@@ -98,6 +98,7 @@ class Italian(Language):
     agent_words = frozenset(
         "non anzi se quando dopo tra fra alle entro finche appena mentre poi".split()
     )
+    name_links = frozenset("di del dello della dell dei degli delle d da".split())
 
     # {al_x} is the number x with the right preposition and article: "al 40", "all'80".
     action_phrases = MappingProxyType(

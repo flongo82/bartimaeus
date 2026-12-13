@@ -15,7 +15,15 @@ from bartimaeus.ha.catalog import Catalog
 from bartimaeus.languages import Language, get_language
 from bartimaeus.policy import Outcome, load_policy
 from tests.test_dialog import CLOSE_KITCHEN, Clock, make_brain, outcome
-from tests.test_fast_lane import MISHEARD, UPSTAIRS_BLINDS, BySentence, StubClient, recognized
+from tests.test_fast_lane import (
+    BEDSIDE_LAMP_ON,
+    BEDSIDE_NOT_FOUND,
+    MISHEARD,
+    UPSTAIRS_BLINDS,
+    BySentence,
+    StubClient,
+    recognized,
+)
 
 IT = get_language("it")
 EN = get_language("en")
@@ -305,3 +313,32 @@ async def test_a_misheard_name_is_always_confirmed(
     (entry,) = audit.read()
     assert entry["fast_lane"]["corrections"] == [["tappadelle", "tapparella"]]
     assert "ho inteso «tappadelle» come «tapparella»" in entry["policy"]["reasons"][-1]
+
+
+async def test_a_name_said_in_full_needs_no_agent_and_no_extra_question(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    said = "Accendi la lampada del comodino."
+    asked = "Accendi la Lampada comodino."
+    client = BySentence({said: BEDSIDE_NOT_FOUND, asked: BEDSIDE_LAMP_ON})
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    brain, agent = make_brain(
+        catalog,
+        SimulatedExecutor(lambda: catalog),
+        clock,
+        policy=RELAXED,
+        audit=audit,
+        fast_lane=FastLane(client, IT),
+    )
+    agent.model = "fake-model"  # type: ignore[attr-defined]
+
+    turn = await brain.handle(Session(role="adult"), said)
+
+    assert agent.heard == []
+    # Not a guess, unlike a misheard name: a light runs at once, as it would by its name.
+    assert turn.executed
+    assert turn.speech == "Fatto: ho acceso Lampada comodino."
+    (entry,) = audit.read()
+    assert entry["fast_lane"]["used"] is True
+    assert entry["fast_lane"]["asked_as"] == asked
+    assert "corrections" not in entry["fast_lane"]

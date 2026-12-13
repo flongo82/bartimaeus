@@ -5,6 +5,7 @@ HA): if HA changes its format, comparing them is enough to see how.
 """
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from bartimaeus.fast_lane import (
     house_words,
     interpret,
     misheard_names,
+    plain_names,
 )
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAError
@@ -464,3 +466,134 @@ async def test_a_failed_second_try_keeps_the_first_reason(catalog: Catalog) -> N
     assert result.plan is None
     assert result.reason == "only partly recognized (device_class='tappadelle del piano ')"
     assert result.corrections == ()
+
+
+# --- Names said in full ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "asked"),
+    [
+        ("accendi la lampada del comodino", "accendi la Lampada comodino"),
+        ("Spegni la Lampada del comodino.", "Spegni la Lampada comodino."),
+        ("apri la tapparella della camera", "apri la Tapparella camera"),
+        ("imposta la tapparella della camera al 50%", "imposta la Tapparella camera al 50%"),
+        (
+            "accendi la presa della caldaia e la plafoniera del soggiorno",
+            "accendi la Presa caldaia e la Plafoniera soggiorno",
+        ),
+        # A linking word that is part of the name, said another way or left out.
+        ("imposta il termostato della casa a 20", "imposta il Termostato di casa a 20"),
+        ("imposta il termostato casa a 20", "imposta il Termostato di casa a 20"),
+    ],
+)
+def test_a_name_said_in_full_is_put_as_it_is_written(
+    catalog: Catalog, said: str, asked: str
+) -> None:
+    assert plain_names(said, catalog, IT) == asked
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Already as it is written, alias included.
+        "accendi la lampada comodino",
+        "imposta il termostato di casa a 20",
+        "chiudi la persiana del salotto",
+        # Half a name, or other words in between, is not the name.
+        "accendi la lampada del",
+        "accendi la lampada grande del comodino",
+        "accendi la luce",
+        "",
+    ],
+)
+def test_anything_else_stays_as_it_was_said(catalog: Catalog, said: str) -> None:
+    assert plain_names(said, catalog, IT) == said
+
+
+def test_a_name_two_devices_would_share_stays_as_it_was_said(catalog: Catalog) -> None:
+    twin = replace(catalog.entities["light.comodino"], entity_id="light.comodino_2")
+    two = replace(catalog, entities={**catalog.entities, twin.entity_id: twin})
+
+    assert plain_names("accendi la lampada del comodino", two, IT) == (
+        "accendi la lampada del comodino"
+    )
+
+
+def test_english_says_names_as_they_are_written(catalog: Catalog) -> None:
+    assert plain_names("accendi la lampada del comodino", catalog, EN) == (
+        "accendi la lampada del comodino"
+    )
+
+
+BEDSIDE_LAMP_ON = recognized("HassTurnOn", ["light.comodino"], name="Lampada comodino")
+# "accendi la lampada del comodino": Home Assistant looks for a device called "comodino".
+BEDSIDE_NOT_FOUND = recognized("HassTurnOn", [], match=False, unmatched={"name": "comodino"})
+
+
+async def test_a_name_said_in_full_is_asked_again_as_it_is_written(catalog: Catalog) -> None:
+    said = "Accendi la lampada del comodino."
+    asked = "Accendi la Lampada comodino."
+    client = BySentence({said: BEDSIDE_NOT_FOUND, asked: BEDSIDE_LAMP_ON})
+
+    result = await FastLane(client, IT).propose(said, catalog)
+
+    assert client.sent == [said, asked]
+    assert result.plan is not None
+    assert result.plan.actions == (Action("light", "turn_on", ("light.comodino",)),)
+    # Not a guess: the name is all there, so nothing more is asked than usual.
+    assert result.plan.assumptions == ()
+    assert result.corrections == ()
+    assert result.asked_as == asked
+    assert result.reason == ""
+
+
+async def test_a_name_not_found_even_so_keeps_the_first_reason(catalog: Catalog) -> None:
+    said = "Accendi la lampada del comodino."
+    client = BySentence({said: BEDSIDE_NOT_FOUND})
+
+    result = await FastLane(client, IT).propose(said, catalog)
+
+    assert client.sent == [said, "Accendi la Lampada comodino."]
+    assert result.plan is None
+    assert result.reason == "only partly recognized (name='comodino')"
+    assert result.asked_as == ""
+
+
+async def test_a_misheard_name_said_in_full(catalog: Catalog) -> None:
+    said = "Chiudi la dapparella della camera."
+    asked = "Chiudi la Tapparella camera."
+    client = BySentence(
+        {
+            said: recognized(
+                "HassTurnOff", [], match=False, unmatched={"name": "dapparella della camera"}
+            ),
+            asked: recognized("HassTurnOff", ["cover.tapparella_camera"], name="Tapparella camera"),
+        }
+    )
+
+    result = await FastLane(client, IT).propose(said, catalog)
+
+    assert client.sent == [said, asked]
+    assert result.plan is not None
+    assert result.plan.actions == (Action("cover", "close_cover", ("cover.tapparella_camera",)),)
+    # The misheard word is still a guess: the policy will ask for confirmation.
+    assert result.plan.assumptions == ("ho inteso «dapparella» come «tapparella»",)
+    assert result.corrections == (("dapparella", "tapparella"),)
+
+
+async def test_a_sensitive_device_said_in_full_still_goes_to_the_agent(catalog: Catalog) -> None:
+    said = "Apri il basculante del garage."
+    asked = "Apri il Basculante garage."
+    client = BySentence(
+        {
+            said: recognized("HassTurnOn", [], match=False, unmatched={"name": "basculante"}),
+            asked: recognized("HassTurnOn", ["cover.basculante_garage"], name="Basculante garage"),
+        }
+    )
+
+    result = await FastLane(client, IT).propose(said, catalog)
+
+    assert client.sent == [said, asked]
+    assert result.plan is None
+    assert result.reason == "only partly recognized (name='basculante')"

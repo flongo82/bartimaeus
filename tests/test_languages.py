@@ -50,7 +50,9 @@ def test_every_pack_defines_everything(language: Language) -> None:
     for name in Language.__annotations__:
         value = getattr(language, name)
         # misheard: only what speech recognition was really heard to get wrong.
-        assert value or name in ("foreign_words", "foreign_language", "misheard"), name
+        # name_links: English says a device's name as it is written.
+        empty_allowed = ("foreign_words", "foreign_language", "misheard", "name_links")
+        assert value or name in empty_allowed, name
     assert set(language.risk_names) == {risk.label for risk in Risk}
     assert language.risk_name(Risk.RED) == language.risk_names["red"]
 

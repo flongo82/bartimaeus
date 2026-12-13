@@ -77,7 +77,7 @@ Connected to Home Assistant, the chat first tries HA's sentence recognizer, the 
 It is cautious on purpose: any doubt and the agent decides. These go to the agent:
 
 - questions, negations, conditions and times ("not", "if", "in 5 minutes", "instead"...);
-- sentences recognized only in part. Except when speech recognition got a name wrong: the words HA did not understand that are close to a name of the house ("tappadelle", "dampparella") are put right and HA is asked once more. The guess becomes an assumption of the plan, said in the question ("I took “tappadelle” for “tapparella”"), so the policy always asks for confirmation and allows nothing red on it;
+- sentences recognized only in part. With two exceptions. A name said in full, like "la lampada del comodino" for the device called "Lampada comodino", is put as it is written and HA is asked once more: the words of the name are all there, in their order, with only linking words between them ("di", "del", "della"...), so nothing is guessed and no question is added. And when speech recognition got a name wrong: the words HA did not understand that are close to a name of the house ("tappadelle", "dampparella") are put right and HA is asked once more. The guess becomes an assumption of the plan, said in the question ("I took “tappadelle” for “tapparella”"), so the policy always asks for confirmation and allows nothing red on it;
 - sentences without an area ("turn on the light"), until it is known which room the user is speaking from (Phase 2);
 - sensitive devices, that is locks, alarms, valves, garage doors, gates and doors;
 - a name shared by several devices;
@@ -87,7 +87,7 @@ Then, at the next sentence, the agent is told what was done without it. In a mea
 
 ### Audit log
 
-Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used, the reason if not, and the words it put right. `bartimaeus log` shows the last lines. To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
+Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used, the reason if not, the words it put right, and the sentence as it asked it again when a name was said in full. `bartimaeus log` shows the last lines. To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
 
 Codes are never written: a parameter named `code`, `pin`, `password` or `passcode` is masked, in the plan and wherever its value appears in the sentence or the reply.
 

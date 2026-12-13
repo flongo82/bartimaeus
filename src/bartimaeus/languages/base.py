@@ -61,6 +61,10 @@ class Language(ABC):
     # Words that change what a command means (negations, conditions, times):
     # with any of them the sentence goes to the agent, not the fast lane.
     agent_words: ClassVar[frozenset[str]]
+    # Words that can stand between the words of a device's name when it is said
+    # in full: "lampada del comodino" for "Lampada comodino". Empty where a
+    # language says the name as it is written.
+    name_links: ClassVar[frozenset[str]] = frozenset()
 
     # --- Plan descriptions -------------------------------------------------------
     # Sentences that describe an action: the first proposes it, the second

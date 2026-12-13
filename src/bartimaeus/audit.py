@@ -170,6 +170,8 @@ def turn_entry(
         }
         if fast.corrections:
             entry["fast_lane"]["corrections"] = [list(pair) for pair in fast.corrections]
+        if fast.asked_as:
+            entry["fast_lane"]["asked_as"] = fast.asked_as
     if turn.agent is not None:
         usage = turn.agent.usage
         entry["agent"] = {
