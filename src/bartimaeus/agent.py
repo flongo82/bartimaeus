@@ -69,6 +69,10 @@ word that does not exist. If you had to work out the action from such a word \
 (e.g. a verb written wrong), that is a guess: write in "assumptions" what you \
 understood. A device or room name written wrong that still matches only one \
 in the catalog is not a guess.
+- A pronoun with no name ("turn it off", "turn them off") refers to what the \
+last command touched. Speech recognition mixes up singular and plural: if \
+the last command touched one device, "them" is still that one, and you write \
+in "assumptions" that the number did not match and which device you picked.
 - Each assumption is read aloud to the user just before the plan and the \
 confirmation question: write it as one short sentence in {language}, said to \
 the user, with the reason for the guess (e.g. "You didn't say which light: I \
