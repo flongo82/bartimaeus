@@ -23,13 +23,23 @@
 #     to the same ports on this computer, and nothing else does: there are
 #     `bartimaeus serve` and Whisper. The rest of this computer stays out of
 #     reach.
-#   - Whisper (optional, "install --whisper") turns speech into text for
-#     the Assist pipelines. It is a second service, bartimaeus-whisper, in
-#     its own container, listening on localhost:10300 only. The model is
-#     chosen for the language (Fluid Speech Pro for Italian): the first
-#     start downloads it (about 850 MB) into
-#     ~/.local/share/bartimaeus/whisper. Then the audio never leaves this
-#     computer.
+#   - Whisper (optional) turns speech into text for the Assist pipelines.
+#     It is a second service, bartimaeus-whisper, in its own container,
+#     listening on localhost:10300 only: the audio never leaves this
+#     computer. There are two ways to install it, one at a time:
+#       install --whisper      Canary-1b-v2 on the processor. The first
+#                              start downloads it (about 1 GB).
+#       install --whisper-gpu  Whisper large-v3-turbo on an NVIDIA card,
+#                              told the words to expect: the list in
+#                              BARTIMAEUS_SPEECH_HINTS, taken from the
+#                              environment or from the env file
+#                              (BARTIMAEUS_ENV, or .env.sandbox in the
+#                              repository). It needs the NVIDIA Container
+#                              Toolkit, and downloads the card's libraries
+#                              at install (about 1.3 GB) and the model at
+#                              the first start (about 1.6 GB).
+#     Models and libraries live in ~/.local/share/bartimaeus/whisper. Set
+#     BARTIMAEUS_WHISPER_DATA to use another folder.
 #   - Right after boot it waits 10 seconds: Podman's first command creates
 #     its pause process (catatonit) and, if systemd reloads its units in the
 #     meantime (the desktop does it at login), the start fails with
@@ -37,13 +47,15 @@
 #     booted.
 #
 # Usage: dev/sandbox/sandbox.sh COMMAND
-#   install [--whisper] prepare data folder, configuration, Bartimaeus's integration and
-#                       service, pull the image (run it again to update); --whisper adds Whisper
+#   install [--whisper|--whisper-gpu]
+#                       prepare data folder, configuration, Bartimaeus's integration and
+#                       service, pull the image (run it again to update); the option adds Whisper
 #   start               start HA (and Whisper) and wait until HA answers on http://localhost:8123
 #   stop                stop HA (and Whisper)
 #   status              tell whether the services are active and answer
 #   log [whisper]       follow HA's logs, or Whisper's (Ctrl+C to quit)
-#   show                print the service files, without changing anything
+#   show [--whisper-gpu]
+#                       print the service files, without changing anything
 #   remove [--data]     remove the services; with --data also delete data, users, tokens and models
 set -euo pipefail
 
@@ -59,6 +71,9 @@ WHISPER_IMAGE="docker.io/rhasspy/wyoming-whisper:3.11.1"
 WHISPER_DIR="${BARTIMAEUS_WHISPER_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/whisper}"
 WHISPER_UNIT="$UNIT_DIR/$WHISPER_NAME.container"
 WHISPER_PORT=10300
+WHISPER_GPU_MODEL="large-v3-turbo"
+# Inside Whisper's data folder: the NVIDIA libraries the image does not carry.
+CUDA_LIBS="cuda-libs"
 
 unit_text() {
   # Quadlet wants paths without quotes, and escapes spaces by itself.
@@ -119,6 +134,110 @@ MemorySwapMax=0
 EOF
 }
 
+whisper_gpu_unit_text() {
+  # $1: the words to expect, or nothing.
+  local prompt=""
+  if [ -n "${1:-}" ]; then
+    prompt=" --initial-prompt \"$1\""
+  fi
+  cat <<EOF
+# Written by Bartimaeus's dev/sandbox/sandbox.sh: run "install --whisper-gpu"
+# again to update it, "remove" to remove it.
+[Unit]
+Description=Whisper speech recognition on the NVIDIA card for Bartimaeus's sandbox Home Assistant
+
+[Container]
+ContainerName=$WHISPER_NAME
+Image=$WHISPER_IMAGE
+Network=pasta
+PublishPort=127.0.0.1:$WHISPER_PORT:$WHISPER_PORT
+Volume=$WHISPER_DIR:/data
+# The NVIDIA card, by the name the NVIDIA Container Toolkit gives it.
+AddDevice=nvidia.com/gpu=all
+SecurityLabelDisable=true
+# cuBLAS and cuDNN are not in the image: "install --whisper-gpu" puts them here.
+Environment=LD_LIBRARY_PATH=/data/$CUDA_LIBS/nvidia/cublas/lib:/data/$CUDA_LIBS/nvidia/cudnn/lib
+# Italian, with Whisper $WHISPER_GPU_MODEL (about 1.6 GB), downloaded at the first
+# start. --vad-filter leaves out what is not speech. --initial-prompt is the
+# list of words to expect, the names of the house: without it Whisper writes
+# them as it hears them. On a cough it may write a piece of that list, which
+# is why Bartimaeus gets the same list as BARTIMAEUS_SPEECH_HINTS.
+Exec=--device cuda --language it --stt-library faster-whisper --model $WHISPER_GPU_MODEL --vad-filter$prompt
+
+[Service]
+ExecStartPre=/bin/sh -c '/usr/bin/pgrep -u %U -x catatonit >/dev/null || /bin/sleep 10'
+# If the card is not there (after a suspend it can take a while to come
+# back), Whisper stops at once and is started again every 30 seconds.
+Restart=on-failure
+RestartSec=30
+# The first start downloads the model.
+TimeoutStartSec=900
+MemorySwapMax=0
+EOF
+}
+
+speech_hints() {
+  # The words Whisper should expect: the list Bartimaeus gets as
+  # BARTIMAEUS_SPEECH_HINTS, from the environment or from the env file.
+  local hints="${BARTIMAEUS_SPEECH_HINTS:-}" file line
+  if [ -z "$hints" ]; then
+    file="${BARTIMAEUS_ENV:-$HERE/../../.env.sandbox}"
+    if [ -f "$file" ]; then
+      line="$(grep -E '^[[:space:]]*(export[[:space:]]+)?BARTIMAEUS_SPEECH_HINTS=' "$file" | tail -n 1 || true)"
+      hints="${line#*=}"
+      hints="${hints%$'\r'}"
+      # Quotes around the value, as an env file allows.
+      case "$hints" in
+        \"*\") hints="${hints#\"}"; hints="${hints%\"}" ;;
+        \'*\') hints="${hints#\'}"; hints="${hints%\'}" ;;
+      esac
+    fi
+  fi
+  printf '%s' "$hints"
+}
+
+check_hints() {
+  # The list becomes one quoted argument on the service's command line.
+  case "$1" in
+    *[\"\\%\$\`]*|*$'\n'*)
+      echo "BARTIMAEUS_SPEECH_HINTS has a character the service file cannot carry:" >&2
+      echo "a double quote, a backslash, %, \$, a backtick or a newline." >&2
+      exit 1 ;;
+  esac
+}
+
+require_nvidia() {
+  # Podman finds the card by the name the NVIDIA Container Toolkit registers.
+  if ! grep -qs 'nvidia.com/gpu' /etc/cdi/* /var/run/cdi/*; then
+    echo "Podman sees no NVIDIA card: no nvidia.com/gpu device in /etc/cdi or /var/run/cdi." >&2
+    echo "Install the NVIDIA Container Toolkit, then list the card for Podman:" >&2
+    echo "  sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml" >&2
+    exit 1
+  fi
+}
+
+pull_whisper_image() {
+  if ! podman image exists "$WHISPER_IMAGE"; then
+    echo "Pulling the Whisper image (about 730 MB, only once)..."
+    podman pull "$WHISPER_IMAGE"
+  fi
+}
+
+install_cuda_libs() {
+  # Whisper on the card needs cuBLAS 12 and cuDNN 9, which the image does not
+  # carry. pip, in a throwaway container, unpacks NVIDIA's packages into the
+  # data folder: nothing is installed on this computer.
+  local libs="$WHISPER_DIR/$CUDA_LIBS/nvidia"
+  if [ -f "$libs/cublas/lib/libcublas.so.12" ] && [ -f "$libs/cudnn/lib/libcudnn.so.9" ]; then
+    return
+  fi
+  echo "Downloading NVIDIA's cuBLAS and cuDNN (about 1.3 GB, 1.9 GB on disk, only once)..."
+  podman run --rm --volume "$WHISPER_DIR:/data" --security-opt label=disable \
+    --entrypoint /usr/src/.venv/bin/python3 "$WHISPER_IMAGE" \
+    -m pip install --quiet --no-cache-dir --no-deps --only-binary=:all: --upgrade \
+    --target "/data/$CUDA_LIBS" "nvidia-cublas-cu12==12.*" "nvidia-cudnn-cu12==9.*"
+}
+
 whisper_installed() {
   [ -f "$WHISPER_UNIT" ]
 }
@@ -148,6 +267,11 @@ require_installed() {
 
 case "${1:-}" in
   install)
+    whisper="${2:-}"
+    case "$whisper" in
+      ""|--whisper|--whisper-gpu) ;;
+      *) echo "Unknown option: $whisper (use --whisper or --whisper-gpu)." >&2; exit 1 ;;
+    esac
     command -v podman >/dev/null || { echo "Podman is not installed." >&2; exit 1; }
     if [ ! -x /usr/libexec/podman/quadlet ] && [ ! -x /usr/lib/podman/quadlet ]; then
       echo "Quadlet is missing: it comes with Podman 4.4 or later." >&2
@@ -158,6 +282,12 @@ case "${1:-}" in
         echo "The data path contains ':' or a newline, which Podman cannot mount: $DATA_DIR" >&2
         exit 1 ;;
     esac
+    hints=""
+    if [ "$whisper" = "--whisper-gpu" ]; then
+      require_nvidia
+      hints="$(speech_hints)"
+      check_hints "$hints"
+    fi
     mkdir -p "$DATA_DIR" "$UNIT_DIR"
     if [ ! -f "$DATA_DIR/configuration.yaml" ]; then
       cp "$HERE/configuration.yaml" "$DATA_DIR/configuration.yaml"
@@ -178,12 +308,17 @@ case "${1:-}" in
       echo "Pulling the Home Assistant image (only once, it can take a few minutes)..."
       podman pull "$IMAGE"
     fi
-    if [ "${2:-}" = "--whisper" ]; then
+    if [ "$whisper" = "--whisper" ]; then
       mkdir -p "$WHISPER_DIR"
       whisper_unit_text > "$WHISPER_UNIT"
-      if ! podman image exists "$WHISPER_IMAGE"; then
-        echo "Pulling the Whisper image (about 730 MB, only once)..."
-        podman pull "$WHISPER_IMAGE"
+      pull_whisper_image
+    elif [ "$whisper" = "--whisper-gpu" ]; then
+      mkdir -p "$WHISPER_DIR"
+      pull_whisper_image
+      install_cuda_libs
+      whisper_gpu_unit_text "$hints" > "$WHISPER_UNIT"
+      if [ -z "$hints" ]; then
+        echo "No BARTIMAEUS_SPEECH_HINTS found: Whisper will not be told the names of the house."
       fi
     fi
     systemctl --user daemon-reload
@@ -261,7 +396,13 @@ case "${1:-}" in
   show)
     unit_text
     echo
-    whisper_unit_text
+    if [ "${2:-}" = "--whisper-gpu" ]; then
+      hints="$(speech_hints)"
+      check_hints "$hints"
+      whisper_gpu_unit_text "$hints"
+    else
+      whisper_unit_text
+    fi
     ;;
   remove)
     systemctl --user stop "$NAME.service" "$WHISPER_NAME.service" 2>/dev/null || true
