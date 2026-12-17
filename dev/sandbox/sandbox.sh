@@ -166,8 +166,11 @@ Exec=--device cuda --language it --stt-library faster-whisper --model $WHISPER_G
 
 [Service]
 ExecStartPre=/bin/sh -c '/usr/bin/pgrep -u %U -x catatonit >/dev/null || /bin/sleep 10'
-# If the card is not there (after a suspend it can take a while to come
-# back), Whisper stops at once and is started again every 30 seconds.
+# Without the card Whisper fails at start, after about half a minute, and is
+# started again 30 seconds later. After a suspend that is not enough: the
+# container sees the card again only once the driver's module is reloaded
+# (sudo modprobe -r nvidia_uvm && sudo modprobe nvidia_uvm) or the computer
+# restarts.
 Restart=on-failure
 RestartSec=30
 # The first start downloads the model.
