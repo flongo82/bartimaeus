@@ -172,6 +172,8 @@ def turn_entry(
             entry["fast_lane"]["corrections"] = [list(pair) for pair in fast.corrections]
         if fast.asked_as:
             entry["fast_lane"]["asked_as"] = fast.asked_as
+        if fast.learned:
+            entry["fast_lane"]["learned"] = [list(pair) for pair in fast.learned]
     if turn.agent is not None:
         usage = turn.agent.usage
         entry["agent"] = {

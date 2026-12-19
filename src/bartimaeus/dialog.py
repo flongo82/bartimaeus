@@ -29,6 +29,7 @@ from bartimaeus.fast_lane import FastLane, FastLaneResult
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.languages import Language
 from bartimaeus.languages.base import upper_first
+from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Plan, describe_plan, validate_plan
 from bartimaeus.policy import Decision, Outcome, PolicyConfig, evaluate
 from bartimaeus.undo import Snapshot, restore_plan, take_snapshot
@@ -76,6 +77,9 @@ class PendingConfirmation:
     # True once the question was asked again after an answer not understood:
     # a second one goes to the agent.
     asked_again: bool = False
+    # Names the fast lane guessed for the plan, (heard, meant): a yes teaches
+    # them to the house memory, a no makes it forget them.
+    corrections: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,6 +163,7 @@ class Brain:
         audit: AuditLog | None = None,
         fast_lane: FastLane | None = None,
         speech_hints: str | None = None,
+        memory: HouseMemory | None = None,
     ) -> None:
         self._agent = agent
         self._catalog = catalog
@@ -169,6 +174,7 @@ class Brain:
         self._confirm_timeout = confirm_timeout
         self._undo_window = undo_window
         self._clock = clock
+        self._memory = memory
         self._wall_clock = wall_clock
         self._audit = audit
         self._fast_lane = fast_lane
@@ -231,8 +237,10 @@ class Brain:
                     return Turn(lang.expired, pending.plan, pending.decision, kind="confirmation")
             else:
                 if answer is True:
+                    self._learn(pending, confirmed=True)
                     return await self._confirmed(session, pending)
                 if answer is False:
+                    self._learn(pending, confirmed=False)
                     self._tell(session, "Cancelled by the user.", note=pending.note)
                     return Turn(lang.cancelled, pending.plan, pending.decision, kind="confirmation")
                 doubt = is_doubt(text, lang)
@@ -318,12 +326,29 @@ class Brain:
         elif decision.outcome is Outcome.EXECUTE:
             await self._run(session, turn, catalog, note=note)
         else:
-            pending = PendingConfirmation(plan, decision, description, 0.0, note=note)
+            pending = PendingConfirmation(
+                plan,
+                decision,
+                description,
+                0.0,
+                note=note,
+                corrections=fast.corrections if fast is not None and fast.plan is plan else (),
+            )
             self._ask(session, turn, pending)
             turn.speech = " ".join(
                 (*_guesses(plan), f"{description}.", *decision.notices, turn.speech)
             )
         return turn
+
+    def _learn(self, pending: PendingConfirmation, *, confirmed: bool) -> None:
+        """What the user's answer says about the names the fast lane guessed."""
+        if self._memory is None:
+            return
+        for heard, meant in pending.corrections:
+            if confirmed:
+                self._memory.confirm("name", heard, meant)
+            else:
+                self._memory.deny("name", heard, meant)
 
     def _ask(self, session: Session, turn: Turn, pending: PendingConfirmation) -> None:
         """Put the plan on hold for confirmation; the question to ask goes in `turn.speech`."""

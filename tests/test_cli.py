@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import socket
+import tempfile
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -48,7 +49,9 @@ async def warmed_up(fake_ha: FakeHomeAssistant) -> dict[str, Any]:
 
 
 def settings_for(fake: FakeHomeAssistant) -> Settings:
-    return Settings(ha_url=fake.base_url, ha_token=TOKEN, exposure="assist")
+    # Its own state folder: the tests never touch the house memory of this computer.
+    state = Path(tempfile.mkdtemp(prefix="bartimaeus-test-"))
+    return Settings(ha_url=fake.base_url, ha_token=TOKEN, exposure="assist", state_dir=state)
 
 
 def scripted(lines: Iterable[str]) -> cli.ReadLine:

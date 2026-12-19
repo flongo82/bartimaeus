@@ -13,6 +13,7 @@ from bartimaeus.execution import SimulatedExecutor
 from bartimaeus.fast_lane import FastLane
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.languages import Language, get_language
+from bartimaeus.memory import HouseMemory
 from bartimaeus.policy import Outcome, load_policy
 from tests.test_dialog import CLOSE_KITCHEN, Clock, make_brain, outcome
 from tests.test_fast_lane import (
@@ -342,3 +343,78 @@ async def test_a_name_said_in_full_needs_no_agent_and_no_extra_question(
     assert entry["fast_lane"]["used"] is True
     assert entry["fast_lane"]["asked_as"] == asked
     assert "corrections" not in entry["fast_lane"]
+
+
+# --- The house memory ----------------------------------------------------------------
+
+HEARD = "Chiudi tutte le tappadelle del piano di sopra."
+CORRECTED = "Chiudi tutte le tapparella del piano di sopra."
+
+
+def remembering_brain(
+    catalog: Catalog, clock: Clock, memory: HouseMemory
+) -> tuple[Any, BySentence]:
+    client = BySentence({HEARD: MISHEARD, CORRECTED: UPSTAIRS_BLINDS})
+    brain, _ = make_brain(
+        catalog,
+        SimulatedExecutor(lambda: catalog),
+        clock,
+        policy=RELAXED,
+        fast_lane=FastLane(client, IT, memory=memory),
+        memory=memory,
+    )
+    return brain, client
+
+
+async def test_a_name_confirmed_twice_is_no_longer_asked(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    brain, _ = remembering_brain(catalog, clock, memory)
+
+    for _ in range(2):
+        session = Session(role="adult")
+        asked = await brain.handle(session, HEARD)
+        assert asked.awaiting_reply
+        assert (await brain.handle(session, "sì")).executed
+
+    assert memory.trusted("name") == {"tappadelle": "tapparella"}
+    # The third time the house knows the word: no longer a guess. Blinds are
+    # yellow, so the plain question stays, without "I took … for …".
+    turn = await brain.handle(Session(role="adult"), HEARD)
+    assert turn.speech == "Chiudo Tapparella camera e Tapparella cameretta. Confermi?"
+    assert turn.fast_lane is not None and turn.fast_lane.learned == (("tappadelle", "tapparella"),)
+    assert turn.plan is not None and turn.plan.assumptions == ()
+
+
+async def test_a_no_makes_the_house_forget_a_name(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    brain, _ = remembering_brain(catalog, clock, memory)
+
+    session = Session(role="adult")
+    await brain.handle(session, HEARD)
+    await brain.handle(session, "sì")
+    assert len(memory) == 1
+    session = Session(role="adult")
+    await brain.handle(session, HEARD)
+    await brain.handle(session, "no")
+
+    assert len(memory) == 0
+
+
+async def test_a_learned_name_still_needs_home_assistant(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    for _ in range(2):
+        memory.confirm("name", "tappadelle", "tapparella")
+    # Home Assistant does not understand the corrected sentence either.
+    client = BySentence({HEARD: MISHEARD})
+    lane = FastLane(client, IT, memory=memory)
+
+    result = await lane.propose(HEARD, catalog)
+
+    assert result.plan is None
+    assert CORRECTED in client.sent

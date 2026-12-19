@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from bartimaeus.execution import is_delicate
 from bartimaeus.ha.catalog import Catalog, Entity
+from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Action, Plan, validate_plan
 
 if TYPE_CHECKING:
@@ -137,6 +138,8 @@ class FastLaneResult:
     # The sentence as Home Assistant understood it, if a name said in full
     # ("lampada del comodino") had to be put as it is written.
     asked_as: str = ""
+    # Trusted corrections from the house memory that made it understood: (heard, meant).
+    learned: tuple[tuple[str, str], ...] = ()
 
 
 class FastLane:
@@ -148,9 +151,12 @@ class FastLane:
         timeout: float = 1.0,
         warm_up_timeout: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
+        memory: HouseMemory | None = None,
     ) -> None:
         self._client = client
         self._language = language
+        # The corrections this house's users confirmed (see `bartimaeus.memory`).
+        self._memory = memory
         self._timeout = timeout
         self._warm_up_timeout = warm_up_timeout
         self._clock = clock
@@ -210,6 +216,19 @@ class FastLane:
                 return replace(again, asked_as=plain)
             first = replace(first, elapsed=again.elapsed)
 
+        learned = self._learned(text)
+        if learned:
+            corrected = plain_names(_put_right(text, learned), catalog, self._language)
+            try:
+                again = self._interpret(await self._recognize(corrected), catalog, started)
+            except Exception as err:
+                _LOGGER.warning("Home Assistant's recognizer is not available: %r", err)
+                return replace(first, elapsed=self._clock() - started)
+            if again.plan is not None:
+                # Confirmed by this house's users at least twice: no longer a guess.
+                return replace(again, asked_as=corrected, learned=learned)
+            first = replace(first, elapsed=again.elapsed)
+
         corrections = misheard_names(result, catalog, self._language)
         if _put_right(text, corrections) == text:
             return first
@@ -224,6 +243,16 @@ class FastLane:
         # A guess: the policy asks for confirmation and allows nothing red on it.
         plan = replace(second.plan, assumptions=(self._language.misheard_as(corrections),))
         return replace(second, plan=plan, corrections=corrections)
+
+    def _learned(self, text: str) -> tuple[tuple[str, str], ...]:
+        """The trusted corrections that change something in the sentence."""
+        if self._memory is None:
+            return ()
+        return tuple(
+            (heard, meant)
+            for heard, meant in self._memory.trusted("name").items()
+            if _put_right(text, ((heard, meant),)) != text
+        )
 
     async def _recognize(self, text: str) -> Any:
         response = await asyncio.wait_for(

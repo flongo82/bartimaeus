@@ -57,6 +57,7 @@ from bartimaeus.ha.loader import (
     sample_house,
 )
 from bartimaeus.languages import Language, UnsupportedLanguage, get_language, resolve_language
+from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Plan
 from bartimaeus.policy import PolicyConfigError, Risk, load_policy
 from bartimaeus.server import DEFAULT_PORT, Service
@@ -363,8 +364,12 @@ async def _chat(
                     "--terminal-second-factor is only for the sandbox HA: this Home Assistant "
                     "is not on this computer with the Demo integration"
                 )
+            # What this house's users taught Bartimaeus; none for the sample house.
+            memory = HouseMemory(settings.memory_path) if ha is not None else None
             # With the sample house there is no Home Assistant to recognize sentences.
-            lane = None if ha is None or args.no_fast_lane else FastLane(ha, language)
+            lane = (
+                None if ha is None or args.no_fast_lane else FastLane(ha, language, memory=memory)
+            )
             brain = Brain(
                 agent,
                 get_catalog,
@@ -376,6 +381,7 @@ async def _chat(
                 audit=audit,
                 speech_hints=settings.speech_hints,
                 fast_lane=lane,
+                memory=memory,
             )
             role = policy.role(args.role).name
             mode = (
@@ -467,6 +473,8 @@ async def _serve(
             else:
                 executor = DryRunExecutor(get_catalog)
             fast_lane = ha is not None and not args.no_fast_lane
+            # What this house's users taught Bartimaeus; none for the sample house.
+            memory = HouseMemory(settings.memory_path) if ha is not None else None
 
             def brain_for(lang: Language) -> Brain:
                 return Brain(
@@ -480,7 +488,10 @@ async def _serve(
                     confirm_timeout=args.confirm_timeout,
                     audit=audit,
                     speech_hints=settings.speech_hints,
-                    fast_lane=FastLane(ha, lang) if fast_lane and ha is not None else None,
+                    fast_lane=(
+                        FastLane(ha, lang, memory=memory) if fast_lane and ha is not None else None
+                    ),
+                    memory=memory,
                 )
 
             service = Service(
