@@ -12,6 +12,7 @@ import socket
 import tempfile
 from collections.abc import Iterable
 from dataclasses import replace
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,7 +24,7 @@ from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
 from bartimaeus.fast_lane import WARM_UP_SENTENCE, FastLane
 from bartimaeus.ha.client import HAAuthError
-from bartimaeus.languages import UnsupportedLanguage, get_language
+from bartimaeus.languages import get_language, use_folder
 from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
@@ -346,20 +347,32 @@ async def test_chat_speaks_the_language_of_home_assistant(
     assert recognize["language"] == "en"
 
 
-async def test_chat_house_language_not_spoken(fake_ha: FakeHomeAssistant) -> None:
+async def test_chat_prepares_a_house_language_it_does_not_speak(
+    fake_ha: FakeHomeAssistant, capsys: pytest.CaptureFixture[str]
+) -> None:
     fake_ha.data["language"] = "de"
+    english = json.loads(
+        (resources.files("bartimaeus.languages") / "packs" / "en.json").read_text("utf-8")
+    )
+    german = {**english, "code": "de", "name": "German"}
+    settings = settings_for(fake_ha)
 
-    with pytest.raises(UnsupportedLanguage, match="BARTIMAEUS_LANGUAGE"):
-        await cli._chat(
-            settings_for(fake_ha),
-            chat_args(sample_house=False),
-            client=FakeClaude(),
-            read_line=scripted([]),
-        )
+    claude = FakeClaude(response(text(json.dumps(german))))
+    args = chat_args(sample_house=False)
+    assert await cli._chat(settings, args, client=claude, read_line=scripted([])) == 0
+
+    out = capsys.readouterr().out
+    assert "does not have the words for 'de' yet" in out
+    assert "language German" in out
+    assert (settings.state_dir / "languages" / "de.json").exists()
+    # The next time it is there: Claude is not asked again.
+    claude = FakeClaude()
+    assert await cli._chat(settings, args, client=claude, read_line=scripted([])) == 0
+    assert claude.requests == []
+    use_folder(None)
 
     # The language in the settings wins over the house's.
     settings = replace(settings_for(fake_ha), language="it")
-    args = chat_args(sample_house=False)
     assert await cli._chat(settings, args, client=FakeClaude(), read_line=scripted([])) == 0
 
 

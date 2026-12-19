@@ -51,7 +51,12 @@ from bartimaeus import __version__
 from bartimaeus.agent import AgentError
 from bartimaeus.dialog import Brain, Session
 from bartimaeus.ha.client import HAError
-from bartimaeus.languages import LANGUAGES, Language, UnsupportedLanguage, get_language
+from bartimaeus.languages import (
+    Language,
+    UnsupportedLanguage,
+    available_languages,
+    get_language,
+)
 from bartimaeus.policy import PolicyConfig
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,7 +170,7 @@ class Service:
             "name": "bartimaeus",
             "version": __version__,
             "language": self.language.code,
-            "languages": list(LANGUAGES),
+            "languages": list(available_languages()),
             "dry_run": self.dry_run,
         }
 

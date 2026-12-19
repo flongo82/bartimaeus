@@ -56,7 +56,15 @@ from bartimaeus.ha.loader import (
     load_catalog,
     sample_house,
 )
-from bartimaeus.languages import Language, UnsupportedLanguage, get_language, resolve_language
+from bartimaeus.languages import (
+    Language,
+    UnsupportedLanguage,
+    get_language,
+    language_code,
+    resolve_language,
+    use_folder,
+)
+from bartimaeus.languages.prepare import LanguagePreparationError, prepare_language
 from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Plan
 from bartimaeus.policy import PolicyConfigError, Risk, load_policy
@@ -224,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         AgentError,
         CaseError,
         UnsupportedLanguage,
+        LanguagePreparationError,
     ) as err:
         print(f"Error: {err}", file=sys.stderr)
         return 1
@@ -254,7 +263,7 @@ async def _verify(settings: Settings, args: argparse.Namespace) -> int:
     policy = load_policy(settings.policy_path)
     house = await _load_once(settings, args, pipelines=True)
     catalog = house.catalog
-    language = resolve_language(settings.language, house.language)
+    language = _language(settings, house.language)
     findings = verify.check(catalog, policy, language, house.pipelines or ())
     counts = verify.risk_counts(catalog, policy)
     policy_name = str(settings.policy_path) if settings.policy_path else "default"
@@ -278,7 +287,7 @@ async def _verify(settings: Settings, args: argparse.Namespace) -> int:
 async def _search(settings: Settings, args: argparse.Namespace) -> int:
     house = await _load_once(settings, args)
     catalog = house.catalog
-    language = resolve_language(settings.language, house.language)
+    language = _language(settings, house.language)
     if args.area and not catalog.resolve_area(args.area, language):
         print(f"No room or floor matches {args.area!r}.")
         return 1
@@ -338,7 +347,7 @@ async def _chat(
     try:
         async with _catalog_source(settings, args) as source:
             get_catalog, origin, ha = source.catalog, source.origin, source.ha
-            language = resolve_language(settings.language, source.language)
+            language = await _language_or_prepared(settings, source.language, client)
             agent = Agent(client, language, model=settings.model, effort=settings.effort)
             # With the sample house, confirmed actions change its state; with
             # Home Assistant they only really run with --execute.
@@ -464,7 +473,7 @@ async def _serve(
     try:
         async with _catalog_source(settings, args, stay_connected=True) as source:
             get_catalog, origin, ha = source.catalog, source.origin, source.ha
-            language = resolve_language(settings.language, source.language)
+            language = await _language_or_prepared(settings, source.language, client)
             executor: Executor
             if args.execute:
                 executor = HAExecutor(ha, get_catalog)
@@ -869,6 +878,35 @@ def _ha_origin(client: HAClient, settings: Settings) -> str:
     """Version and address: with the real house and the sandbox, you see which one it is."""
     host = urlsplit(settings.require_ha()[0]).netloc
     return f"Home Assistant {client.ha_version or '?'} ({host})"
+
+
+def _language(settings: Settings, house: str | None) -> Language:
+    """The language to speak, among those Bartimaeus has: shipped or prepared for this house."""
+    use_folder(settings.state_dir / "languages")
+    return resolve_language(settings.language, house)
+
+
+async def _language_or_prepared(settings: Settings, house: str | None, client: Any) -> Language:
+    """The language to speak; if Bartimaeus does not have it yet, prepared with Claude.
+
+    Once: the pack is kept with what Bartimaeus learns about the house.
+    """
+    try:
+        return _language(settings, house)
+    except UnsupportedLanguage:
+        tag = settings.language or house
+        if not tag:
+            raise
+    folder = settings.state_dir / "languages"
+    print(
+        f"Bartimaeus does not have the words for {tag!r} yet: preparing them with "
+        f"{settings.model}, once. It takes a minute or two."
+    )
+    language = await prepare_language(
+        client, language_code(tag), model=settings.model, folder=folder
+    )
+    print(f"Ready: {language.name}, kept in {folder}.")
+    return language
 
 
 def _claude_client() -> anthropic.AsyncAnthropic:

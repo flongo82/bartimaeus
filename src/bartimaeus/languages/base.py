@@ -271,6 +271,8 @@ class Language:
         for key in ("yes_words", "no_words", "undo_phrases"):
             if not fields[key]:
                 raise PackError(f"{key!r} is empty")
+        if both := fields["yes_words"] & fields["no_words"]:
+            raise PackError(f"both a yes and a no: {sorted(both)}")
         for key in MAPPINGS:
             fields[key] = MappingProxyType(_mapping(data, key))
         for key in SENTENCES:

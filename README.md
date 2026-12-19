@@ -157,7 +157,7 @@ Bartimaeus speaks the language of the house:
 2. otherwise Home Assistant's language setting (Settings → System → General);
 3. with `--sample-house`, the sample house's language, Italian.
 
-Available languages: Italian (`it`) and English (`en`). A region is ignored: `en-GB` is English. If the house speaks a language Bartimaeus does not know yet, it stops and asks you to set `BARTIMAEUS_LANGUAGE`.
+Bartimaeus comes with Italian (`it`) and English (`en`). A region is ignored: `en-GB` is English. If the house speaks another language, `chat` and `serve` prepare it the first time, with Claude (the model in `BARTIMAEUS_MODEL`): about a minute, once. The new pack is checked like the others, and more (the same action sentences as English, every sentence saying what the English one says, no word both a yes and a no); if it fails, Claude is told why and tries once more. It is kept in `XDG_STATE_HOME/bartimaeus/languages/` and used from then on. Nobody writes or corrects it.
 
 The language covers what Bartimaeus says, the words it listens for (yes and no, undo, the words that send a sentence to the agent), the words a catalog search knows ("blinds", "lights") and the vocabulary `verify` uses to judge names. Everything else is in English: code, logs, the command line and the agent's instructions.
 
