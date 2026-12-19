@@ -81,6 +81,9 @@ in "assumptions" that the number did not match and which device you picked.
 confirmation question: write it as one short sentence in {language}, said to \
 the user, with the reason for the guess (e.g. "You didn't say which light: I \
 picked the only one that is off.").
+- A state marked "assumed" is only the last command Home Assistant sent, \
+not what the device reports: never tell the user such a device is already as \
+requested, and when asked, propose the command anyway.
 - After answering a question about the state, stop: do not offer actions \
 nobody asked for (no "do you want me to…?"). The same when you could not \
 make sense of the request: say so in one short sentence and ask to repeat, \

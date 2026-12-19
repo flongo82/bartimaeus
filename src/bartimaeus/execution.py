@@ -17,7 +17,10 @@ Rules of `HAExecutor`:
 - what HA answered and what was observed are kept apart. A device that was
   already as requested shows nothing, whatever HA answers: it is "already",
   not "done". A service whose effect the state cannot show is "unverified":
-  the user hears that the command went out, not that it worked;
+  the user hears that the command went out, not that it worked. So is any
+  command to a device whose state Home Assistant only assumes (a blind on
+  radio remote control): its state is the last command, not the device, so
+  it is never "already" and never "done";
 - the check uses no fixed waits. It follows the state the catalog receives
   from HA's events and ends as soon as every entity has reacted, or when
   time is up. A blind that is "closing" counts as a reaction: a voice
@@ -268,11 +271,16 @@ class HAExecutor:
 
     async def _run(self, action: Action) -> StepResult:
         """Send one action and wait for its entities to react."""
-        entities = self.catalog().entities
+        catalog = self.catalog()
+        entities = catalog.entities
         expected: dict[str, Expectation | None] = {}
         already: set[str] = set()
         for entity_id in action.entity_ids:
             entity = entities.get(entity_id)
+            if entity is not None and catalog.assumed(entity):
+                # Nothing to observe: what the state shows is only the command.
+                expected[entity_id] = None
+                continue
             exp = expectation(entity, [action]) if entity is not None else None
             if exp is not None and exp.changed_from is None and check(entity, exp) is Status.DONE:
                 # Already as requested: nothing will show, whatever HA answers.

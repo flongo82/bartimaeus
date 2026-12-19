@@ -587,3 +587,63 @@ async def test_end_to_end_with_events(fake_ha: FakeHomeAssistant, client: HAClie
     assert call["domain"] == "light"
     assert call["target"] == {"entity_id": ["light.plafoniera_soggiorno"]}
     assert statuses(report) == {"light.plafoniera_soggiorno": Status.DONE}
+
+
+# --- States Home Assistant only assumes ----------------------------------------------
+
+
+def assumed(catalog: Catalog, entity_id: str) -> Catalog:
+    entity = catalog.entities[entity_id]
+    attributes = {**entity.attributes, "assumed_state": True}
+    catalog.entities[entity_id] = replace(entity, attributes=attributes)
+    return catalog
+
+
+async def test_an_assumed_state_is_never_already(catalog: Catalog) -> None:
+    assumed(catalog, "light.cucina")
+    services = FakeServices(catalog, lambda entity_id, action: None)
+    plan = Plan((Action("light", "turn_off", ("light.cucina",)),))  # "off" by the last command
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    # The command goes out, and the user hears it went out, not that it worked.
+    assert services.calls
+    assert statuses(report) == {"light.cucina": Status.UNVERIFIED}
+
+
+async def test_an_assumed_state_that_changes_is_not_done_either(catalog: Catalog) -> None:
+    assumed(catalog, "light.cucina")
+    services = FakeServices(catalog)
+    plan = Plan((Action("light", "turn_on", ("light.cucina",)),))
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    assert statuses(report) == {"light.cucina": Status.UNVERIFIED}
+
+
+async def test_a_refused_command_to_an_assumed_state_is_still_failed(catalog: Catalog) -> None:
+    assumed(catalog, "light.cucina")
+    services = FakeServices(catalog)
+    services.fail_on.add("light.turn_off")
+    plan = Plan((Action("light", "turn_off", ("light.cucina",)),))
+
+    report = await executor_for(catalog, services).execute(plan)
+
+    assert statuses(report) == {"light.cucina": Status.FAILED}
+
+
+def test_a_group_is_assumed_if_a_member_is(catalog: Catalog) -> None:
+    member = catalog.entities["light.cucina"]
+    group = replace(
+        member,
+        entity_id="light.tutte",
+        name="Tutte le luci",
+        attributes={"entity_id": ["light.cucina", "light.tutte"]},  # even pointing at itself
+    )
+    catalog.entities["light.tutte"] = group
+    assert not catalog.assumed(group)
+
+    assumed(catalog, "light.cucina")
+
+    assert catalog.assumed(catalog.entities["light.tutte"])
+    assert "assumed: last command sent" in catalog.render_states(["light.tutte"])

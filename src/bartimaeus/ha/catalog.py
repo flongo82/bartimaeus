@@ -228,6 +228,26 @@ class Catalog:
         top.sort(key=lambda item: (-item[0], item[1].entity_id))
         return [e for _, e in top[:limit]]
 
+    def assumed(self, entity: Entity) -> bool:
+        """True if Home Assistant only assumes the entity's state: it shows what
+        was last commanded, not what the device reports (a blind on radio
+        remote control, an air conditioner on infrared). A group is assumed if
+        one of its members is."""
+        return self._assumed(entity, set())
+
+    def _assumed(self, entity: Entity, seen: set[str]) -> bool:
+        if entity.attributes.get("assumed_state") is True:
+            return True
+        seen.add(entity.entity_id)
+        members = entity.attributes.get("entity_id")
+        if not isinstance(members, list | tuple):
+            return False
+        for member_id in members:
+            member = self.entities.get(str(member_id))
+            if member is not None and member_id not in seen and self._assumed(member, seen):
+                return True
+        return False
+
     def render_compact(self) -> str:
         """Compact description of the catalog, meant for the agent's prompt.
 
@@ -291,6 +311,8 @@ class Catalog:
             if unit and entity.state not in _NO_VALUE:
                 state += f" {unit}"
             details = _state_details(entity)
+            if self.assumed(entity):
+                details.append(ASSUMED_STATE)
             lines.append(
                 f"- {entity_id}: {state}" + (f" ({', '.join(details)})" if details else "")
             )
@@ -437,6 +459,10 @@ _STATELESS_DOMAINS = frozenset({"scene", "button", "input_button"})
 _NO_VALUE = frozenset({"unknown", "unavailable"})
 # A state longer than this is almost certainly free text: it gets clipped.
 _MAX_STATE_LENGTH = 80
+
+
+# Said of a state Home Assistant only assumes (see `Catalog.assumed`).
+ASSUMED_STATE = "assumed: last command sent, not measured"
 
 
 def _state_details(entity: Entity) -> list[str]:
