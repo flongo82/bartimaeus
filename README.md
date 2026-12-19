@@ -161,7 +161,7 @@ Available languages: Italian (`it`) and English (`en`). A region is ignored: `en
 
 The language covers what Bartimaeus says, the words it listens for (yes and no, undo, the words that send a sentence to the agent), the words a catalog search knows ("blinds", "lights") and the vocabulary `verify` uses to judge names. Everything else is in English: code, logs, the command line and the agent's instructions.
 
-To add a language, copy [`src/bartimaeus/languages/en.py`](src/bartimaeus/languages/en.py), translate it, and register the new class in [`src/bartimaeus/languages/__init__.py`](src/bartimaeus/languages/__init__.py). [`base.py`](src/bartimaeus/languages/base.py) describes what a language pack holds.
+There are no words of any language in the code. Each language is a pack: a JSON file in [`src/bartimaeus/languages/packs/`](src/bartimaeus/languages/packs), with word lists, fixed sentences and sentence templates. The code holds only what is the same in every language: which placeholder gets which value, when a plural is needed. A pack is checked when it is read (every entry there, every template with only the placeholders it may use), and one that fails is not used. [`base.py`](src/bartimaeus/languages/base.py) describes its shape.
 
 The sample house and the eval set are in Italian: device names, sentences and expected replies. The eval set says so with `language = "it"`, and its cases test the Italian pack.
 

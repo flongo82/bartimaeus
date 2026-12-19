@@ -1,35 +1,61 @@
-"""The languages Bartimaeus speaks. See `base.Language` for what a language pack holds.
+"""The languages Bartimaeus speaks. See `base` for what a language pack holds.
 
-To add a language: copy `en.py`, translate it, and add the class to `_PACKS`.
+The packs that come with Bartimaeus are in `packs/`, one JSON file for each
+language. There are no words of any language in the code.
 """
 
 from __future__ import annotations
 
-from bartimaeus.languages.base import Language
-from bartimaeus.languages.en import English
-from bartimaeus.languages.it import Italian
+import json
+from importlib import resources
 
-__all__ = ["LANGUAGES", "Language", "UnsupportedLanguage", "get_language", "resolve_language"]
+from bartimaeus.languages.base import Language, PackError
 
-_PACKS: dict[str, type[Language]] = {pack.code: pack for pack in (English, Italian)}
+__all__ = [
+    "LANGUAGES",
+    "Language",
+    "PackError",
+    "UnsupportedLanguage",
+    "get_language",
+    "resolve_language",
+]
+
 _INSTANCES: dict[str, Language] = {}
 
-LANGUAGES: tuple[str, ...] = tuple(sorted(_PACKS))
+
+def _shipped() -> tuple[str, ...]:
+    folder = resources.files(__package__) / "packs"
+    return tuple(
+        sorted(
+            item.name.removesuffix(".json")
+            for item in folder.iterdir()
+            if item.name.endswith(".json")
+        )
+    )
+
+
+LANGUAGES: tuple[str, ...] = _shipped()
 
 
 class UnsupportedLanguage(ValueError):
     """Bartimaeus does not speak this language yet."""
 
 
+def language_code(tag: str) -> str:
+    """The bare code of a language tag: "it" for "it", "it-IT" or "IT_it"."""
+    return tag.strip().replace("_", "-").split("-")[0].lower()
+
+
 def get_language(tag: str) -> Language:
     """The pack for a language code or tag: "it", "en", "en-GB" (the region is ignored)."""
-    code = tag.strip().replace("_", "-").split("-")[0].lower()
-    if code not in _PACKS:
-        raise UnsupportedLanguage(
-            f"Bartimaeus doesn't speak {tag!r} yet (available: {', '.join(LANGUAGES)})"
-        )
+    code = language_code(tag)
     if code not in _INSTANCES:
-        _INSTANCES[code] = _PACKS[code]()
+        if code not in LANGUAGES:
+            raise UnsupportedLanguage(
+                f"Bartimaeus doesn't speak {tag!r} yet (available: {', '.join(LANGUAGES)})"
+            )
+        text = (resources.files(__package__) / "packs" / f"{code}.json").read_text("utf-8")
+        _INSTANCES[code] = Language.from_pack(json.loads(text), code=code)
     return _INSTANCES[code]
 
 

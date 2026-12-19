@@ -1,0 +1,454 @@
+{
+ "format": 1,
+ "code": "en",
+ "name": "English",
+ "yes_words": [
+  "absolutely",
+  "confirm",
+  "confirmed",
+  "correct",
+  "ok",
+  "okay",
+  "proceed",
+  "sure",
+  "yeah",
+  "yep",
+  "yes",
+  "yup"
+ ],
+ "no_words": [
+  "cancel",
+  "negative",
+  "no",
+  "nope",
+  "nothing",
+  "stop",
+  "wait"
+ ],
+ "yes_no_phrases": {
+  "don t do it": "no",
+  "do not do it": "no",
+  "don t": "no",
+  "never mind": "no",
+  "forget it": "no",
+  "better not": "no",
+  "go ahead": "ok",
+  "do it": "ok",
+  "go for it": "ok",
+  "of course": "ok",
+  "all right": "ok",
+  "alright": "ok",
+  "that s right": "ok",
+  "thank you": "thanks"
+ },
+ "fillers": [
+  "bartimaeus",
+  "bartimeus",
+  "just",
+  "oh",
+  "please",
+  "thanks",
+  "then",
+  "thx",
+  "well"
+ ],
+ "undo_phrases": [
+  "go back",
+  "put everything back",
+  "put everything back as it was",
+  "put it back",
+  "put it back as it was",
+  "restore",
+  "restore it",
+  "revert",
+  "revert that",
+  "undo",
+  "undo it",
+  "undo that",
+  "undo the last action",
+  "undo the last command",
+  "undo the last thing",
+  "undo what you did"
+ ],
+ "doubt_phrases": [
+  "are you sure",
+  "can you repeat",
+  "come again",
+  "huh",
+  "i didn t understand",
+  "pardon",
+  "really",
+  "repeat",
+  "say again",
+  "say that again",
+  "seriously",
+  "sorry",
+  "sure",
+  "what",
+  "what did you say"
+ ],
+ "misheard": {},
+ "small_talk": {
+  "thanks": "You're welcome.",
+  "thank you": "You're welcome.",
+  "thanks a lot": "You're welcome.",
+  "ok thanks": "You're welcome.",
+  "okay thanks": "You're welcome.",
+  "ok": "Okay.",
+  "okay": "Okay.",
+  "good": "Okay.",
+  "great": "Okay.",
+  "fine": "Okay.",
+  "all right": "Okay.",
+  "alright": "Okay."
+ },
+ "agent_words": [
+  "after",
+  "at",
+  "before",
+  "but",
+  "doesn",
+  "don",
+  "except",
+  "hour",
+  "hours",
+  "if",
+  "instead",
+  "isn",
+  "later",
+  "minute",
+  "minutes",
+  "never",
+  "not",
+  "seconds",
+  "then",
+  "till",
+  "tomorrow",
+  "tonight",
+  "unless",
+  "until",
+  "when",
+  "while"
+ ],
+ "name_links": [],
+ "action_phrases": {
+  "turn_on": [
+   "I'll turn on {names}",
+   "I turned on {names}"
+  ],
+  "light.turn_on+brightness_pct": [
+   "I'll turn on {names} at {brightness_pct}%",
+   "I turned on {names} at {brightness_pct}%"
+  ],
+  "turn_off": [
+   "I'll turn off {names}",
+   "I turned off {names}"
+  ],
+  "toggle": [
+   "I'll toggle {names}",
+   "I toggled {names}"
+  ],
+  "open_cover": [
+   "I'll open {names}",
+   "I opened {names}"
+  ],
+  "close_cover": [
+   "I'll close {names}",
+   "I closed {names}"
+  ],
+  "stop_cover": [
+   "I'll stop {names}",
+   "I stopped {names}"
+  ],
+  "set_cover_position": [
+   "I'll set {names} to {position}%",
+   "I set {names} to {position}%"
+  ],
+  "set_temperature": [
+   "I'll set {names} to {temperature} degrees",
+   "I set {names} to {temperature} degrees"
+  ],
+  "set_temperature+hvac_mode+temperature": [
+   "I'll set {names} to {temperature} degrees in {hvac_mode} mode",
+   "I set {names} to {temperature} degrees in {hvac_mode} mode"
+  ],
+  "set_hvac_mode": [
+   "I'll set {names} to {hvac_mode} mode",
+   "I set {names} to {hvac_mode} mode"
+  ],
+  "volume_set": [
+   "I'll set the volume of {names} to {volume_level}",
+   "I set the volume of {names} to {volume_level}"
+  ],
+  "scene.turn_on": [
+   "I'll activate {names}",
+   "I activated {names}"
+  ],
+  "lock.lock": [
+   "I'll lock {names}",
+   "I locked {names}"
+  ],
+  "lock.unlock": [
+   "I'll unlock {names}",
+   "I unlocked {names}"
+  ],
+  "lock.open": [
+   "I'll open {names}",
+   "I opened {names}"
+  ],
+  "alarm_control_panel.alarm_arm_home": [
+   "I'll arm {names} in home mode",
+   "I armed {names} in home mode"
+  ],
+  "alarm_control_panel.alarm_arm_away": [
+   "I'll arm {names} in away mode",
+   "I armed {names} in away mode"
+  ],
+  "alarm_control_panel.alarm_arm_night": [
+   "I'll arm {names} in night mode",
+   "I armed {names} in night mode"
+  ],
+  "alarm_control_panel.alarm_arm_vacation": [
+   "I'll arm {names} in vacation mode",
+   "I armed {names} in vacation mode"
+  ],
+  "alarm_control_panel.alarm_arm_custom_bypass": [
+   "I'll arm {names} in custom bypass mode",
+   "I armed {names} in custom bypass mode"
+  ],
+  "alarm_control_panel.alarm_disarm": [
+   "I'll disarm {names}",
+   "I disarmed {names}"
+  ],
+  "valve.open_valve": [
+   "I'll open {names}",
+   "I opened {names}"
+  ],
+  "valve.close_valve": [
+   "I'll close {names}",
+   "I closed {names}"
+  ]
+ },
+ "domain_nouns": {
+  "scene": [
+   "the scene",
+   "the scenes"
+  ]
+ },
+ "risk_names": {
+  "green": "green",
+  "yellow": "yellow",
+  "red": "red"
+ },
+ "search_words": {
+  "alarm_control_panel": "alarm security",
+  "climate": "climate thermostat heating ac aircon",
+  "cover": "blind shutter shade curtain",
+  "cover.awning": "awning",
+  "cover.blind": "blind shade",
+  "cover.curtain": "curtain drape",
+  "cover.door": "door",
+  "cover.garage": "garage door",
+  "cover.gate": "gate",
+  "cover.shutter": "shutter blind",
+  "cover.window": "window",
+  "fan": "fan",
+  "light": "light lamp",
+  "lock": "lock door",
+  "media_player": "tv television music speaker",
+  "scene": "scene",
+  "sensor.humidity": "humidity",
+  "sensor.temperature": "temperature",
+  "switch": "plug outlet socket switch",
+  "vacuum": "vacuum robot",
+  "water_heater": "water heater boiler"
+ },
+ "stopwords": [
+  "a",
+  "all",
+  "an",
+  "and",
+  "at",
+  "every",
+  "for",
+  "from",
+  "in",
+  "my",
+  "of",
+  "on",
+  "the",
+  "to",
+  "with"
+ ],
+ "expired": "The request has expired, so I didn't do anything. Say it again if you like.",
+ "cancelled": "All right, I won't do anything.",
+ "confirm": "Shall I go ahead?",
+ "confirm_second_factor": "It's a sensitive action: after your yes, the second factor will be needed too. Shall I go ahead?",
+ "not_done_yet": "I haven't done anything yet.",
+ "not_understood": "I didn't catch that.",
+ "answer_yes_or_no": "Please answer yes or no.",
+ "house_changed": "Something changed in the house in the meantime, so I won't do it.",
+ "no_second_factor": "That's a sensitive action and needs the second factor, which isn't available yet, so I won't do it.",
+ "second_factor_denied": "The second factor wasn't confirmed, so I won't do it.",
+ "nothing_to_undo": "I have nothing to undo.",
+ "undo_too_late": "Too much time has passed since the last command, so I won't undo it. Tell me what you'd like to do.",
+ "already_restored": "Everything is already as it was.",
+ "refusal": "Sorry, I can't help with that request.",
+ "gave_up": "I couldn't work out what to do. Could you say it another way?",
+ "unavailable": "Sorry, I can't answer right now. Please try again in a moment.",
+ "dry_run": "This was only a trial run: nothing really happened.",
+ "listening": "I'm listening.",
+ "access_words": {
+  "gate": "a gate",
+  "garage": "the garage",
+  "door": "a door",
+  "doors": "a door",
+  "opener": "a door",
+  "lock": "a lock",
+  "deadbolt": "a lock",
+  "latch": "a lock",
+  "alarm": "an alarm",
+  "security": "an alarm",
+  "valve": "a valve",
+  "gas": "the gas"
+ },
+ "heat_words": [
+  "boiler",
+  "cooktop",
+  "fryer",
+  "griddle",
+  "heater",
+  "heaters",
+  "hob",
+  "iron",
+  "kettle",
+  "oven",
+  "radiator",
+  "stove",
+  "toaster"
+ ],
+ "actuator_words": [
+  "a",
+  "actuator",
+  "an",
+  "back",
+  "button",
+  "close",
+  "contact",
+  "control",
+  "front",
+  "main",
+  "module",
+  "open",
+  "output",
+  "pulse",
+  "relay",
+  "shelly",
+  "sonoff",
+  "switch",
+  "the",
+  "trigger"
+ ],
+ "compound_heads": [
+  [
+   "french",
+   "door",
+   "french door"
+  ],
+  [
+   "patio",
+   "door",
+   "patio door"
+  ]
+ ],
+ "generic_words": [
+  "blind",
+  "bulb",
+  "ch",
+  "channel",
+  "cover",
+  "device",
+  "entity",
+  "fan",
+  "group",
+  "lamp",
+  "light",
+  "lights",
+  "module",
+  "new",
+  "outlet",
+  "output",
+  "plug",
+  "plugs",
+  "relay",
+  "sensor",
+  "socket",
+  "spot",
+  "spots",
+  "switch",
+  "thermostat",
+  "unnamed"
+ ],
+ "foreign_words": [],
+ "foreign_language": "",
+ "alias_example": "kitchen ceiling light",
+ "quiet_hours_notice": "It's quiet hours.",
+ "list_separator": ", ",
+ "last_separator": " and ",
+ "decimal_separator": ".",
+ "number_forms": {},
+ "templates": {
+  "and_more": "{names} and {count} more",
+  "say_parameter": "{name} {value}",
+  "say_code": "with the code",
+  "generic_action": [
+   "I'll run {action}{details} on {names}",
+   "I ran {action}{details} on {names}"
+  ],
+  "denied": "I can't do that: {reason}.",
+  "done": "Done: {description}.",
+  "problem": "There's a problem: {problems}.",
+  "rest_done": "I did the rest: {names}.",
+  "undo_proposal": "To undo the last command: {description}.",
+  "cannot_restore": {
+   "one": "I can't put {names} back the way it was.",
+   "other": "I can't put {names} back the way they were."
+  },
+  "failed": "I couldn't control {names}",
+  "uncertain": "Home Assistant didn't answer, so I don't know whether {names} got the command",
+  "no_response": "{names} didn't respond",
+  "skipped": "so I stopped and didn't touch {names}",
+  "still_moving": {
+   "one": "{names} hasn't finished moving yet: check that it gets all the way",
+   "other": "{names} haven't finished moving yet: check that they get all the way"
+  },
+  "changed_since": {
+   "one": "I won't put back {names}: someone else changed it after my command.",
+   "other": "I won't put back {names}: someone else changed them after my command."
+  },
+  "unverified": "I sent the command to {names}, but I couldn't check that it worked.",
+  "already": {
+   "one": "{names} was already as you asked.",
+   "other": "{names} were already as you asked."
+  },
+  "rule_entity": "{risk} level (set for this entity)",
+  "rule_type": "type {key}",
+  "rule_service": "action {key}",
+  "rule_domain": "domain {key}",
+  "rule_unclassified": "domain {key} is not classified",
+  "rule_scene_unknown": "I don't know which devices it controls",
+  "rule_scene_unseen": "it controls {key}, which Bartimaeus can't see",
+  "rule_scene_member": "it controls {key} ({risk} level)",
+  "quiet_hours": "{domain} during quiet hours",
+  "many_devices": "it involves {count} devices",
+  "assumptions": "I had to make some assumptions: {items}",
+  "misheard_as": "I took {pairs}",
+  "misheard_pair": "“{heard}” for “{meant}”",
+  "too_many": "it involves {count} devices, and the maximum for one command is {maximum}",
+  "role_denied_domains": "the {role} role can't use: {domains}",
+  "role_max_risk": "the {role} role only goes up to {risk}",
+  "no_guessing": "for a sensitive action ({names}) I don't go by guesswork: ask me explicitly",
+  "out_of_range": "{name}={value} is outside the usual range {low}–{high}",
+  "out_of_range_notice": "Note: {value} is outside the usual range, {low} to {high}."
+ }
+}

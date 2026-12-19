@@ -1,6 +1,10 @@
 """The language packs: what Bartimaeus says, and the words it listens for."""
 
+import copy
+import json
 import re
+from importlib import resources
+from typing import Any
 
 import pytest
 
@@ -14,8 +18,7 @@ from bartimaeus.languages import (
     get_language,
     resolve_language,
 )
-from bartimaeus.languages.en import English
-from bartimaeus.languages.it import Italian
+from bartimaeus.languages.base import PackError
 from bartimaeus.policy import Risk, Rule, load_policy
 from bartimaeus.verify import Group
 
@@ -42,52 +45,97 @@ def test_the_languages_bartimaeus_speaks() -> None:
     assert LANGUAGES == ("en", "it")
 
 
+def pack(code: str) -> dict[str, Any]:
+    """The JSON of a pack that comes with Bartimaeus, as a fresh dictionary."""
+    text = (resources.files("bartimaeus.languages") / "packs" / f"{code}.json").read_text("utf-8")
+    return dict(json.loads(text))
+
+
 @pytest.mark.parametrize("language", PACKS, ids=LANGUAGES)
-def test_every_pack_defines_everything(language: Language) -> None:
+def test_every_pack_says_everything(language: Language) -> None:
     assert language.code in LANGUAGES
     assert get_language(language.code) is language
     assert repr(language) == f"<Language {language.code}>"
-    for name in Language.__annotations__:
-        value = getattr(language, name)
-        # misheard: only what speech recognition was really heard to get wrong.
-        # name_links: English says a device's name as it is written.
-        empty_allowed = ("foreign_words", "foreign_language", "misheard", "name_links")
+    # misheard: only what speech recognition was really heard to get wrong.
+    # name_links: English says a device's name as it is written.
+    # number_form_rules: English says a number the same way after any word.
+    empty_allowed = (
+        "foreign_words",
+        "foreign_language",
+        "misheard",
+        "name_links",
+        "number_form_rules",
+    )
+    for name, value in vars(language).items():
         assert value or name in empty_allowed, name
     assert set(language.risk_names) == {risk.label for risk in Risk}
     assert language.risk_name(Risk.RED) == language.risk_names["red"]
 
 
-def test_a_pack_missing_an_attribute_fails_when_the_class_is_made() -> None:
-    attributes = {
-        name: getattr(English, name) for name in Language.__annotations__ if name != "refusal"
-    }
-    with pytest.raises(TypeError, match=r"language Incomplete does not define: refusal$"):
-        type("Incomplete", (Language,), attributes)
-    # With every attribute the class is made (the methods are another matter).
-    complete = type("Complete", (Language,), {**attributes, "refusal": "Sorry."})
-    assert complete.refusal == "Sorry."
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (lambda p: p.pop("refusal"), r"'refusal' must be a non-empty text"),
+        (lambda p: p.update(format=2), r"unknown pack format 2"),
+        (lambda p: p.update(yes_words=[]), r"'yes_words' is empty"),
+        (lambda p: p.update(yes_words=["Sì"]), r"'Sì' is not normalized"),
+        (lambda p: p["risk_names"].pop("red"), r"'risk_names' has no 'red'"),
+        (lambda p: p["templates"].pop("already"), r"template 'already' must be a non-empty text"),
+        (
+            lambda p: p["templates"].update(already="{names} {house} as you asked."),
+            r"template 'already' uses \['house'\]",
+        ),
+        (
+            lambda p: p["templates"].update(already={"one": "{names} was."}),
+            r"a plural has 'one' and 'other'",
+        ),
+        (lambda p: p["templates"].update(farewell="Bye."), r"unknown templates: \['farewell'\]"),
+        (lambda p: p["templates"].update(done="Done: {description!r}."), r"only plain"),
+        (lambda p: p["templates"].update(done="Done: {description."), r"malformed template"),
+        (
+            lambda p: p["action_phrases"].update(turn_on=["Turning on.", "Turned on."]),
+            r"'turn_on' does not say \{names\}",
+        ),
+        (lambda p: p["number_forms"].update(al={"0": "allo {n}"}), r"'al' has no 'default'"),
+        (lambda p: p["number_forms"].update(al={"default": "al"}), r"must say \{n\}"),
+        (lambda p: p["number_forms"].update(al={"x": "al {n}", "default": "al {n}"}), r"'x'"),
+        (lambda p: p.update(compound_heads=[["porta", "finestra"]]), r"\[first, second, joined\]"),
+    ],
+)
+def test_a_pack_that_cannot_be_used_is_refused(change: Any, error: str) -> None:
+    data = copy.deepcopy(pack("en"))
+    change(data)
+    with pytest.raises(PackError, match=error):
+        Language.from_pack(data)
 
 
-def test_a_complete_subclass_can_be_made() -> None:
-    class BritishEnglish(English):
-        cancelled = "Right you are, I shan't do anything."
+def test_a_pack_for_another_language_is_refused() -> None:
+    with pytest.raises(PackError, match=r"the pack is for 'en', not 'it'"):
+        Language.from_pack(pack("en"), code="it")
 
-    assert BritishEnglish().cancelled.startswith("Right you are")
-    assert BritishEnglish().join_names(["A", "B"]) == "A and B"
+
+def test_a_pack_with_other_sentences_speaks_them() -> None:
+    data = pack("en")
+    data["cancelled"] = "Right you are, I shan't do anything."
+    british = Language.from_pack(data)
+
+    assert british.cancelled.startswith("Right you are")
+    assert british.join_names(["A", "B"]) == "A and B"
+
+
+def test_numbers_are_said_with_their_forms() -> None:
+    # Italian: "al 30", "all'80", "allo 0", and "allo 0,5" (zero starts with z).
+    said = {value: IT.number_forms("position", value)["al_position"] for value in (30, 80, 0, 0.5)}
+    assert said == {30: "al 30", 80: "all'80", 0: "allo 0", 0.5: "allo 0,5"}
+    assert EN.number_forms("position", 80) == {}
 
 
 @pytest.mark.parametrize(
-    ("tag", "pack"),
-    [
-        ("en", English),
-        ("en-GB", English),
-        ("EN_us", English),
-        (" it ", Italian),
-        ("it-IT", Italian),
-    ],
+    ("tag", "code"),
+    [("en", "en"), ("en-GB", "en"), ("EN_us", "en"), (" it ", "it"), ("it-IT", "it")],
 )
-def test_get_language_ignores_the_region(tag: str, pack: type[Language]) -> None:
-    assert type(get_language(tag)) is pack
+def test_get_language_ignores_the_region(tag: str, code: str) -> None:
+    assert get_language(tag) is get_language(code)
 
 
 def test_get_language_refuses_what_it_does_not_speak() -> None:
