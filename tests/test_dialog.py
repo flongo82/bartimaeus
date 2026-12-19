@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from bartimaeus.dialog import (
 from bartimaeus.execution import DryRunExecutor, EntityResult, ExecutionReport, Status
 from bartimaeus.ha.catalog import Catalog, build_catalog
 from bartimaeus.languages import Language, get_language
+from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Action, Plan
 from bartimaeus.policy import Outcome, PolicyConfig, load_policy
 from tests.conftest import raw_from
@@ -1128,3 +1130,53 @@ async def test_a_partial_plan_has_its_own_outcome(catalog: Catalog, clock: Clock
     )
     assert result == "partial"
     assert told == "Partly executed: Luce cucina non ha risposto."
+
+
+# --- Answers the house memory learned -------------------------------------------------
+
+
+async def test_an_answer_not_understood_and_then_a_yes_is_learned(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    brain, _ = make_brain(
+        catalog, executor, clock, *[AgentReply(plan=CLOSE_KITCHEN)] * 3, memory=memory
+    )
+
+    for _ in range(2):
+        session = Session(role="adult")
+        await brain.handle(session, "chiudi la tapparella")
+        again = await brain.handle(session, "Gatto.")
+        assert again.awaiting_reply
+        assert (await brain.handle(session, "Sì.")).executed
+
+    assert memory.trusted("answer") == {"gatto": "si"}
+    # Now the word is understood at once.
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la tapparella")
+    assert (await brain.handle(session, "Gatto.")).executed
+
+
+async def always_yes(plan: Plan, description: str) -> bool:
+    return True
+
+
+async def test_a_learned_yes_is_never_a_second_factor(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    memory.confirm("answer", "gatto", "si", source="warm_up")
+    brain, _ = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=OPEN_GARAGE),
+        memory=memory,
+        second_factor=always_yes,
+    )
+
+    session = Session(role="adult")
+    await brain.handle(session, "apri il garage")
+    turn = await brain.handle(session, "Gatto.")
+
+    assert not turn.executed

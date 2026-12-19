@@ -80,6 +80,9 @@ class PendingConfirmation:
     # Names the fast lane guessed for the plan, (heard, meant): a yes teaches
     # them to the house memory, a no makes it forget them.
     corrections: tuple[tuple[str, str], ...] = ()
+    # The last answer not understood ("c"): if a clear yes or no follows, the
+    # house memory learns what it was.
+    unclear: str = ""
 
 
 @dataclass(frozen=True)
@@ -228,6 +231,9 @@ class Brain:
         if pending is not None:
             session.pending = None
             answer = parse_yes_no(text, lang)
+            learned = False
+            if answer is None and (meant := self._learned_answer(text, pending)) is not None:
+                answer, learned = parse_yes_no(meant, lang), True
             if self._clock() > pending.expires_at:
                 self._tell(
                     session, "Cancelled: the user did not confirm in time.", note=pending.note
@@ -236,6 +242,8 @@ class Brain:
                     # A late yes or no must not be interpreted by the agent.
                     return Turn(lang.expired, pending.plan, pending.decision, kind="confirmation")
             else:
+                if answer is not None and pending.unclear and not learned:
+                    self._learn_answer(pending.unclear, text)
                 if answer is True:
                     self._learn(pending, confirmed=True)
                     return await self._confirmed(session, pending)
@@ -258,6 +266,8 @@ class Brain:
                     # "Are you sure?" is not a yes: nothing runs, the plan stays
                     # on hold and the question is asked again, plainly.
                     pending.asked_again = pending.asked_again or unclear
+                    if unclear:
+                        pending.unclear = _normalize(text)
                     turn = Turn("", pending.plan, pending.decision, kind="confirmation")
                     self._ask(session, turn, pending)
                     turn.speech = " ".join(
@@ -349,6 +359,20 @@ class Brain:
                 self._memory.confirm("name", heard, meant)
             else:
                 self._memory.deny("name", heard, meant)
+
+    def _learned_answer(self, text: str, pending: PendingConfirmation) -> str | None:
+        """What a word not understood meant, if this house's users taught it.
+
+        Only for a plain confirmation: never where a second factor is needed.
+        """
+        if self._memory is None or pending.decision.outcome is not Outcome.CONFIRM:
+            return None
+        return self._memory.trusted("answer").get(_normalize(text))
+
+    def _learn_answer(self, unclear: str, clear: str) -> None:
+        """An answer not understood, then a clear one: maybe they were the same."""
+        if self._memory is not None:
+            self._memory.confirm("answer", unclear, _normalize(clear))
 
     def _ask(self, session: Session, turn: Turn, pending: PendingConfirmation) -> None:
         """Put the plan on hold for confirmation; the question to ask goes in `turn.speech`."""
