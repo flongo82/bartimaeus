@@ -214,7 +214,7 @@ async def play_turn(
     output = (run.events.get("intent-end") or {}).get("intent_output") or {}
     plain = output.get("response", {}).get("speech", {}).get("plain", {})
     result.speech = plain.get("speech")
-    result.expects = (plain.get("extra_data") or {}).get("expects")
+    result.expects = _extra_data(plain).get("expects")
     result.listen = output.get("continue_conversation") is True
     if entry := audit.last_entry():
         result.outcome, result.kind = entry.get("outcome"), entry.get("kind")
@@ -251,6 +251,17 @@ async def transcribe(
                     )
             texts.append(entry)
     return texts
+
+
+def _extra_data(plain: dict[str, Any]) -> dict[str, Any]:
+    """Bartimaeus's extra data: JSON text now, an object in older versions."""
+    extra = plain.get("extra_data")
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return {}
+    return extra if isinstance(extra, dict) else {}
 
 
 def _between(start: float | None, end: float | None) -> float | None:

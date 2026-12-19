@@ -142,7 +142,7 @@ Bartimaeus answers in the pipeline's language if it speaks it (Italian, English)
 For voice clients, such as a phone app with its own wake word:
 - a sentence may start with the name ("Bartimeus, …", even as speech recognition writes it, "Bartimaus"), after one or two short words at most: Bartimaeus leaves it out. The name alone gets "Dimmi." ("I'm listening.") and the microphone stays open, while a confirmation waiting for its answer keeps waiting;
 - "thanks", "ok" and the like get a short answer without the agent, unless they answer one of its questions;
-- the reply's `extra_data` (in `intent_output.response.speech.plain` of the pipeline's `intent-end` event) holds Bartimaeus's `outcome` and what it `expects` next: `yes_no` (a confirmation), `answer` (any other question) or `nothing`. A client can use it to wait less for the end of a yes than of a whole sentence.
+- the reply's `extra_data` (in `intent_output.response.speech.plain` of the pipeline's `intent-end` event) holds, as JSON text, Bartimaeus's `outcome` and what it `expects` next: `yes_no` (a confirmation), `answer` (any other question) or `nothing`; for example `{"outcome":"confirm","expects":"yes_no"}`. A client can use it to wait less for the end of a yes than of a whole sentence. It is text, not an object, because some clients (Home Assistant's Android app) read every value there as a string and drop a reply that has an object in it.
 
 Deciding whether a sentence came from a false wake-up is up to the client: Home Assistant does not tell an agent whether the text followed a wake word, was typed, or came from a satellite that strips the wake word itself.
 

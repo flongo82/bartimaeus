@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Literal, override
 
@@ -105,8 +106,13 @@ class BartimaeusConversationEntity(
             else:
                 # For voice clients (e.g. Ogion): what Bartimaeus decided, and
                 # what it waits for. Older versions of Bartimaeus send no "expects".
+                # As JSON text: clients such as Home Assistant's Android app read
+                # every value of `speech.plain` as a string and drop the whole
+                # reply when one is an object.
                 extra = {key: reply[key] for key in ("outcome", "expects") if key in reply}
-                response.async_set_speech(speech, extra_data=extra or None)
+                response.async_set_speech(
+                    speech, extra_data=json.dumps(extra, separators=(",", ":")) if extra else None
+                )
         chat_log.async_add_assistant_content_without_tools(
             conversation.AssistantContent(agent_id=user_input.agent_id, content=speech)
         )
