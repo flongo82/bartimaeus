@@ -19,10 +19,10 @@
 #     added them without asking: that is how a real media player got in.
 #     And anyone on the home network could do the onboarding and
 #     become its owner. The sandbox must see only the fake devices.
-#   - From inside the container, 127.0.0.1:8765 and 127.0.0.1:10300 lead
-#     to the same ports on this computer, and nothing else does: there are
-#     `bartimaeus serve` and Whisper. The rest of this computer stays out of
-#     reach.
+#   - From inside the container, 127.0.0.1:8765, 127.0.0.1:10300 and
+#     127.0.0.1:10200 lead to the same ports on this computer, and nothing
+#     else does: there are `bartimaeus serve`, Whisper and Piper. The rest of
+#     this computer stays out of reach.
 #   - Whisper (optional) turns speech into text for the Assist pipelines.
 #     It is a second service, bartimaeus-whisper, in its own container,
 #     listening on localhost:10300 only: the audio never leaves this
@@ -40,6 +40,13 @@
 #                              the first start (about 1.6 GB).
 #     Models and libraries live in ~/.local/share/bartimaeus/whisper. Set
 #     BARTIMAEUS_WHISPER_DATA to use another folder.
+#   - Piper, installed with Whisper, reads the replies aloud for the voice
+#     clients that do not speak them themselves (Home Assistant's app). A
+#     third service, bartimaeus-piper, on localhost:10200 only, on the
+#     processor. The voice is it_IT-paola-medium unless BARTIMAEUS_PIPER_VOICE
+#     says another; the first start downloads it (about 60 MB) into
+#     ~/.local/share/bartimaeus/piper. In HA it is added as a Wyoming service
+#     (127.0.0.1, port 10200) and chosen as a pipeline's voice.
 #   - Right after boot it waits 10 seconds: Podman's first command creates
 #     its pause process (catatonit) and, if systemd reloads its units in the
 #     meantime (the desktop does it at login), the start fails with
@@ -50,10 +57,11 @@
 #   install [--whisper|--whisper-gpu]
 #                       prepare data folder, configuration, Bartimaeus's integration and
 #                       service, pull the image (run it again to update); the option adds Whisper
-#   start               start HA (and Whisper) and wait until HA answers on http://localhost:8123
-#   stop                stop HA (and Whisper)
+#                       and Piper
+#   start               start HA (and Whisper, Piper) and wait until HA answers on http://localhost:8123
+#   stop                stop HA (and Whisper, Piper)
 #   status              tell whether the services are active and answer
-#   log [whisper]       follow HA's logs, or Whisper's (Ctrl+C to quit)
+#   log [whisper|piper] follow HA's logs, or Whisper's, or Piper's (Ctrl+C to quit)
 #   show [--whisper-gpu]
 #                       print the service files, without changing anything
 #   remove [--data]     remove the services; with --data also delete data, users, tokens and models
@@ -74,6 +82,12 @@ WHISPER_PORT=10300
 WHISPER_GPU_MODEL="large-v3-turbo"
 # Inside Whisper's data folder: the NVIDIA libraries the image does not carry.
 CUDA_LIBS="cuda-libs"
+PIPER_NAME="bartimaeus-piper"
+PIPER_IMAGE="docker.io/rhasspy/wyoming-piper:2.5.7"
+PIPER_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/piper"
+PIPER_UNIT="$UNIT_DIR/$PIPER_NAME.container"
+PIPER_PORT=10200
+PIPER_VOICE="${BARTIMAEUS_PIPER_VOICE:-it_IT-paola-medium}"
 
 unit_text() {
   # Quadlet wants paths without quotes, and escapes spaces by itself.
@@ -87,8 +101,8 @@ Description=Sandbox Home Assistant for Bartimaeus
 ContainerName=$NAME
 Image=$IMAGE
 # Private network, not the computer's: no discovery of the devices in the house.
-# -T: from inside, these ports of 127.0.0.1 lead to this computer's (Bartimaeus, Whisper).
-Network=pasta:-T,8765,-T,$WHISPER_PORT
+# -T: from inside, these ports of 127.0.0.1 lead to this computer's (Bartimaeus, Whisper, Piper).
+Network=pasta:-T,8765,-T,$WHISPER_PORT,-T,$PIPER_PORT
 PublishPort=127.0.0.1:8123:8123
 Volume=$DATA_DIR:/config
 Timezone=local
@@ -245,6 +259,36 @@ whisper_installed() {
   [ -f "$WHISPER_UNIT" ]
 }
 
+piper_installed() {
+  [ -f "$PIPER_UNIT" ]
+}
+
+piper_unit_text() {
+  cat <<EOF
+# Written by Bartimaeus's dev/sandbox/sandbox.sh: run "install --whisper" or
+# "install --whisper-gpu" again to update it, "remove" to remove it.
+[Unit]
+Description=Piper speech synthesis for Bartimaeus's sandbox Home Assistant
+
+[Container]
+ContainerName=$PIPER_NAME
+Image=$PIPER_IMAGE
+# Its own network, like Whisper's: HA reaches it through its -T port. Sharing
+# HA's network instead would keep HA's container from being recreated.
+Network=pasta
+PublishPort=127.0.0.1:$PIPER_PORT:$PIPER_PORT
+Volume=$PIPER_DIR:/data
+Exec=--voice $PIPER_VOICE
+
+[Service]
+ExecStartPre=/bin/sh -c '/usr/bin/pgrep -u %U -x catatonit >/dev/null || /bin/sleep 10'
+Restart=on-failure
+RestartSec=30
+# The first start downloads the voice.
+TimeoutStartSec=300
+EOF
+}
+
 whisper_responding() {
   # Wyoming is not HTTP: ask it to describe itself. An open port is not enough,
   # because Podman accepts the connection even before Whisper listens inside.
@@ -324,11 +368,22 @@ case "${1:-}" in
         echo "No BARTIMAEUS_SPEECH_HINTS found: Whisper will not be told the names of the house."
       fi
     fi
+    if [ -n "$whisper" ]; then
+      mkdir -p "$PIPER_DIR"
+      piper_unit_text > "$PIPER_UNIT"
+      if ! podman image exists "$PIPER_IMAGE"; then
+        echo "Pulling Piper's image (only once)..."
+        podman pull "$PIPER_IMAGE"
+      fi
+    fi
     systemctl --user daemon-reload
     echo
     echo "Done. The service is called $NAME and does not start by itself at boot."
     if whisper_installed; then
       echo "Whisper is installed too ($WHISPER_NAME): it starts and stops with HA."
+    fi
+    if piper_installed; then
+      echo "Piper is installed too ($PIPER_NAME, voice $PIPER_VOICE): it starts and stops with HA."
     fi
     echo "Start it with: $0 start"
     ;;
@@ -338,6 +393,9 @@ case "${1:-}" in
       # It does not wait for Whisper: the first time, the model takes a while to download.
       systemctl --user start --no-block "$WHISPER_NAME.service"
       echo "Starting Whisper in the background (the first time it downloads the model)."
+    fi
+    if piper_installed; then
+      systemctl --user start --no-block "$PIPER_NAME.service"
     fi
     systemctl --user start "$NAME.service"
     echo -n "Starting Home Assistant (the first time it takes a few minutes)"
@@ -361,6 +419,10 @@ case "${1:-}" in
     if whisper_installed; then
       systemctl --user stop "$WHISPER_NAME.service"
       echo "Whisper stopped."
+    fi
+    if piper_installed; then
+      systemctl --user stop "$PIPER_NAME.service"
+      echo "Piper stopped."
     fi
     ;;
   status)
@@ -387,11 +449,20 @@ case "${1:-}" in
       fi
       echo "Whisper's models: $WHISPER_DIR"
     fi
+    if piper_installed; then
+      if systemctl --user is-active --quiet "$PIPER_NAME.service"; then
+        echo "Piper: active on localhost:$PIPER_PORT"
+      else
+        echo "Piper: stopped."
+      fi
+    fi
     ;;
   log)
     require_installed
     if [ "${2:-}" = "whisper" ]; then
       journalctl --user -u "$WHISPER_NAME.service" -f
+    elif [ "${2:-}" = "piper" ]; then
+      journalctl --user -u "$PIPER_NAME.service" -f
     else
       journalctl --user -u "$NAME.service" -f
     fi
@@ -406,17 +477,20 @@ case "${1:-}" in
     else
       whisper_unit_text
     fi
+    echo
+    piper_unit_text
     ;;
   remove)
-    systemctl --user stop "$NAME.service" "$WHISPER_NAME.service" 2>/dev/null || true
-    rm -f "$UNIT" "$WHISPER_UNIT"
+    systemctl --user stop "$NAME.service" "$WHISPER_NAME.service" "$PIPER_NAME.service" \
+      2>/dev/null || true
+    rm -f "$UNIT" "$WHISPER_UNIT" "$PIPER_UNIT"
     systemctl --user daemon-reload
-    echo "Services $NAME and $WHISPER_NAME removed."
+    echo "Services $NAME, $WHISPER_NAME and $PIPER_NAME removed."
     if [ "${2:-}" = "--data" ]; then
-      rm -rf "$DATA_DIR" "$WHISPER_DIR"
-      echo "Data, users, tokens and models in $DATA_DIR and $WHISPER_DIR deleted too."
+      rm -rf "$DATA_DIR" "$WHISPER_DIR" "$PIPER_DIR"
+      echo "Data, users, tokens, models and voices in $DATA_DIR, $WHISPER_DIR and $PIPER_DIR deleted."
     else
-      echo "The data stays in $DATA_DIR and $WHISPER_DIR ('--data' deletes it)."
+      echo "The data stays in $DATA_DIR, $WHISPER_DIR and $PIPER_DIR ('--data' deletes it)."
     fi
     echo "The images stay in Podman: 'podman rmi $IMAGE $WHISPER_IMAGE' remove them."
     ;;
