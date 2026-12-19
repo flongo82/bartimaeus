@@ -25,6 +25,10 @@ What keeps it safe:
 - a conversation belongs to the user, device and language that started it:
   the same conversation ID from anyone else starts another conversation, so
   nobody can answer someone else's confirmation;
+- an answer that comes in a new conversation goes to the question still
+  waiting from the same user, device and language: some clients lose the
+  conversation ID between the question and the answer. Never for a speaker
+  Home Assistant names neither by user nor by device;
 - there is no second factor yet, so red actions are denied;
 - the text of a sentence never goes into this module's logs (it may hold a
   code): the audit log has it, with the codes masked.
@@ -64,6 +68,9 @@ MAX_BODY = 16 * 1024
 CONVERSATION_TTL = 600.0
 # Past this many, the conversations idle for longest are forgotten first.
 MAX_CONVERSATIONS = 200
+# One of the agent's questions still waits for its answer from a new conversation
+# for this long; a confirmation, until it expires.
+ANSWER_WINDOW = 30.0
 
 _FIELDS = ("conversation_id", "language", "user_id", "device_id", "area")
 
@@ -212,10 +219,33 @@ class Service:
         key = (conversation_id, utterance.user_id, utterance.device_id, language.code)
         conversation = self._conversations.get(key)
         if conversation is None:
-            session = Session(role=self._role(utterance.user_id), area=utterance.area)
-            conversation = _Conversation(session, self._brain(language), last_used=now)
+            conversation = self._waiting(key, now)
+            if conversation is not None:
+                _LOGGER.debug("Conversation %s answers a question asked in another", key[0])
+            else:
+                session = Session(role=self._role(utterance.user_id), area=utterance.area)
+                conversation = _Conversation(session, self._brain(language), last_used=now)
             self._conversations[key] = conversation
         return conversation
+
+    def _waiting(self, key: _Key, now: float) -> _Conversation | None:
+        """The latest conversation of the same speaker with a question still waiting."""
+        speaker = key[1:]
+        if speaker[0] is None and speaker[1] is None:
+            # Nobody Home Assistant can name: it could be anyone.
+            return None
+        found = None
+        for other, conversation in self._conversations.items():
+            if other[1:] != speaker:
+                continue
+            session = conversation.session
+            if session.pending is not None:
+                waiting = now <= session.pending.expires_at
+            else:
+                waiting = session.question and now - conversation.last_used <= ANSWER_WINDOW
+            if waiting and (found is None or conversation.last_used > found.last_used):
+                found = conversation
+        return found
 
     def _forget_idle(self, now: float) -> None:
         idle = [

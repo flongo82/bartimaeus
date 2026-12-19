@@ -201,6 +201,98 @@ async def test_nobody_else_can_answer_a_confirmation(
     assert answer["outcome"] == "executed"
 
 
+async def test_an_answer_in_a_new_conversation_answers_the_waiting_question(
+    catalog: Catalog,
+) -> None:
+    # Home Assistant's Android app could not read the reply, lost the
+    # conversation, and sent the yes in a new one.
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN))
+
+    await harness.say("chiudi la tapparella", user_id=ADULT, device_id="phone")
+    harness.clock.now += 10
+    answer = await harness.say("sì", conversation_id="c2", user_id=ADULT, device_id="phone")
+
+    assert answer["outcome"] == "executed"
+    assert answer["conversation_id"] == "c2"
+    assert harness.executor.executed == [CLOSE_KITCHEN]
+
+
+async def test_an_unclear_answer_in_a_new_conversation_is_asked_again(catalog: Catalog) -> None:
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN))
+
+    await harness.say("chiudi la tapparella", user_id=ADULT, device_id="phone")
+    again = await harness.say("Gatto.", conversation_id="c2", user_id=ADULT, device_id="phone")
+
+    # Not a new request for the agent: the same question, once more.
+    assert again["outcome"] == "confirm"
+    assert again["expects"] == "yes_no"
+    assert harness.agents["it"].heard == ["chiudi la tapparella"]
+
+
+@pytest.mark.parametrize(
+    "intruder",
+    [
+        {"user_id": "someone-else", "device_id": "phone"},
+        {"user_id": None, "device_id": "phone"},
+        {"user_id": ADULT, "device_id": "another-device"},
+        {"user_id": ADULT, "device_id": "phone", "language": "en"},
+    ],
+)
+async def test_nobody_else_answers_a_question_from_a_new_conversation(
+    catalog: Catalog, intruder: dict[str, Any]
+) -> None:
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Come?"))
+
+    await harness.say("chiudi la tapparella", user_id=ADULT, device_id="phone")
+    other = await harness.say("sì", conversation_id="c2", **intruder)
+
+    assert other["outcome"] == "reply"
+    assert harness.executor.executed == []
+
+
+async def test_a_speaker_nobody_can_name_never_answers_from_a_new_conversation(
+    catalog: Catalog,
+) -> None:
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Come?"))
+
+    await harness.say("chiudi la tapparella")
+    other = await harness.say("sì", conversation_id="c2")
+
+    assert other["outcome"] == "reply"
+    assert harness.executor.executed == []
+
+
+async def test_an_expired_question_is_not_answered_from_a_new_conversation(
+    catalog: Catalog,
+) -> None:
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN), AgentReply(text="Come?"))
+
+    await harness.say("chiudi la tapparella", user_id=ADULT, device_id="phone")
+    harness.clock.now += 31
+    late = await harness.say("sì", conversation_id="c2", user_id=ADULT, device_id="phone")
+
+    assert late["outcome"] == "reply"
+    assert harness.executor.executed == []
+
+
+async def test_the_agents_question_is_answered_from_a_new_conversation(catalog: Catalog) -> None:
+    harness = Harness(
+        catalog,
+        AgentReply(text="Quale luce? Ho quella della cucina e il comodino."),
+        AgentReply(text="Va bene."),
+    )
+
+    await harness.say("accendi la luce", user_id=ADULT, device_id="phone")
+    await harness.say("la cucina", conversation_id="c2", user_id=ADULT, device_id="phone")
+    harness.clock.now += 31
+    await harness.say("ciao", conversation_id="c3", user_id=ADULT, device_id="phone")
+
+    first, second, third = harness.service._conversations.values()
+    # The answer joins the question's conversation; with nothing waiting, a new one starts.
+    assert first is second
+    assert third is not first
+
+
 async def test_idle_conversations_are_forgotten(catalog: Catalog) -> None:
     harness = Harness(catalog, AgentReply(text="Ciao."), AgentReply(text="Ciao."))
     await harness.say("ciao", user_id=ADULT)
