@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -39,6 +40,19 @@ class Settings:
     # The words speech recognition was told to expect, if any: a sentence that
     # only repeats some of them is not something the user said.
     speech_hints: str | None = None
+    # Where Bartimaeus keeps what it learns (XDG_STATE_HOME/bartimaeus).
+    state_dir: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "bartimaeus")
+
+    @property
+    def memory_path(self) -> Path | None:
+        """The house memory: one file for each Home Assistant, named after its address.
+
+        Nothing to configure: another house, another file.
+        """
+        if not self.ha_url:
+            return None
+        netloc = urlsplit(self.ha_url).netloc.lower()
+        return self.state_dir / f"memory-{re.sub(r'[^a-z0-9]+', '-', netloc).strip('-')}.json"
 
     @property
     def ha_websocket_url(self) -> str:
@@ -137,18 +151,15 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise ConfigError(
             f"BARTIMAEUS_SECRET is too short: it needs at least {MIN_SECRET_LENGTH} characters"
         )
+    state = env.get("XDG_STATE_HOME", "").strip()
+    state_dir = (Path(state) if state else Path.home() / ".local" / "state") / "bartimaeus"
     audit = env.get("BARTIMAEUS_AUDIT_LOG", "").strip()
     if audit.lower() in ("no", "off"):
         audit_path = None
     elif audit:
         audit_path = Path(audit).expanduser()
     else:
-        state = env.get("XDG_STATE_HOME", "").strip()
-        audit_path = (
-            (Path(state) if state else Path.home() / ".local" / "state")
-            / "bartimaeus"
-            / "audit.jsonl"
-        )
+        audit_path = state_dir / "audit.jsonl"
     return Settings(
         ha_url=url,
         ha_token=env.get("HA_TOKEN", "").strip() or None,
@@ -160,4 +171,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         language=language,
         secret=secret,
         speech_hints=env.get("BARTIMAEUS_SPEECH_HINTS", "").strip() or None,
+        state_dir=state_dir,
     )

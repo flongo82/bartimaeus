@@ -155,3 +155,12 @@ def test_the_secret_for_home_assistant() -> None:
         load_settings({"BARTIMAEUS_SECRET": "s" * 23})
     with pytest.raises(ConfigError, match=r"BARTIMAEUS_SECRET missing.*token_urlsafe"):
         Settings().require_secret()
+
+
+def test_each_house_has_its_own_memory(tmp_path: Path) -> None:
+    sandbox = load_settings({"HA_URL": "http://127.0.0.1:8123", "XDG_STATE_HOME": str(tmp_path)})
+    home = load_settings({"HA_URL": "http://10.0.0.7:8123", "XDG_STATE_HOME": str(tmp_path)})
+
+    assert sandbox.memory_path == tmp_path / "bartimaeus" / "memory-127-0-0-1-8123.json"
+    assert home.memory_path == tmp_path / "bartimaeus" / "memory-10-0-0-7-8123.json"
+    assert load_settings({}).memory_path is None
