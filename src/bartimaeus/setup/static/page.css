@@ -1,0 +1,78 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f5f1;
+  --fg: #1d1d1b;
+  --muted: #6b6a66;
+  --bubble: #ffffff;
+  --mine: #dbe8ff;
+  --accent: #2f5fd0;
+  --border: #d9d7d0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --fg: #ecebe7;
+    --muted: #a3a29d;
+    --bubble: #232321;
+    --mine: #23365e;
+    --accent: #8aaaf5;
+    --border: #3a3936;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1.05rem/1.5 system-ui, sans-serif;
+}
+header h1 { font-size: 1.2rem; font-weight: 600; margin: 1.2rem 1rem 0.4rem; }
+main { flex: 1; padding: 0.5rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.said {
+  max-width: 85%;
+  padding: 0.6rem 0.9rem;
+  border-radius: 0.9rem;
+  background: var(--bubble);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.said.you { align-self: flex-end; background: var(--mine); border-color: transparent; }
+footer {
+  position: sticky;
+  bottom: 0;
+  padding: 0.8rem 1rem 1.2rem;
+  background: var(--bg);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+footer form { display: flex; gap: 0.5rem; width: 100%; }
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.6rem 0.8rem;
+  font: inherit;
+  color: inherit;
+  background: var(--bubble);
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+button, a.button {
+  padding: 0.6rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 0.6rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+button.secondary { color: var(--fg); background: var(--bubble); border: 1px solid var(--border); }
+button:disabled { opacity: 0.5; cursor: default; }
+.note { color: var(--muted); }

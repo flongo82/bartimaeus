@@ -70,6 +70,7 @@ from bartimaeus.plan import Plan
 from bartimaeus.policy import PolicyConfig, PolicyConfigError, Risk, load_policy, with_users
 from bartimaeus.server import DEFAULT_PORT, Service
 from bartimaeus.server import start as start_server
+from bartimaeus.setup.run import SETUP_PORT, run_setup
 
 ReadLine = Callable[[str], Awaitable[str]]
 
@@ -88,6 +89,22 @@ def main(argv: list[str] | None = None) -> int:
         help="use the included sample house instead of Home Assistant",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser(
+        "setup",
+        help="set Bartimaeus up, guided, in a page of the browser (resumes where it stopped)",
+    )
+    setup.add_argument(
+        "--port", type=_port, default=SETUP_PORT, help=f"the page's port (default: {SETUP_PORT})"
+    )
+    setup.add_argument(
+        "--serve-port",
+        type=_port,
+        default=DEFAULT_PORT,
+        help=f"the port Bartimaeus will listen on for Home Assistant (default: {DEFAULT_PORT})",
+    )
+    setup.add_argument(
+        "--no-browser", action="store_true", help="only print the page's link, do not open it"
+    )
     commands.add_parser(
         "catalog", parents=[source], help="show the catalog as the agent will see it"
     )
@@ -213,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     handlers: dict[str, Callable[[Settings, argparse.Namespace], Awaitable[int]]] = {
+        "setup": _setup,
         "catalog": _catalog,
         "search": _search,
         "watch": _watch,
@@ -249,6 +267,12 @@ class _House:
     language: str | None
     # Assist pipelines; None with the sample house, or when not asked for.
     pipelines: tuple[verify.Pipeline, ...] | None = None
+
+
+async def _setup(settings: Settings, args: argparse.Namespace) -> int:
+    return await run_setup(
+        settings, port=args.port, serve_port=args.serve_port, browser=not args.no_browser
+    )
 
 
 async def _catalog(settings: Settings, args: argparse.Namespace) -> int:

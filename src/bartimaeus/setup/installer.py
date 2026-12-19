@@ -1,0 +1,645 @@
+"""The setup conversation: from nothing to a house that answers by voice.
+
+Steps, in order; each one first looks whether it is already done, so an
+interrupted setup starts again from the first step not finished:
+
+ 1. find Home Assistant (announced on the network, or the address the user writes);
+ 2. sign in to it ("Sign in with Home Assistant"), as an administrator;
+ 3. the Claude key, tried at once;
+ 4. the voice: the speech services Home Assistant already has, or Whisper
+    and Piper on this computer (added to Home Assistant);
+ 5. Bartimaeus as a service of this computer;
+ 6. the Bartimaeus integration in Home Assistant, connected to it;
+ 7. the "Bartimaeus" Assist pipeline, made the preferred one;
+ 8. the role of each person of the house;
+ 9. what to fix: "Prefer handling commands locally" in the pipelines with
+    Bartimaeus.
+
+Everything that changes something asks first, with a yes or a no; what
+Bartimaeus can find out by itself it does not ask.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import aiohttp
+import anthropic
+
+from bartimaeus import installation
+from bartimaeus.config import websocket_url
+from bartimaeus.ha.auth import RefreshToken, authorize_url, exchange_code
+from bartimaeus.ha.client import HAAuthError, HAClient, HAError, TokenSource
+from bartimaeus.installation import Installation
+from bartimaeus.policy import PolicyConfig
+from bartimaeus.server import DEFAULT_PORT, STATUS_PATH
+from bartimaeus.setup import computer, discovery, house
+from bartimaeus.setup.computer import Places, Services, Shell
+from bartimaeus.setup.discovery import Found
+from bartimaeus.setup.page import Conversation, Question
+from bartimaeus.setup.texts import setup_texts
+
+REPOSITORY = "https://github.com/flongo82/bartimaeus"
+INTEGRATION = "bartimaeus"
+# How long to wait for a service to answer, and for Home Assistant to come back.
+VOICE_START = 900.0
+SERVE_START = 60.0
+HA_RESTART = 300.0
+POLL = 3.0
+
+
+class Stop(Exception):
+    # Not an error: the user said no, or something is missing.
+    """The setup stops here; it will start again from this step."""
+
+
+KeyCheck = Callable[[str, str], Awaitable[tuple[str, str] | None]]
+
+
+async def check_claude_key(key: str, model: str) -> tuple[str, str] | None:
+    """None if Claude accepts the key for the model; else ("rejected" or
+    "unreachable", why). Free: it only asks about the model."""
+    client = anthropic.AsyncAnthropic(api_key=key, max_retries=1, timeout=20)
+    try:
+        await client.models.retrieve(model)
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as err:
+        return "rejected", f"{err.status_code}"
+    except anthropic.NotFoundError:
+        return "rejected", f"{model}?"
+    except anthropic.APIStatusError as err:
+        return "unreachable", f"{err.status_code}"
+    except anthropic.APIConnectionError as err:
+        return "unreachable", type(err).__name__
+    finally:
+        await client.close()
+    return None
+
+
+async def bartimaeus_answers(url: str, secret: str) -> bool:
+    """Whether `bartimaeus serve` answers at this address, with this secret."""
+    try:
+        async with (
+            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as session,
+            session.get(
+                f"{url.rstrip('/')}{STATUS_PATH}", headers={"Authorization": f"Bearer {secret}"}
+            ) as response,
+        ):
+            if response.status != 200:
+                return False
+            data = await response.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("name") == "bartimaeus"
+
+
+@dataclass
+class Tools:
+    """What the setup uses outside itself: the tests replace it."""
+
+    shell: Shell
+    places: Places
+    find_houses: Callable[[], Awaitable[list[Found]]] = discovery.find
+    is_home_assistant: Callable[[str], Awaitable[bool]] = discovery.is_home_assistant
+    wyoming_answers: Callable[[str, int], Awaitable[bool]] = computer.wyoming_answers
+    podman: Callable[[], computer.Podman] = computer.podman
+    gpu: Callable[[], computer.Gpu] = computer.gpu
+    is_this_computer: Callable[[str], bool] = computer.is_this_computer
+    address_towards: Callable[[str], str] = computer.address_towards
+    copy_integration: Callable[[Path], None] = computer.copy_integration
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    check_key: KeyCheck = check_claude_key
+    serve_answers: Callable[[str, str], Awaitable[bool]] = bartimaeus_answers
+
+
+class Installer:
+    def __init__(
+        self,
+        conversation: Conversation,
+        tools: Tools,
+        *,
+        config_dir: Path,
+        page_origin: str,
+        model: str,
+        policy: PolicyConfig,
+        serve_port: int = DEFAULT_PORT,
+    ) -> None:
+        self.talk = conversation
+        self.tools = tools
+        self.config_dir = config_dir
+        self.page_origin = page_origin.rstrip("/")
+        self.model = model
+        self.policy = policy
+        self.serve_port = serve_port
+        self.saved = Installation()
+        self.client: HAClient | None = None
+        self.token: TokenSource | None = None
+        self.house: dict[str, Any] = {}
+        self.engines: house.Engines | None = None
+
+    @property
+    def t(self) -> Callable[..., str]:
+        return self.talk.texts
+
+    async def run(self) -> bool:
+        """The whole conversation; True if the setup reached its end."""
+        self.saved = installation.load(self.config_dir)
+        self.talk.say(self.t("welcome"))
+        try:
+            await self._find_home_assistant()
+            await self._sign_in()
+            await self._claude_key()
+            await self._voice()
+            await self._serve()
+            await self._integration()
+            await self._pipeline()
+            await self._roles()
+            await self._fixes()
+        except Stop:
+            self.talk.say(self.t("stopped"))
+            return False
+        except (HAError, OSError, aiohttp.ClientError) as err:
+            self.talk.say(self.t("failed", reason=str(err) or type(err).__name__))
+            return False
+        finally:
+            if self.client is not None:
+                await self.client.close()
+        self.talk.say(self.t("finished"))
+        return True
+
+    def _save(self, **changes: Any) -> None:
+        self.saved = replace(self.saved, **changes)
+        installation.save(self.config_dir, self.saved)
+
+    async def _yes(self, text: str) -> bool:
+        return await self.talk.ask(Question("yes_no", text)) == "yes"
+
+    # --- 1. Home Assistant ------------------------------------------------------------
+
+    async def _find_home_assistant(self) -> None:
+        url = self.saved.ha_url
+        if url and await self.tools.is_home_assistant(url):
+            self.talk.say(self.t("ha_again", url=url))
+            return
+        url = await self._choose_house(await self.tools.find_houses())
+        while url is None:
+            written = await self.talk.ask(Question("text", self.t("ha_ask_address")))
+            candidate = discovery.normalize(written)
+            if candidate and await self.tools.is_home_assistant(candidate):
+                url = candidate
+            else:
+                self.talk.say(self.t("ha_no_answer", url=candidate or written))
+        if url != self.saved.ha_url:
+            # Another house: the sign-in and the roles were the other one's.
+            self._save(ha_url=url, ha_client_id=None, ha_refresh_token=None, roles={})
+
+    async def _choose_house(self, found: list[Found]) -> str | None:
+        if len(found) == 1:
+            item = found[0]
+            name = item.name or urlsplit(item.url).netloc
+            return (
+                item.url
+                if await self._yes(self.t("ha_found_one", name=name, url=item.url))
+                else None
+            )
+        if len(found) > 1:
+            options = tuple(
+                (item.url, f"{item.name} ({item.url})" if item.name else item.url) for item in found
+            )
+            choice = await self.talk.ask(
+                Question(
+                    "choice",
+                    self.t("ha_found_many"),
+                    options=(*options, ("", self.t("ha_none_of_these"))),
+                )
+            )
+            return choice or None
+        return None
+
+    # --- 2. Signing in ------------------------------------------------------------------
+
+    async def _sign_in(self) -> None:
+        url = self.saved.ha_url
+        assert url is not None
+        if self.saved.signed_in:
+            source = RefreshToken(
+                url, self.saved.ha_client_id or "", self.saved.ha_refresh_token or ""
+            )
+            try:
+                user = await self._connect(source)
+            except HAAuthError:
+                user = None
+            if user is not None and user.get("is_admin"):
+                self.talk.say(self.t("sign_in_again", user=user.get("name", "?")))
+                await self._read_house()
+                return
+        client_id = f"{self.page_origin}/"
+        while True:
+            state = secrets.token_urlsafe(24)
+            code = await self.talk.ask(
+                Question(
+                    "link",
+                    self.t("sign_in"),
+                    url=authorize_url(url, client_id, f"{self.page_origin}/auth/callback", state),
+                    state=state,
+                    button=self.t("sign_in_button"),
+                )
+            )
+            try:
+                tokens = await exchange_code(url, client_id, code)
+                source = RefreshToken(url, client_id, tokens.refresh_token)
+                source.remember(tokens.access_token, tokens.expires_in)
+                user = await self._connect(source)
+            except HAAuthError as err:
+                self.talk.say(self.t("sign_in_failed", reason=str(err)))
+                continue
+            if not user.get("is_admin"):
+                self.talk.say(self.t("sign_in_not_admin", user=user.get("name", "?")))
+                continue
+            self._save(ha_client_id=client_id, ha_refresh_token=tokens.refresh_token)
+            self.talk.say(self.t("sign_in_ok", user=user.get("name", "?")))
+            await self._read_house()
+            return
+
+    async def _connect(self, source: TokenSource) -> dict[str, Any]:
+        assert self.saved.ha_url is not None
+        if self.client is not None:
+            await self.client.close()
+        self.client = HAClient(websocket_url(self.saved.ha_url), source)
+        self.token = source
+        await self.client.connect()
+        return await house.current_user(self.client)
+
+    async def _read_house(self) -> None:
+        assert self.client is not None
+        self.house = await house.house_config(self.client)
+        if getattr(self.talk, "browser_language", None) is None:
+            # Nothing better known: the house's language, if the setup speaks it.
+            self.talk.texts = setup_texts(self.house.get("language"))
+
+    @property
+    def language(self) -> str:
+        return str(self.house.get("language") or self.talk.texts.code)
+
+    @property
+    def ha_host(self) -> str:
+        return urlsplit(self.saved.ha_url or "").hostname or ""
+
+    def _listen_address(self) -> str:
+        """Where Home Assistant reaches this computer's services."""
+        host = self.ha_host
+        return (
+            "127.0.0.1" if self.tools.is_this_computer(host) else self.tools.address_towards(host)
+        )
+
+    # --- 3. Claude ----------------------------------------------------------------------
+
+    async def _claude_key(self) -> None:
+        key = self.saved.claude_key
+        if key and await self.tools.check_key(key, self.model) is None:
+            self.talk.say(self.t("key_again"))
+            return
+        while True:
+            key = await self.talk.ask(Question("secret", self.t("key_ask")))
+            problem = await self.tools.check_key(key, self.model)
+            if problem is None:
+                self._save(claude_key=key)
+                self.talk.say(self.t("key_ok"))
+                return
+            kind, reason = problem
+            self.talk.say(self.t(f"key_{kind}", reason=reason))
+
+    # --- 4. The voice -------------------------------------------------------------------
+
+    async def _voice(self) -> None:
+        assert self.client is not None
+        found = await house.engines(self.client, self.language)
+        if found.stt and found.tts:
+            names = await self._names([found.stt, found.tts])
+            if await self._yes(self.t("voice_in_ha", stt=names[0], tts=names[1])):
+                self.engines = found
+                return
+        listen = self._listen_address()
+        here = await self.tools.wyoming_answers(
+            listen, computer.WHISPER_PORT
+        ) and await self.tools.wyoming_answers(listen, computer.PIPER_PORT)
+        use_here = here and await self._yes(self.t("voice_here"))
+        if not use_here and not await self._voice_services(listen):
+            self.talk.say(self.t("voice_skipped"))
+            return
+        for port in (computer.WHISPER_PORT, computer.PIPER_PORT):
+            result = await house.add_entry(
+                self.saved.ha_url or "", self._token(), "wyoming", {"host": listen, "port": port}
+            )
+            if result.created:
+                self.talk.say(self.t("voice_added", name=result.title or "Wyoming"))
+        self.engines = await house.engines(self.client, self.language)
+
+    async def _voice_services(self, listen: str) -> bool:
+        """Whisper and Piper on this computer; False if the user prefers without voice."""
+        match self.tools.podman():
+            case "missing":
+                self.talk.say(self.t("podman_missing"))
+                raise Stop
+            case "old":
+                self.talk.say(self.t("quadlet_missing"))
+                raise Stop
+        card = self.tools.gpu()
+        if card == "ok":
+            self.talk.say(self.t("gpu_ok"))
+        elif not await self._yes(self.t(f"gpu_{card}")):
+            raise Stop
+        size = computer.DOWNLOAD_GPU if card == "ok" else computer.DOWNLOAD_CPU
+        if not await self._yes(self.t("voice_create", size=size)):
+            return False
+        services = Services(self.tools.shell, self.tools.places)
+        for what, image in (("Whisper", computer.WHISPER_IMAGE), ("Piper", computer.PIPER_IMAGE)):
+            self.talk.say(self.t("voice_downloading", what=what))
+            if problem := await services.pull(image):
+                self._failed(what, problem)
+        if card == "ok":
+            self.talk.say(self.t("voice_downloading", what="cuBLAS, cuDNN"))
+            if problem := await services.cuda_libraries():
+                self._failed("Whisper", problem)
+        places = self.tools.places
+        for folder in (places.data / "whisper", places.data / "piper"):
+            folder.mkdir(parents=True, exist_ok=True)
+        code = self.language.replace("_", "-").split("-")[0].lower()
+        services.write_unit(
+            places.quadlet,
+            f"{computer.WHISPER}.container",
+            computer.whisper_unit(places, listen=listen, language=code, card=card == "ok"),
+        )
+        services.write_unit(
+            places.quadlet,
+            f"{computer.PIPER}.container",
+            computer.piper_unit(places, listen=listen, voice=self.talk.texts.piper_voice),
+        )
+        for what, unit, port in (
+            ("Whisper", computer.WHISPER, computer.WHISPER_PORT),
+            ("Piper", computer.PIPER, computer.PIPER_PORT),
+        ):
+            self.talk.say(self.t("voice_starting", what=what))
+            if problem := await services.start(f"{unit}.service"):
+                self._failed(what, problem)
+            if not await self._wait(
+                lambda port=port: self.tools.wyoming_answers(listen, port), VOICE_START
+            ):
+                self._failed(what, "no answer")
+        self.talk.say(self.t("voice_ready"))
+        return True
+
+    def _failed(self, what: str, reason: str) -> None:
+        self.talk.say(self.t("voice_failed", what=what, reason=reason))
+        raise Stop
+
+    async def _wait(self, ready: Callable[[], Awaitable[bool]], seconds: float) -> bool:
+        waited = 0.0
+        while not await ready():
+            if waited >= seconds:
+                return False
+            await self.tools.sleep(POLL)
+            waited += POLL
+        return True
+
+    async def _names(self, entity_ids: list[str]) -> list[str]:
+        assert self.client is not None
+        states = {s["entity_id"]: s for s in await self.client.command("get_states")}
+        return [
+            str((states.get(e) or {}).get("attributes", {}).get("friendly_name") or e)
+            for e in entity_ids
+        ]
+
+    def _token(self) -> TokenSource:
+        assert self.token is not None
+        return self.token
+
+    # --- 5. Bartimaeus as a service -----------------------------------------------------------
+
+    async def _serve(self) -> None:
+        listen = self._listen_address()
+        if self.saved.secret is None:
+            # A new secret: whatever the integration was told before is no longer valid.
+            self._save(secret=secrets.token_urlsafe(32), integration_address=None)
+        secret = self.saved.secret
+        assert secret is not None
+        if (listen, self.serve_port) != (self.saved.serve_host, self.saved.serve_port):
+            self._save(serve_host=listen, serve_port=self.serve_port)
+        address = f"http://{listen}:{self.serve_port}"
+        if await self.tools.serve_answers(address, secret):
+            self.talk.say(self.t("serve_ready", address=address))
+            return
+        if not await self._yes(self.t("serve_ask")):
+            raise Stop
+        services = Services(self.tools.shell, self.tools.places)
+        services.write_unit(
+            self.tools.places.systemd,
+            f"{computer.SERVE}.service",
+            computer.serve_unit(listen=listen, port=self.serve_port),
+        )
+        problem = await services.start(f"{computer.SERVE}.service", enable=True)
+        if problem is None and not await self._wait(
+            lambda: self.tools.serve_answers(address, secret), SERVE_START
+        ):
+            problem = "no answer"
+        if problem is not None:
+            self.talk.say(self.t("serve_failed", reason=problem))
+            raise Stop
+        self.talk.say(self.t("serve_ready", address=address))
+        if not await services.lingering() and await self._yes(self.t("serve_linger")):
+            await services.linger()
+
+    # --- 6. The integration ---------------------------------------------------------------
+
+    async def _integration(self) -> None:
+        assert self.client is not None
+        if not await house.has_integration(self.client, INTEGRATION):
+            await self._install_integration()
+        address = f"http://{self.saved.serve_host}:{self.saved.serve_port}"
+        for entry in await house.entries(self.client, INTEGRATION):
+            if entry.get("state") == "loaded" and self.saved.integration_address == address:
+                self.talk.say(self.t("integration_ready"))
+                return
+            # Set up by hand, or for another address or secret: set up again, if the user agrees.
+            if not await self._yes(self.t("integration_other")):
+                raise Stop
+            await self.client.command("config_entries/delete", entry_id=entry["entry_id"])
+        result = await house.add_entry(
+            self.saved.ha_url or "",
+            self._token(),
+            INTEGRATION,
+            {"url": address, "secret": self.saved.secret},
+        )
+        if not result.created:
+            reason = (result.errors or {}).get("base") or result.reason or result.type
+            self.talk.say(self.t("integration_failed", reason=reason))
+            raise Stop
+        self._save(integration_address=address)
+        self.talk.say(self.t("integration_ready"))
+
+    async def _install_integration(self) -> None:
+        assert self.client is not None
+        folder = None
+        if self.tools.is_this_computer(self.ha_host):
+            folder = await computer.ha_folder(
+                self.tools.shell, str(self.house.get("config_dir") or ""), self.house
+            )
+        if folder is not None:
+            if not await self._yes(self.t("integration_copy")):
+                raise Stop
+            self.tools.copy_integration(folder)
+            await self._restart_home_assistant()
+        while not await house.has_integration(self.client, INTEGRATION):
+            if folder is not None:
+                self.talk.say(self.t("integration_still_missing"))
+                raise Stop
+            await self.talk.ask(
+                Question(
+                    "ok",
+                    self.t("integration_hacs", repo=REPOSITORY),
+                    button=self.t("integration_hacs_done"),
+                )
+            )
+            if not await house.has_integration(self.client, INTEGRATION):
+                self.talk.say(self.t("integration_still_missing"))
+
+    async def _restart_home_assistant(self) -> None:
+        assert self.client is not None
+        self.talk.say(self.t("integration_restarting"))
+        await house.restart(self.client)
+        await self.tools.sleep(POLL * 3)
+        url = self.saved.ha_url or ""
+
+        async def back() -> bool:
+            assert self.client is not None
+            if not await self.tools.is_home_assistant(url):
+                return False
+            try:
+                await self.client.reconnect()
+            except HAError:
+                return False
+            return True
+
+        if not await self._wait(back, HA_RESTART):
+            raise HAError(f"Home Assistant did not come back at {url}")
+        self.talk.say(self.t("integration_back"))
+
+    # --- 7. The pipeline ------------------------------------------------------------------
+
+    async def _pipeline(self) -> None:
+        assert self.client is not None
+        agent = await house.agent_entity(self.client)
+        if agent is None:
+            raise HAError("the Bartimaeus integration made no conversation agent")
+        found, preferred = await house.pipelines(self.client)
+        ours = next((p for p in found if p.get("name") == house.PIPELINE_NAME), None)
+        if (
+            ours is not None
+            and ours.get("conversation_engine") == agent
+            and preferred == ours["id"]
+        ):
+            self.talk.say(self.t("pipeline_again"))
+            return
+        if not await self._yes(self.t("pipeline_ask")):
+            return
+        engines = self.engines or house.Engines(None, None, None, None)
+        voice = None
+        if engines.tts and engines.tts_language:
+            voice = await house.voice(
+                self.client,
+                engines.tts,
+                engines.tts_language,
+                self.talk.texts.piper_voice,
+            )
+        pipeline_id = await house.save_pipeline(
+            self.client,
+            {
+                "name": house.PIPELINE_NAME,
+                "conversation_engine": agent,
+                "conversation_language": self.language,
+                "language": self.language,
+                "stt_engine": engines.stt,
+                "stt_language": engines.stt_language,
+                "tts_engine": engines.tts,
+                "tts_language": engines.tts_language,
+                "tts_voice": voice,
+                "wake_word_entity": None,
+                "wake_word_id": None,
+                # Bartimaeus has its own fast lane, with its policy and confirmations.
+                "prefer_local_intents": False,
+            },
+            existing=ours["id"] if ours is not None else None,
+        )
+        await house.set_preferred(self.client, pipeline_id)
+        self.talk.say(self.t("pipeline_ready"))
+
+    # --- 8. Roles ---------------------------------------------------------------------------
+
+    async def _roles(self) -> None:
+        assert self.client is not None
+        people = [p for p in await house.people(self.client) if p.user_id not in self.saved.roles]
+        if not people:
+            return
+        self.talk.say(self.t("roles_intro"))
+        roles = dict(self.saved.roles)
+        top = self._top_role()
+        for person in people:
+            role = None
+            if person.admin and await self._yes(
+                self.t(
+                    "role_admin",
+                    name=person.name,
+                    role=self._role_label(top),
+                    meaning=self._role_meaning(top),
+                )
+            ):
+                role = top
+            if role is None:
+                options = tuple(
+                    (name, f"{self._role_label(name)}: {self._role_meaning(name)}")
+                    for name in self._roles_by_power()
+                )
+                role = await self.talk.ask(
+                    Question("choice", self.t("role_choose", name=person.name), options=options)
+                )
+            roles[person.user_id] = role
+            self._save(roles=roles)
+        self.talk.say(self.t("roles_saved"))
+
+    def _roles_by_power(self) -> list[str]:
+        return sorted(self.policy.roles, key=lambda n: -int(self.policy.roles[n].max_risk))
+
+    def _top_role(self) -> str:
+        return self._roles_by_power()[0]
+
+    def _role_label(self, role: str) -> str:
+        try:
+            return self.t(f"role_{role}")
+        except KeyError:
+            return role
+
+    def _role_meaning(self, role: str) -> str:
+        try:
+            return self.t(f"role_{role}_meaning")
+        except KeyError:
+            return role
+
+    # --- 9. Fixes ---------------------------------------------------------------------------
+
+    async def _fixes(self) -> None:
+        assert self.client is not None
+        agent = await house.agent_entity(self.client)
+        found, _ = await house.pipelines(self.client)
+        for pipeline in found:
+            if pipeline.get("conversation_engine") != agent or not pipeline.get(
+                "prefer_local_intents"
+            ):
+                continue
+            if await self._yes(self.t("fix_local_commands", name=pipeline.get("name", "?"))):
+                await house.turn_off_local_commands(self.client, pipeline)
+                self.talk.say(self.t("fix_done"))

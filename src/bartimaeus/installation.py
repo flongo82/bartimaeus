@@ -52,6 +52,9 @@ class Installation:
     # Where `bartimaeus serve` listens, as the integration was told.
     serve_host: str | None = None
     serve_port: int | None = None
+    # The address the integration in Home Assistant was set up with, with the
+    # secret saved here: Home Assistant does not show an entry's data.
+    integration_address: str | None = None
 
     @property
     def signed_in(self) -> bool:
@@ -103,7 +106,15 @@ def save(folder: Path, installation: Installation) -> None:
 
 
 def _check(installation: Installation, folder: Path) -> None:
-    for name in ("ha_url", "ha_client_id", "ha_refresh_token", "claude_key", "secret"):
+    for name in (
+        "ha_url",
+        "ha_client_id",
+        "ha_refresh_token",
+        "claude_key",
+        "secret",
+        "serve_host",
+        "integration_address",
+    ):
         value = getattr(installation, name)
         if value is not None and not isinstance(value, str):
             raise InstallationError(f"{name} in {folder} is not text: run `bartimaeus setup` again")

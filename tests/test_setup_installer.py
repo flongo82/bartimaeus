@@ -1,0 +1,527 @@
+"""The whole setup conversation, against a fake Home Assistant and a fake computer."""
+
+import asyncio
+import json
+import socket
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import aiohttp
+import pytest
+
+from bartimaeus import installation
+from bartimaeus.config import Settings
+from bartimaeus.policy import load_policy
+from bartimaeus.setup import discovery, run
+from bartimaeus.setup.computer import Places, copy_integration, serve_unit
+from bartimaeus.setup.discovery import Found
+from bartimaeus.setup.installer import Installer, Tools
+from bartimaeus.setup.page import Question
+from bartimaeus.setup.texts import setup_texts
+from tests.fake_ha import FakeHomeAssistant
+
+ORIGIN = "http://127.0.0.1:8766"
+CLIENT_ID = f"{ORIGIN}/"
+Answer = str | Callable[[Question], str]
+
+
+class Scripted:
+    """The user, as a script: each question must contain the expected words."""
+
+    def __init__(self, answers: Sequence[tuple[str, Answer]]) -> None:
+        self.texts = setup_texts("it")
+        self.browser_language = "it"
+        self.answers = list(answers)
+        self.said: list[str] = []
+        self.asked: list[Question] = []
+
+    def say(self, text: str) -> None:
+        self.said.append(text)
+
+    async def ask(self, question: Question) -> str:
+        self.said.append(question.text)
+        self.asked.append(question)
+        assert self.answers, f"unexpected question: {question.text}"
+        expected, answer = self.answers.pop(0)
+        assert expected in question.text, f"expected {expected!r}, asked: {question.text}"
+        return answer(question) if callable(answer) else answer
+
+
+class FakeShell:
+    def __init__(self) -> None:
+        self.ran: list[list[str]] = []
+        self.hooks: dict[tuple[str, ...], Callable[[], None]] = {}
+        self.answers: dict[tuple[str, ...], tuple[int, str]] = {
+            ("loginctl", "show-user"): (0, "Linger=no\n"),
+            ("podman", "image", "exists"): (1, ""),
+            ("podman", "ps"): (0, "[]"),
+        }
+
+    async def run(self, args: Sequence[str], *, timeout: float | None = 120) -> tuple[int, str]:
+        self.ran.append(list(args))
+        for prefix, hook in self.hooks.items():
+            if tuple(args[: len(prefix)]) == prefix:
+                hook()
+        for prefix, answer in self.answers.items():
+            if tuple(args[: len(prefix)]) == prefix:
+                return answer
+        return 0, ""
+
+
+class World:
+    """The computer and its surroundings, as the setup sees them."""
+
+    def __init__(self, fake_ha: FakeHomeAssistant, tmp_path: Path) -> None:
+        self.fake_ha = fake_ha
+        self.shell = FakeShell()
+        self.places = Places(tmp_path / "quadlet", tmp_path / "systemd", tmp_path / "data")
+        self.config_dir = tmp_path / "config"
+        self.serving = False
+        self.voice_here = False
+        self.copied: list[Path] = []
+        self.shell.hooks[("systemctl", "--user", "restart", "bartimaeus.service")] = self._serve
+
+    def _serve(self) -> None:
+        self.serving = True
+
+    def tools(self, *, this_computer: bool = True, houses: list[Found] | None = None) -> Tools:
+        async def find() -> list[Found]:
+            return houses if houses is not None else [Found(self.fake_ha.base_url, "Casa")]
+
+        async def wyoming(host: str, port: int) -> bool:
+            return self.voice_here
+
+        async def check_key(key: str, model: str) -> tuple[str, str] | None:
+            return None if key == "sk-good" else ("rejected", "401")
+
+        async def serve_answers(url: str, secret: str) -> bool:
+            return self.serving
+
+        async def no_sleep(seconds: float) -> None:
+            return None
+
+        return Tools(
+            shell=self.shell,
+            places=self.places,
+            find_houses=find,
+            is_home_assistant=discovery.is_home_assistant,
+            wyoming_answers=wyoming,
+            podman=lambda: "ok",
+            gpu=lambda: "ok",
+            is_this_computer=lambda host: this_computer,
+            address_towards=lambda host: "10.0.0.25",
+            copy_integration=self._copy,
+            sleep=no_sleep,
+            check_key=check_key,
+            serve_answers=serve_answers,
+        )
+
+    def _copy(self, folder: Path) -> None:
+        self.copied.append(folder)
+
+    def installer(self, talk: Scripted, **tools: Any) -> Installer:
+        return Installer(
+            talk,
+            self.tools(**tools),
+            config_dir=self.config_dir,
+            page_origin=ORIGIN,
+            model="claude-haiku-5-5",
+            policy=load_policy(),
+        )
+
+    def sign_in(self, question: Question) -> str:
+        """Plays Home Assistant's login page: a code for the client that asked."""
+        assert question.url is not None
+        query = parse_qs(urlsplit(question.url).query)
+        assert query["redirect_uri"] == [f"{ORIGIN}/auth/callback"]
+        code = f"code-{len(self.fake_ha.auth_codes) + len(self.fake_ha.refresh_tokens)}"
+        self.fake_ha.auth_codes[code] = query["client_id"][0]
+        return code
+
+
+@pytest.fixture
+def world(fake_ha: FakeHomeAssistant, tmp_path: Path) -> World:
+    return World(fake_ha, tmp_path)
+
+
+def voice_in_home_assistant(fake_ha: FakeHomeAssistant) -> None:
+    fake_ha.engines = {
+        "stt": [
+            {"engine_id": "stt.demo_stt", "supported_languages": []},
+            {"engine_id": "stt.faster_whisper", "supported_languages": ["it"]},
+        ],
+        "tts": [
+            {"engine_id": "tts.google_translate_it", "supported_languages": ["it"]},
+            {"engine_id": "tts.piper", "supported_languages": ["it_IT"]},
+        ],
+    }
+    fake_ha.voices["tts.piper"] = [
+        {"voice_id": "it_IT-riccardo-x_low", "name": "riccardo"},
+        {"voice_id": "it_IT-paola-medium", "name": "paola"},
+    ]
+    for entity in ("stt.faster_whisper", "tts.piper"):
+        fake_ha.data["entity_registry"].append({"entity_id": entity, "platform": "wyoming"})
+
+
+def ha_config_folder(fake_ha: FakeHomeAssistant, tmp_path: Path) -> Path:
+    """Home Assistant's folder on this computer, with this house's saved settings."""
+    folder = tmp_path / "ha-config"
+    (folder / ".storage").mkdir(parents=True)
+    (folder / ".storage" / "core.config").write_text(json.dumps({"data": fake_ha.location}))
+    fake_ha.config_dir = str(folder)
+    return folder
+
+
+def restart_loads_the_integration(fake_ha: FakeHomeAssistant) -> None:
+    async def on_service(message: dict[str, Any]) -> None:
+        if (message["domain"], message["service"]) == ("homeassistant", "restart"):
+            fake_ha.integrations.add("bartimaeus")
+
+    fake_ha.on_service = on_service
+
+
+async def test_a_whole_setup_on_one_computer(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    voice_in_home_assistant(fake_ha)
+    folder = ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    # A pipeline with Bartimaeus where Home Assistant runs the simple commands by itself.
+    fake_ha.data["pipelines"] = [
+        {
+            "id": "old",
+            "name": "Vecchia",
+            "conversation_engine": "conversation.bartimaeus",
+            "language": "it",
+            "prefer_local_intents": True,
+        }
+    ]
+    talk = Scripted(
+        [
+            ("Ho trovato Home Assistant «Casa»", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-bad"),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "yes"),
+            ("copio i suoi file", "yes"),
+            ("Creo l'assistente vocale «Bartimaeus»", "yes"),
+            ("Ada amministra Home Assistant", "yes"),
+            ("Che ruolo do a Bruno?", "teen"),
+            ("«Vecchia»", "yes"),
+        ]
+    )
+
+    assert await world.installer(talk).run() is True
+
+    assert talk.answers == []
+    assert "Claude non accetta questa chiave (401)" in " ".join(talk.said)
+    assert talk.said[-1].startswith("Finito!")
+    saved = installation.load(world.config_dir)
+    assert saved.ha_url == fake_ha.base_url
+    assert saved.ha_client_id == CLIENT_ID
+    assert fake_ha.refresh_tokens[saved.ha_refresh_token or ""] == CLIENT_ID
+    assert saved.claude_key == "sk-good"
+    assert saved.secret and len(saved.secret) >= 32
+    assert (saved.serve_host, saved.serve_port) == ("127.0.0.1", 8765)
+    assert saved.roles == {"u-ada": "adult", "u-bruno": "teen"}
+    # Bartimaeus as a service, starting at every boot.
+    assert (world.places.systemd / "bartimaeus.service").read_text() == serve_unit(
+        listen="127.0.0.1", port=8765
+    )
+    assert ["systemctl", "--user", "enable", "bartimaeus.service"] in world.shell.ran
+    assert ["loginctl", "enable-linger"] in world.shell.ran
+    # The voice Home Assistant had: no services of its own.
+    assert not world.places.quadlet.exists()
+    # The integration, copied into this house's folder, then connected with the secret.
+    assert world.copied == [folder]
+    flows = [m for m in fake_ha.received if m["type"] == "flow"]
+    assert flows == [
+        {
+            "type": "flow",
+            "handler": "bartimaeus",
+            "data": {"url": "http://127.0.0.1:8765", "secret": saved.secret},
+        }
+    ]
+    # The pipeline, preferred, with the voice of the house's language.
+    ours = next(p for p in fake_ha.data["pipelines"] if p["name"] == "Bartimaeus")
+    assert fake_ha.preferred_pipeline == ours["id"]
+    assert {
+        k: ours[k] for k in ("conversation_engine", "language", "stt_engine", "tts_engine")
+    } == {
+        "conversation_engine": "conversation.bartimaeus",
+        "language": "it",
+        "stt_engine": "stt.faster_whisper",
+        "tts_engine": "tts.piper",
+    }
+    assert (ours["stt_language"], ours["tts_language"], ours["tts_voice"]) == (
+        "it",
+        "it_IT",
+        "it_IT-paola-medium",
+    )
+    assert ours["prefer_local_intents"] is False
+    old = next(p for p in fake_ha.data["pipelines"] if p["id"] == "old")
+    assert old["prefer_local_intents"] is False
+    assert old["name"] == "Vecchia"
+
+
+async def test_a_second_run_asks_nothing(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    voice_in_home_assistant(fake_ha)
+    ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    first = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "no"),
+            ("copio i suoi file", "yes"),
+            ("Creo l'assistente vocale", "yes"),
+            ("Ada", "yes"),
+            ("Bruno", "guest"),
+        ]
+    )
+    assert await world.installer(first).run() is True
+
+    again = Scripted([("faster_whisper", "yes")])
+    assert await world.installer(again).run() is True
+    assert again.answers == []
+    said = " ".join(again.said)
+    for already in ("come l'altra volta", "Sono già entrato", "c'è già e funziona", "in ascolto"):
+        assert already in said
+    assert "Ruoli salvati" not in said
+
+
+async def test_another_computer_gets_whisper_and_piper_and_hacs(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    def whisper_started() -> None:
+        world.voice_here = True
+
+    world.shell.hooks[("systemctl", "--user", "restart", "bartimaeus-whisper.service")] = (
+        whisper_started
+    )
+    world.shell.hooks[("systemctl", "--user", "restart", "bartimaeus-piper.service")] = lambda: (
+        voice_in_home_assistant(fake_ha)
+    )
+
+    def installed_with_hacs(question: Question) -> str:
+        fake_ha.integrations.add("bartimaeus")
+        return "ok"
+
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare circa 4 GB", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "no"),
+            ("HACS", installed_with_hacs),
+            ("Creo l'assistente vocale", "no"),
+            ("Ada", "yes"),
+            ("Bruno", "adult"),
+        ]
+    )
+
+    assert await world.installer(talk, this_computer=False).run() is True
+
+    assert talk.asked[6].kind == "ok"
+    assert "github.com/flongo82/bartimaeus" in talk.asked[6].text
+    whisper = (world.places.quadlet / "bartimaeus-whisper.container").read_text()
+    assert "PublishPort=10.0.0.25:10300:10300" in whisper
+    assert "AddDevice=nvidia.com/gpu=all" in whisper
+    assert "--device cuda --language it" in whisper
+    assert "[Install]" in whisper
+    piper = (world.places.quadlet / "bartimaeus-piper.container").read_text()
+    assert "PublishPort=10.0.0.25:10200:10200" in piper
+    assert "Exec=--voice it_IT-paola-medium" in piper
+    ran = [" ".join(args) for args in world.shell.ran]
+    assert any(r.startswith("podman pull --quiet docker.io/rhasspy/wyoming-whisper") for r in ran)
+    assert any("nvidia-cudnn-cu12" in r for r in ran)
+    flows = [m["data"] for m in fake_ha.received if m["type"] == "flow"]
+    assert flows[:2] == [{"host": "10.0.0.25", "port": 10300}, {"host": "10.0.0.25", "port": 10200}]
+    assert flows[2]["url"] == "http://10.0.0.25:8765"
+    assert "Bartimaeus è in ascolto per Home Assistant su http://10.0.0.25:8765." in talk.said
+    # No pipeline, as the user said.
+    assert fake_ha.preferred_pipeline is None
+
+
+async def test_a_user_who_is_not_an_administrator_is_asked_again(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    fake_ha.user = {"id": "u-bruno", "name": "Bruno", "is_admin": False}
+
+    def sign_in_as_ada(question: Question) -> str:
+        fake_ha.user = {"id": "u-ada", "name": "Ada", "is_admin": True}
+        return world.sign_in(question)
+
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("entra in Home Assistant", sign_in_as_ada),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare", "no"),
+            ("come servizio", "no"),
+        ]
+    )
+    assert await world.installer(talk).run() is False
+    said = " ".join(talk.said)
+    assert "Bruno non è un amministratore" in said
+    assert "Senza voce Bartimaeus funziona solo per scritto" in said
+    assert talk.said[-1].startswith("Mi fermo qui")
+    # What was done stays: next time it starts from there.
+    saved = installation.load(world.config_dir)
+    assert saved.signed_in
+    assert saved.claude_key == "sk-good"
+
+
+async def test_without_podman_it_says_what_is_missing(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    tools = world.tools()
+    tools.podman = lambda: "missing"
+    installer = world.installer(
+        Scripted(
+            [
+                ("Ho trovato", "yes"),
+                ("entra in Home Assistant", world.sign_in),
+                ("chiave di Claude", "sk-good"),
+            ]
+        )
+    )
+    installer.tools = tools
+    assert await installer.run() is False
+    assert any("manca Podman" in s for s in installer.talk.said)  # type: ignore[attr-defined]
+
+
+async def test_no_house_found_asks_the_address(world: World, fake_ha: FakeHomeAssistant) -> None:
+    talk = Scripted(
+        [
+            ("Scrivimi l'indirizzo", "http://127.0.0.1:9"),
+            ("Scrivimi l'indirizzo", fake_ha.base_url),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare", "no"),
+            ("come servizio", "no"),
+        ]
+    )
+    assert await world.installer(talk, houses=[]).run() is False
+    assert "A http://127.0.0.1:9 non risponde Home Assistant" in " ".join(talk.said)
+    assert installation.load(world.config_dir).ha_url == fake_ha.base_url
+
+
+async def test_an_integration_set_up_by_hand_is_replaced_only_with_a_yes(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    voice_in_home_assistant(fake_ha)
+    fake_ha.integrations.add("bartimaeus")
+    fake_ha.config_entries.append(
+        {"entry_id": "by-hand", "domain": "bartimaeus", "title": "Bartimaeus", "state": "loaded"}
+    )
+    world.serving = True
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("impostata a mano", "no"),
+        ]
+    )
+    assert await world.installer(talk).run() is False
+    assert [e["entry_id"] for e in fake_ha.config_entries] == ["by-hand"]
+
+
+def test_the_integration_is_copied_whole(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "manifest.json").write_text("{}")
+    (source / "__pycache__").mkdir()
+    (source / "__pycache__" / "x.pyc").write_text("")
+    target = tmp_path / "ha" / "custom_components" / "bartimaeus"
+    target.mkdir(parents=True)
+    (target / "old.py").write_text("")
+
+    copy_integration(tmp_path / "ha", source)
+
+    assert sorted(p.name for p in target.iterdir()) == ["manifest.json"]
+    assert [p.name for p in target.parent.iterdir()] == ["bartimaeus"]
+
+
+def test_the_integration_shipped_is_the_repository_one() -> None:
+    from bartimaeus.setup.computer import integration_source
+
+    assert (integration_source() / "manifest.json").is_file()
+
+
+async def test_the_page_drives_the_setup(
+    world: World, fake_ha: FakeHomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the real page: the printed link, the answers, the sign-in's way back."""
+    monkeypatch.setattr(run, "LAST_WORDS", 0)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    answers = {
+        "Ho trovato": "yes",
+        "chiave di Claude": "sk-good",
+        "Devo scaricare": "no",
+        "come servizio": "no",
+    }
+    said: list[str] = []
+
+    async def browser(link: str) -> None:
+        origin = link.split("/?")[0]
+        # unsafe: cookies for an IP address, as browsers keep them.
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(
+            headers={"Accept-Language": "it-IT,it"}, cookie_jar=jar
+        ) as session:
+            async with session.get(link) as response:
+                assert response.status == 200
+            while True:
+                async with session.get(f"{origin}/api/state") as response:
+                    state = await response.json()
+                said[:] = [s["text"] for s in state["said"]]
+                question = state["question"]
+                if question is None:
+                    if state["finished"]:
+                        return
+                    await asyncio.sleep(0.01)
+                    continue
+                if question["kind"] == "link":
+                    # Home Assistant's login page, then back to the page.
+                    query = parse_qs(urlsplit(question["url"]).query)
+                    fake_ha.auth_codes["c-1"] = query["client_id"][0]
+                    back = f"{query['redirect_uri'][0]}?code=c-1&state={query['state'][0]}"
+                    async with session.get(back) as response:
+                        assert response.status == 200
+                    continue
+                value = next(a for words, a in answers.items() if words in said[-1])
+                async with session.post(
+                    f"{origin}/api/answer",
+                    json={"id": question["id"], "value": value},
+                    headers={"Origin": origin},
+                ) as response:
+                    assert (await response.json())["accepted"]
+
+    settings = Settings(config_dir=world.config_dir, model="claude-haiku-5-5")
+    code = await asyncio.wait_for(
+        run.run_setup(settings, port=port, tools=world.tools(), opened=browser), 10
+    )
+    assert code == 1
+    assert said[0].startswith("Ciao, sono Bartimaeus")
+    assert "(entrato in Home Assistant)" in said
+    assert "(chiave incollata, nascosta)" in said
+    assert "sk-good" not in said
+    assert said[-1].startswith("Mi fermo qui")
+    assert installation.load(world.config_dir).signed_in

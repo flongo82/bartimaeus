@@ -58,13 +58,104 @@ class FakeHomeAssistant:
         self.auth_codes: dict[str, str] = {}
         self.refresh_tokens: dict[str, str] = {}
         self.token_requests: list[dict[str, str]] = []
+        # What `bartimaeus setup` reads and changes.
+        self.user: dict[str, Any] = {
+            "id": "u-ada",
+            "name": "Ada",
+            "is_owner": True,
+            "is_admin": True,
+        }
+        self.users: list[dict[str, Any]] = [
+            {"id": "u-ada", "name": "Ada", "is_owner": True, "is_active": True,
+             "system_generated": False, "group_ids": ["system-admin"]},
+            {"id": "u-bruno", "name": "Bruno", "is_owner": False, "is_active": True,
+             "system_generated": False, "group_ids": ["system-users"]},
+            {"id": "u-content", "name": "Home Assistant Content", "is_owner": False,
+             "is_active": True, "system_generated": True, "group_ids": ["system-read-only"]},
+        ]  # fmt: skip
+        self.persons: list[dict[str, Any]] = [
+            {"id": "ada", "name": "Ada", "user_id": "u-ada"},
+            {"id": "bruno", "name": "Bruno", "user_id": "u-bruno"},
+            {"id": "cat", "name": "Cat", "user_id": None},
+        ]
+        self.config_dir = "/config"
+        self.location = {"location_name": "Casa", "latitude": 38.2, "longitude": 15.5}
+        # Integrations Home Assistant knows (installed), and their config entries.
+        self.integrations: set[str] = {"wyoming"}
+        self.config_entries: list[dict[str, Any]] = []
+        self.flows: dict[str, str] = {}
+        # Speech engines: "stt" and "tts" providers, and the voices of each TTS engine.
+        self.engines: dict[str, list[dict[str, Any]]] = {"stt": [], "tts": []}
+        self.voices: dict[str, list[dict[str, str]]] = {}
+        self.preferred_pipeline: str | None = None
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/api/websocket", self._handle)
         app.router.add_post("/auth/token", self._token)
+        app.router.add_get("/auth/providers", self._providers)
+        app.router.add_post("/api/config/config_entries/flow", self._flow_start)
+        app.router.add_post("/api/config/config_entries/flow/{flow_id}", self._flow_step)
+        app.router.add_delete("/api/config/config_entries/flow/{flow_id}", self._flow_delete)
         return app
+
+    async def _providers(self, request: web.Request) -> web.Response:
+        return web.json_response({"providers": [{"name": "Home Assistant Local", "id": None,
+                                                 "type": "homeassistant"}]})  # fmt: skip
+
+    def _authorized(self, request: web.Request) -> None:
+        if request.headers.get("Authorization") != f"Bearer {TOKEN}":
+            raise web.HTTPUnauthorized()
+
+    async def _flow_start(self, request: web.Request) -> web.Response:
+        self._authorized(request)
+        handler = (await request.json())["handler"]
+        if handler not in self.integrations:
+            return web.json_response({"message": "Invalid handler specified"}, status=400)
+        flow_id = f"flow-{len(self.flows) + 1}"
+        self.flows[flow_id] = handler
+        return web.json_response(
+            {
+                "type": "form",
+                "flow_id": flow_id,
+                "handler": handler,
+                "step_id": "user",
+                "errors": {},
+            }
+        )
+
+    async def _flow_step(self, request: web.Request) -> web.Response:
+        self._authorized(request)
+        handler = self.flows.pop(request.match_info["flow_id"], None)
+        if handler is None:
+            return web.json_response({"message": "Flow not found"}, status=404)
+        data = await request.json()
+        self.received.append({"type": "flow", "handler": handler, "data": data})
+        if handler == "bartimaeus" and not str(data.get("url", "")).startswith("http"):
+            return web.json_response(
+                {"type": "form", "flow_id": "x", "errors": {"url": "invalid_url"}}
+            )
+        title = {
+            "wyoming": {10300: "faster-whisper", 10200: "piper"}.get(data.get("port"), "Wyoming")
+        }
+        title = title.get(handler, handler.title())
+        entry_id = f"entry-{len(self.config_entries) + 1}"
+        self.config_entries.append(
+            {"entry_id": entry_id, "domain": handler, "title": title, "state": "loaded"}
+        )
+        if handler == "bartimaeus":
+            self.data["entity_registry"].append(
+                {"entity_id": "conversation.bartimaeus", "platform": "bartimaeus",
+                 "config_entry_id": entry_id}
+            )  # fmt: skip
+        return web.json_response(
+            {"type": "create_entry", "title": title, "result": {"title": title}}
+        )
+
+    async def _flow_delete(self, request: web.Request) -> web.Response:
+        self.flows.pop(request.match_info["flow_id"], None)
+        return web.json_response({})
 
     async def _token(self, request: web.Request) -> web.Response:
         """Like Home Assistant's /auth/token: codes and refresh tokens for access tokens."""
@@ -177,7 +268,50 @@ class FakeHomeAssistant:
                     "language": data.get("language", "en"),
                     "version": self.version,
                     "components": data.get("components", []),
+                    "config_dir": self.config_dir,
+                    **self.location,
                 }
+            case "auth/current_user":
+                return self.user
+            case "config/auth/list":
+                return self.users
+            case "person/list":
+                return {"storage": self.persons, "config": []}
+            case "manifest/get":
+                if message["integration"] not in self.integrations:
+                    raise CommandError("not_found", "Integration not found")
+                return {"domain": message["integration"]}
+            case "config_entries/get":
+                return [e for e in self.config_entries if e["domain"] == message.get("domain")]
+            case "config_entries/delete":
+                self.config_entries = [
+                    e for e in self.config_entries if e["entry_id"] != message["entry_id"]
+                ]
+                return {"require_restart": False}
+            case "stt/engine/list" | "tts/engine/list":
+                return {"providers": self.engines[message["type"].split("/")[0]]}
+            case "tts/engine/voices":
+                return {"voices": self.voices.get(message["engine_id"], [])}
+            case "assist_pipeline/pipeline/create":
+                fields = {k: v for k, v in message.items() if k not in ("id", "type")}
+                pipeline = {**fields, "id": f"pipeline-{len(data.setdefault('pipelines', [])) + 1}"}
+                data["pipelines"].append(pipeline)
+                return pipeline
+            case "assist_pipeline/pipeline/update":
+                for pipeline in data.get("pipelines", []):
+                    if pipeline["id"] == message["pipeline_id"]:
+                        pipeline.update(
+                            {
+                                k: v
+                                for k, v in message.items()
+                                if k not in ("id", "type", "pipeline_id")
+                            }
+                        )
+                        return pipeline
+                raise CommandError("not_found", "Pipeline not found")
+            case "assist_pipeline/pipeline/set_preferred":
+                self.preferred_pipeline = message["pipeline_id"]
+                return None
             case "get_states":
                 return data["states"]
             case "get_services":
@@ -192,7 +326,10 @@ class FakeHomeAssistant:
                     raise CommandError("home_assistant_error", f"{key} failed")
                 return {"context": {"id": "ctx"}, "response": None}
             case "assist_pipeline/pipeline/list":
-                return {"pipelines": data.get("pipelines", []), "preferred_pipeline": None}
+                return {
+                    "pipelines": data.get("pipelines", []),
+                    "preferred_pipeline": self.preferred_pipeline,
+                }
             case "conversation/agent/homeassistant/debug":
                 return {"results": [self.recognitions.get(t) for t in message["sentences"]]}
             case "subscribe_events":
