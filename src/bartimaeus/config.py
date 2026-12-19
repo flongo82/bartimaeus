@@ -1,4 +1,8 @@
-"""Settings read from the environment variables (and from the .env file)."""
+"""Settings read from the environment variables (and from the .env file).
+
+What they do not say comes from what `bartimaeus setup` saved (see
+`bartimaeus.installation`): an installed Bartimaeus needs no .env file.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import dotenv_values, find_dotenv, load_dotenv
 
+from bartimaeus import installation
 from bartimaeus.agent import DEFAULT_MODEL, EFFORTS
+from bartimaeus.ha.auth import RefreshToken, StaticToken, TokenSource
+from bartimaeus.installation import Installation, InstallationError
 from bartimaeus.languages import UnsupportedLanguage, get_language
 
 Exposure = Literal["assist", "all"]
@@ -26,7 +33,11 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class Settings:
     ha_url: str | None = None
+    # A long-lived token made by hand (developers), or the sign-in that
+    # `bartimaeus setup` made: its refresh token and client ID.
     ha_token: str | None = None
+    ha_refresh_token: str | None = None
+    ha_client_id: str | None = None
     exposure: Exposure = "assist"
     model: str = DEFAULT_MODEL
     effort: str = "low"
@@ -42,6 +53,13 @@ class Settings:
     speech_hints: str | None = None
     # Where Bartimaeus keeps what it learns (XDG_STATE_HOME/bartimaeus).
     state_dir: Path = field(default_factory=lambda: Path.home() / ".local" / "state" / "bartimaeus")
+    # Where `bartimaeus setup` saves the settings (XDG_CONFIG_HOME/bartimaeus).
+    config_dir: Path = field(default_factory=lambda: Path.home() / ".config" / "bartimaeus")
+    # The Claude key `bartimaeus setup` saved; None to let the SDK find one
+    # (ANTHROPIC_API_KEY in the environment or in .env).
+    claude_key: str | None = None
+    # Home Assistant user ID -> role, as `bartimaeus setup` agreed it with the user.
+    roles: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def memory_path(self) -> Path | None:
@@ -58,15 +76,19 @@ class Settings:
     def ha_websocket_url(self) -> str:
         return websocket_url(self.require_ha()[0])
 
-    def require_ha(self) -> tuple[str, str]:
-        """Home Assistant's URL and token, or an error that explains what is missing."""
+    def require_ha(self) -> tuple[str, TokenSource]:
+        """Home Assistant's URL and where its tokens come from, or an error that
+        explains what is missing."""
+        if self.ha_url and self.ha_token:
+            return self.ha_url, StaticToken(self.ha_token)
+        if self.ha_url and self.ha_refresh_token and self.ha_client_id:
+            return self.ha_url, RefreshToken(self.ha_url, self.ha_client_id, self.ha_refresh_token)
         missing = [n for n, v in (("HA_URL", self.ha_url), ("HA_TOKEN", self.ha_token)) if not v]
-        if missing:
-            raise ConfigError(
-                f"{', '.join(missing)} missing: copy .env.example to .env and fill it in "
-                "(or use --sample-house)."
-            )
-        return cast(str, self.ha_url), cast(str, self.ha_token)
+        raise ConfigError(
+            f"Home Assistant is not set up ({', '.join(missing)} missing): run "
+            "`bartimaeus setup`, or (developers) copy .env.example to .env and fill it in, "
+            "or use --sample-house."
+        )
 
     def require_secret(self) -> str:
         """The secret Home Assistant's component must send, or an error that explains it."""
@@ -112,12 +134,17 @@ def _house_file(name: str) -> Path:
     return path
 
 
-def load_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Read the settings; without `env`, from the environment plus the .env file.
+def load_settings(
+    env: Mapping[str, str] | None = None, *, saved: Installation | None = None
+) -> Settings:
+    """Read the settings; without `env`, from the environment plus the .env file,
+    and then from what `bartimaeus setup` saved.
 
     If BARTIMAEUS_ENV points to another file (for example .env.sandbox), that
     one is read before .env and wins over it: it is for talking to another
     house, like the sandbox HA, without touching .env.
+
+    With `env` (the tests), only `saved` is used, never the files on disk.
     """
     if env is None:
         # Variables already in the environment take precedence over the files.
@@ -126,8 +153,18 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             load_dotenv(_house_file(extra))
         load_dotenv(find_dotenv(usecwd=True))
         env = os.environ
+        try:
+            saved = installation.load(installation.config_dir(env))
+        except InstallationError as err:
+            raise ConfigError(str(err)) from None
+    saved = saved or Installation()
 
     url = env.get("HA_URL", "").strip() or None
+    token = env.get("HA_TOKEN", "").strip() or None
+    refresh = client_id = None
+    if saved.signed_in and not token and url in (None, saved.ha_url):
+        # The sign-in belongs to the house it was made with: never another's address.
+        url, refresh, client_id = saved.ha_url, saved.ha_refresh_token, saved.ha_client_id
     if url:
         websocket_url(url)
 
@@ -146,7 +183,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             get_language(language)
         except UnsupportedLanguage as err:
             raise ConfigError(f"BARTIMAEUS_LANGUAGE: {err}") from None
-    secret = env.get("BARTIMAEUS_SECRET", "").strip() or None
+    secret = env.get("BARTIMAEUS_SECRET", "").strip() or saved.secret
     if secret is not None and len(secret) < MIN_SECRET_LENGTH:
         raise ConfigError(
             f"BARTIMAEUS_SECRET is too short: it needs at least {MIN_SECRET_LENGTH} characters"
@@ -162,7 +199,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         audit_path = state_dir / "audit.jsonl"
     return Settings(
         ha_url=url,
-        ha_token=env.get("HA_TOKEN", "").strip() or None,
+        ha_token=token,
+        ha_refresh_token=refresh,
+        ha_client_id=client_id,
         exposure=cast(Exposure, exposure),
         model=env.get("BARTIMAEUS_MODEL", "").strip() or DEFAULT_MODEL,
         effort=effort,
@@ -172,4 +211,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         secret=secret,
         speech_hints=env.get("BARTIMAEUS_SPEECH_HINTS", "").strip() or None,
         state_dir=state_dir,
+        config_dir=installation.config_dir(env),
+        claude_key=None if env.get("ANTHROPIC_API_KEY", "").strip() else saved.claude_key,
+        roles=dict(saved.roles),
     )

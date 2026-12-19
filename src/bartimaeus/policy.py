@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import time
 from enum import IntEnum, StrEnum
 from importlib.resources import files
@@ -287,6 +287,20 @@ def load_policy(path: Path | None = None) -> PolicyConfig:
         return parse_policy(tomllib.loads(text))
     except tomllib.TOMLDecodeError as err:
         raise PolicyConfigError(f"Invalid policy {path or '(default)'}: {err}") from err
+
+
+def with_users(policy: PolicyConfig, users: Mapping[str, str]) -> PolicyConfig:
+    """The policy with these users' roles too: the ones `bartimaeus setup` agreed.
+
+    The policy's own [users] table wins: a developer's hand-written role stays.
+    """
+    for user_id, role in users.items():
+        if role not in policy.roles:
+            raise PolicyConfigError(
+                f"The saved role {role!r} of user {user_id} is not in the policy's [roles]: "
+                "run `bartimaeus setup` again"
+            )
+    return replace(policy, users={**users, **policy.users})
 
 
 def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:

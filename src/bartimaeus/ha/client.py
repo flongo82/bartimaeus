@@ -10,13 +10,19 @@ import itertools
 import json
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
 EventCallback = Callable[[dict[str, Any]], None]
+
+
+class TokenSource(Protocol):
+    """Where the access token comes from: one fixed, or renewed from a sign-in."""
+
+    async def access_token(self) -> str: ...
 
 
 class HAError(Exception):
@@ -45,9 +51,14 @@ class HAClient:
 
     Each command gets an id; the answers (`result`) and the subscriptions'
     events (`event`) are dispatched by a single reader task.
+
+    The token is a long-lived one, or a `TokenSource` that gives a fresh one at
+    every connection (see `bartimaeus.ha.auth`).
     """
 
-    def __init__(self, url: str, token: str, *, command_timeout: float = 30.0) -> None:
+    def __init__(
+        self, url: str, token: str | TokenSource, *, command_timeout: float = 30.0
+    ) -> None:
         self._url = url
         self._token = token
         self._command_timeout = command_timeout
@@ -71,11 +82,13 @@ class HAClient:
         return self._ws is not None and not self._ws.closed
 
     async def connect(self) -> None:
+        # Before connecting: Home Assistant waits only a few seconds for the token.
+        token = self._token if isinstance(self._token, str) else await self._token.access_token()
         self._session = aiohttp.ClientSession()
         try:
             # max_msg_size=0: in big houses the list of states exceeds the default 4 MB.
             self._ws = await self._session.ws_connect(self._url, max_msg_size=0, heartbeat=30)
-            await self._authenticate()
+            await self._authenticate(token)
         except Exception as err:
             await self.close()
             if isinstance(err, aiohttp.ClientError | TimeoutError):
@@ -144,12 +157,12 @@ class HAClient:
         finally:
             self._pending.pop(msg_id, None)
 
-    async def _authenticate(self) -> None:
+    async def _authenticate(self, token: str) -> None:
         assert self._ws is not None
         message = await self._receive_json()
         if message.get("type") != "auth_required":
             raise HAError(f"Unexpected answer from Home Assistant: {message.get('type')!r}")
-        await self._ws.send_json({"type": "auth", "access_token": self._token})
+        await self._ws.send_json({"type": "auth", "access_token": token})
         message = await self._receive_json()
         if message.get("type") == "auth_invalid":
             raise HAAuthError(f"Token rejected: {message.get('message', 'invalid token')}")

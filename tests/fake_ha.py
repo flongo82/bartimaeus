@@ -53,12 +53,48 @@ class FakeHomeAssistant:
         self.on_service: Callable[[dict[str, Any]], Awaitable[None]] | None = None
         # True: connections are refused, as while Home Assistant restarts.
         self.refuse = False
+        # Sign-in ("Sign in with Home Assistant"): code -> client ID, and
+        # refresh token -> client ID. Every access token they give is TOKEN.
+        self.auth_codes: dict[str, str] = {}
+        self.refresh_tokens: dict[str, str] = {}
+        self.token_requests: list[dict[str, str]] = []
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/api/websocket", self._handle)
+        app.router.add_post("/auth/token", self._token)
         return app
+
+    async def _token(self, request: web.Request) -> web.Response:
+        """Like Home Assistant's /auth/token: codes and refresh tokens for access tokens."""
+        form = {k: str(v) for k, v in (await request.post()).items()}
+        self.token_requests.append(form)
+        client_id = form.get("client_id", "")
+        match form.get("grant_type"):
+            case "authorization_code":
+                if self.auth_codes.pop(form.get("code", ""), None) != client_id:
+                    return web.json_response(
+                        {"error": "invalid_request", "error_description": "Invalid code"},
+                        status=400,
+                    )
+                refresh = f"refresh-{len(self.refresh_tokens) + 1}"
+                self.refresh_tokens[refresh] = client_id
+                return web.json_response(
+                    {
+                        "access_token": TOKEN,
+                        "token_type": "Bearer",
+                        "refresh_token": refresh,
+                        "expires_in": 1800,
+                    }
+                )
+            case "refresh_token":
+                if self.refresh_tokens.get(form.get("refresh_token", "")) != client_id:
+                    return web.json_response({"error": "invalid_grant"}, status=400)
+                return web.json_response(
+                    {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 1800}
+                )
+        return web.json_response({"error": "unsupported_grant_type"}, status=400)
 
     def commands(self, command_type: str) -> list[dict[str, Any]]:
         return [m for m in self.received if m["type"] == command_type]

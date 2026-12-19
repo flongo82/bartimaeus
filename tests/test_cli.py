@@ -73,12 +73,15 @@ def test_main_reports_missing_configuration(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)  # no .env to find
+    # Nor what `bartimaeus setup` saved on this computer.
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     for name in ("HA_URL", "HA_TOKEN", "BARTIMAEUS_ENV", "BARTIMAEUS_LANGUAGE"):
         monkeypatch.delenv(name, raising=False)
 
     assert cli.main(["catalog"]) == 1
     err = capsys.readouterr().err
     assert "HA_URL" in err
+    assert "bartimaeus setup" in err
     assert "--sample-house" in err
 
 

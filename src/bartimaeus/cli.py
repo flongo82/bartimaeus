@@ -67,7 +67,7 @@ from bartimaeus.languages import (
 from bartimaeus.languages.prepare import LanguagePreparationError, prepare_language
 from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Plan
-from bartimaeus.policy import PolicyConfigError, Risk, load_policy
+from bartimaeus.policy import PolicyConfig, PolicyConfigError, Risk, load_policy, with_users
 from bartimaeus.server import DEFAULT_PORT, Service
 from bartimaeus.server import start as start_server
 
@@ -260,7 +260,7 @@ async def _catalog(settings: Settings, args: argparse.Namespace) -> int:
 
 async def _verify(settings: Settings, args: argparse.Namespace) -> int:
     """Exits with 1 if there are safety problems, so that scripts can use it."""
-    policy = load_policy(settings.policy_path)
+    policy = _policy(settings)
     house = await _load_once(settings, args, pipelines=True)
     catalog = house.catalog
     language = _language(settings, house.language)
@@ -331,7 +331,7 @@ async def _chat(
     client: Any = None,
     read_line: ReadLine | None = None,
 ) -> int:
-    policy = load_policy(settings.policy_path)
+    policy = _policy(settings)
     read = read_line or _read_line
     execute = getattr(args, "execute", False)
     if execute and args.sample_house:
@@ -341,7 +341,7 @@ async def _chat(
         )
     own_client = client is None
     if own_client:
-        client = _claude_client()
+        client = _claude_client(settings)
     audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
@@ -459,7 +459,7 @@ async def _serve(
     returns, the service stops.
     """
     secret = settings.require_secret()
-    policy = load_policy(settings.policy_path)
+    policy = _policy(settings)
     if args.execute and args.sample_house:
         raise ConfigError(
             "--execute is for Home Assistant: with the sample house, confirmed actions "
@@ -467,7 +467,7 @@ async def _serve(
         )
     own_client = client is None
     if own_client:
-        client = _claude_client()
+        client = _claude_client(settings)
     audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
@@ -613,7 +613,7 @@ async def _evals(
 
     own_client = client is None
     if own_client:
-        client = _claude_client()
+        client = _claude_client(settings)
     agent = Agent(client, language, model=model, effort=effort)
     snapshot = sample_house()
     results: list[CaseResult] = []
@@ -909,13 +909,24 @@ async def _language_or_prepared(settings: Settings, house: str | None, client: A
     return language
 
 
-def _claude_client() -> anthropic.AsyncAnthropic:
+def _policy(settings: Settings) -> PolicyConfig:
+    """The policy, with the roles `bartimaeus setup` agreed with the user."""
+    return with_users(load_policy(settings.policy_path), settings.roles)
+
+
+def _claude_client(settings: Settings) -> anthropic.AsyncAnthropic:
     missing = ConfigError(
-        "Claude API not configured: set ANTHROPIC_API_KEY in the .env file "
-        "(better a key just for Bartimaeus, with a spending limit)."
+        "Claude API not configured: run `bartimaeus setup`, or (developers) set "
+        "ANTHROPIC_API_KEY in the .env file (better a key just for Bartimaeus, "
+        "with a spending limit)."
     )
     try:
-        client = anthropic.AsyncAnthropic()
+        # The key `bartimaeus setup` saved; without one, the SDK looks for it.
+        client = (
+            anthropic.AsyncAnthropic(api_key=settings.claude_key)
+            if settings.claude_key
+            else anthropic.AsyncAnthropic()
+        )
     except anthropic.AnthropicError as err:
         raise missing from err
     # Without credentials the SDK would only fail at the first request. An empty
