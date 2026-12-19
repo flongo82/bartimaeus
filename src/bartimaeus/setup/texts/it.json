@@ -24,6 +24,7 @@
   "gpu_missing": "Non trovo una scheda video NVIDIA: il riconoscimento della voce girerà sul processore, più lento. Continuo lo stesso?",
 
   "ha_found_one": "Ho trovato Home Assistant «{name}» a {url}. È la tua casa?",
+  "ha_found_address": "Ho trovato Home Assistant a {url}. È la tua casa?",
   "ha_found_many": "Ho trovato più di un Home Assistant. Qual è la tua casa?",
   "ha_none_of_these": "Nessuno di questi",
   "ha_ask_address": "Scrivimi l'indirizzo che apri nel browser per vedere Home Assistant, per esempio http://192.168.1.10:8123",
@@ -86,5 +87,22 @@
   "fix_local_commands": "Nell'assistente vocale «{name}» è acceso «Preferisci gestire i comandi in locale»: Home Assistant esegue da solo i comandi semplici, senza le conferme di Bartimaeus. Lo spengo?",
   "fix_done": "Fatto.",
 
-  "finished": "Finito! Prova a chiedere qualcosa a Home Assistant con la voce, per esempio di accendere una luce. Puoi chiudere questa pagina."
+  "finished": "Finito! Prova a chiedere qualcosa a Home Assistant con la voce, per esempio di accendere una luce. Puoi chiudere questa pagina.",
+
+  "warm_up_next": "Grazie. Ora di': {line}",
+  "warm_up_done": "Grazie, le prove sono finite.",
+  "warm_up_ask": "Ultima cosa, le prove guidate, un paio di minuti: dici a Home Assistant alcune frasi con la voce, una alla volta, e io imparo come il riconoscimento della voce sente i nomi della tua casa e i tuoi sì e no. Non eseguo niente. Le facciamo?",
+  "warm_up_start": "Prendi il telefono o il satellite vocale, apri Assist con l'assistente «Bartimaeus» e di', una alla volta: {lines}. Dopo ognuna ti dico la successiva.",
+  "warm_up_button": "Ferma le prove",
+  "warm_up_heard": "Hai detto «{say}»: ho sentito «{heard}».",
+  "warm_up_learned": "Imparato: «{heard}» vuol dire «{meant}».",
+  "warm_up_over": "Prove finite: ho imparato {count} correzioni.",
+  "warm_up_nothing": "Non ho sentito niente. Le prove si possono rifare riavviando l'installazione.",
+  "warm_up_yes": "Sì",
+  "warm_up_no": "No",
+  "warm_up_cancel": "Annulla",
+  "warm_up_over_one": "Prove finite: ho imparato una correzione.",
+  "warm_up_all_right": "Prove finite: il riconoscimento della voce ha sentito tutto bene.",
+  "warm_up_line": "«{say}»",
+  "warm_up_failed": "Le prove guidate non sono partite ({problem}). Tutto il resto è pronto: le prove si possono fare riavviando l'installazione."
 }

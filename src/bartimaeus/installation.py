@@ -55,6 +55,8 @@ class Installation:
     # The address the integration in Home Assistant was set up with, with the
     # secret saved here: Home Assistant does not show an entry's data.
     integration_address: str | None = None
+    # The guided warm-up was done, or the user did not want it.
+    warm_up_done: bool = False
 
     @property
     def signed_in(self) -> bool:
@@ -123,6 +125,8 @@ def _check(installation: Installation, folder: Path) -> None:
         isinstance(k, str) and isinstance(v, str) for k, v in roles.items()
     ):
         raise InstallationError(f"roles in {folder} are not valid: run `bartimaeus setup` again")
+    if not isinstance(installation.warm_up_done, bool):
+        raise InstallationError(f"warm_up_done in {folder} is not true or false")
     port = installation.serve_port
     if port is not None and not (isinstance(port, int) and 0 < port < 65536):
         raise InstallationError(f"serve_port in {folder} is not a port")

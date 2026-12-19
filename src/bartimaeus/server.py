@@ -15,6 +15,13 @@ to say, and whether to listen again because a question waits for its answer.
 "answer" (any other question) or "nothing". A voice client can use it, for
 example, to wait less for the end of a yes than of a whole sentence.
     GET  /api/status    ->  {"name", "version", "language", "languages", "dry_run"}
+    POST /api/warm-up   {"lines": [{"say", "kind"}]}  ->  how it goes (see below)
+    GET  /api/warm-up   ->  {"active", "lines", "heard": [{"say", "heard", "learned"}]}
+    DELETE /api/warm-up ->  the same, after stopping it
+
+The warm-up (see `bartimaeus.warm_up`) is started by `bartimaeus setup`:
+while it is on, sentences are compared with the ones the user was asked to
+say, and nothing is executed.
 
 What keeps it safe:
 - every request carries the shared secret (BARTIMAEUS_SECRET) as a bearer
@@ -57,12 +64,16 @@ from bartimaeus.languages import (
     available_languages,
     get_language,
 )
+from bartimaeus.memory import HouseMemory
 from bartimaeus.policy import PolicyConfig
+from bartimaeus.setup.texts import setup_texts
+from bartimaeus.warm_up import Prompts, WarmUp, WarmUpError, WarmUps, lines_from_json
 
 _LOGGER = logging.getLogger(__name__)
 
 CONVERSATION_PATH = "/api/conversation"
 STATUS_PATH = "/api/status"
+WARM_UP_PATH = "/api/warm-up"
 DEFAULT_PORT = 8765
 
 # Longer than this, it is not a sentence said to a voice assistant.
@@ -146,6 +157,7 @@ class Service:
         conversation_ttl: float = CONVERSATION_TTL,
         max_conversations: int = MAX_CONVERSATIONS,
         house_reachable: Callable[[], bool] | None = None,
+        memory: HouseMemory | None = None,
     ) -> None:
         # Builds the Brain for a language; each is built once, the first time it is needed.
         self._brain_for = brain_for
@@ -164,6 +176,8 @@ class Service:
         self._reported: set[str] = set()
         # Speakers (HA user, device) already told that nothing really runs.
         self._told_dry_run: set[tuple[str | None, str | None]] = set()
+        # What the warm-up teaches goes into the house memory: none, no warm-up.
+        self.warm_ups = WarmUps(memory)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -187,6 +201,18 @@ class Service:
                 "continue_conversation": False,
                 "outcome": "error",
                 "expects": "nothing",
+                "conversation_id": conversation_id,
+                "language": language.code,
+            }
+        warm_up = self.warm_ups.current
+        if warm_up is not None and warm_up.takes((utterance.user_id, utterance.device_id)):
+            # Compared with what the user was asked to say; nothing is executed.
+            speech, listen = warm_up.reply(utterance.text)
+            return {
+                "speech": speech,
+                "continue_conversation": listen,
+                "outcome": "reply",
+                "expects": _expects("reply", listen),
                 "conversation_id": conversation_id,
                 "language": language.code,
             }
@@ -220,6 +246,27 @@ class Service:
             "conversation_id": conversation_id,
             "language": language.code,
         }
+
+    def start_warm_up(self, lines_data: Any) -> WarmUp:
+        """Start a warm-up, in place of the one going on if any."""
+        if self.warm_ups.memory is None:
+            raise WarmUpError("no house memory here (the sample house): no warm-up")
+        texts = setup_texts(self.language.code)
+        warm_up = WarmUp(
+            lines_from_json(lines_data),
+            self.warm_ups.memory,
+            self.language,
+            Prompts(next=texts("warm_up_next", line="{line}"), done=texts("warm_up_done")),
+            clock=self._clock,
+        )
+        self.warm_ups.current = warm_up
+        return warm_up
+
+    def warm_up_progress(self) -> dict[str, Any]:
+        current = self.warm_ups.current
+        if current is None:
+            return {"active": False, "lines": [], "heard": []}
+        return current.progress()
 
     def _language(self, tag: str | None) -> Language:
         if tag:
@@ -333,9 +380,31 @@ def make_app(service: Service, secret: str) -> web.Application:
     async def status(request: web.Request) -> web.Response:
         return web.json_response(service.status())
 
+    async def start_warm_up(request: web.Request) -> web.Response:
+        try:
+            data = await request.json()
+        except ValueError:
+            return web.json_response({"error": "the body must be JSON"}, status=400)
+        try:
+            warm_up = service.start_warm_up(data.get("lines") if isinstance(data, dict) else None)
+        except WarmUpError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        return web.json_response(warm_up.progress())
+
+    async def warm_up(request: web.Request) -> web.Response:
+        return web.json_response(service.warm_up_progress())
+
+    async def stop_warm_up(request: web.Request) -> web.Response:
+        if service.warm_ups.current is not None:
+            service.warm_ups.current.stop()
+        return web.json_response(service.warm_up_progress())
+
     app = web.Application(client_max_size=MAX_BODY, middlewares=[authenticate])
     app.router.add_post(CONVERSATION_PATH, conversation)
     app.router.add_get(STATUS_PATH, status)
+    app.router.add_post(WARM_UP_PATH, start_warm_up)
+    app.router.add_get(WARM_UP_PATH, warm_up)
+    app.router.add_delete(WARM_UP_PATH, stop_warm_up)
     return app
 
 

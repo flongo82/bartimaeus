@@ -24,6 +24,7 @@
   "gpu_missing": "I find no NVIDIA card: speech recognition will run on the processor, more slowly. Continue anyway?",
 
   "ha_found_one": "I found Home Assistant \"{name}\" at {url}. Is it your house?",
+  "ha_found_address": "I found Home Assistant at {url}. Is it your house?",
   "ha_found_many": "I found more than one Home Assistant. Which is your house?",
   "ha_none_of_these": "None of these",
   "ha_ask_address": "Write the address you open in the browser to see Home Assistant, for example http://192.168.1.10:8123",
@@ -86,5 +87,22 @@
   "fix_local_commands": "In the \"{name}\" voice assistant \"Prefer handling commands locally\" is on: Home Assistant runs the simple commands by itself, without Bartimaeus's confirmations. Shall I turn it off?",
   "fix_done": "Done.",
 
-  "finished": "All done! Try asking Home Assistant something by voice, for example to turn on a light. You can close this page."
+  "finished": "All done! Try asking Home Assistant something by voice, for example to turn on a light. You can close this page.",
+
+  "warm_up_next": "Thanks. Now say: {line}",
+  "warm_up_done": "Thanks, the warm-up is over.",
+  "warm_up_ask": "Last thing, a warm-up of a couple of minutes: you say a few sentences to Home Assistant by voice, one at a time, and I learn how speech recognition hears the names of your house and your yes and no. Nothing is executed. Shall we do it?",
+  "warm_up_start": "Take the phone or the voice satellite, start Assist with the \"Bartimaeus\" assistant and say, one at a time: {lines}. After each one I tell you the next.",
+  "warm_up_button": "Stop the warm-up",
+  "warm_up_heard": "You said \"{say}\": I heard \"{heard}\".",
+  "warm_up_learned": "Learned: \"{heard}\" means \"{meant}\".",
+  "warm_up_over": "Warm-up over: I learned {count} corrections.",
+  "warm_up_nothing": "I heard nothing. You can do the warm-up again by starting the setup again.",
+  "warm_up_yes": "Yes",
+  "warm_up_no": "No",
+  "warm_up_cancel": "Cancel",
+  "warm_up_over_one": "Warm-up over: I learned one correction.",
+  "warm_up_all_right": "Warm-up over: speech recognition heard everything right.",
+  "warm_up_line": "\"{say}\"",
+  "warm_up_failed": "The warm-up did not start ({problem}). Everything else is ready: you can do the warm-up by starting the setup again."
 }

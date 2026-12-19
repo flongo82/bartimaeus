@@ -533,6 +533,7 @@ async def _serve(
                 language,
                 dry_run=executor.dry_run,
                 house_reachable=(lambda: ha.connected) if ha is not None else None,
+                memory=memory,
             )
             # The house's language; another one asked by Assist loads at its first sentence.
             lane = FastLane(ha, language) if fast_lane and ha is not None else None

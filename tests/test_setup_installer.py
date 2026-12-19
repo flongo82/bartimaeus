@@ -1,6 +1,7 @@
 """The whole setup conversation, against a fake Home Assistant and a fake computer."""
 
 import asyncio
+import inspect
 import json
 import socket
 from collections.abc import Callable, Sequence
@@ -13,18 +14,19 @@ import pytest
 
 from bartimaeus import installation
 from bartimaeus.config import Settings
+from bartimaeus.ha.client import HAError
 from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
 from bartimaeus.setup.computer import Places, copy_integration, serve_unit
 from bartimaeus.setup.discovery import Found
-from bartimaeus.setup.installer import Installer, Tools
+from bartimaeus.setup.installer import Installer, Stop, Tools
 from bartimaeus.setup.page import Question
 from bartimaeus.setup.texts import setup_texts
 from tests.fake_ha import FakeHomeAssistant
 
 ORIGIN = "http://127.0.0.1:8766"
 CLIENT_ID = f"{ORIGIN}/"
-Answer = str | Callable[[Question], str]
+Answer = str | Callable[[Question], Any]
 
 
 class Scripted:
@@ -46,7 +48,10 @@ class Scripted:
         assert self.answers, f"unexpected question: {question.text}"
         expected, answer = self.answers.pop(0)
         assert expected in question.text, f"expected {expected!r}, asked: {question.text}"
-        return answer(question) if callable(answer) else answer
+        if not callable(answer):
+            return answer
+        result = answer(question)
+        return await result if inspect.isawaitable(result) else result
 
 
 class FakeShell:
@@ -82,6 +87,8 @@ class World:
         self.voice_here = False
         self.copied: list[Path] = []
         self.shell.hooks[("systemctl", "--user", "restart", "bartimaeus.service")] = self._serve
+        self.warm_ups: list[tuple[str, str, str, Any]] = []
+        self.warm_up_refused = False
 
     def _serve(self) -> None:
         self.serving = True
@@ -100,7 +107,24 @@ class World:
             return self.serving
 
         async def no_sleep(seconds: float) -> None:
-            return None
+            # Without waiting, but letting the other tasks run, as a real wait does.
+            await asyncio.sleep(0)
+
+        async def warm_up(
+            method: str, url: str, secret: str, body: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
+            """Plays `bartimaeus serve`: one sentence heard at each look."""
+            if self.warm_up_refused:
+                raise HAError("Bartimaeus answered 400 to the warm-up")
+            self.warm_ups.append((method, url, secret, body))
+            lines = self.warm_ups[0][3]["lines"]
+            looks = sum(1 for m, *_ in self.warm_ups if m == "GET")
+            heard = [
+                {"say": "Tapparella cucina", "heard": "Tapparela cucina",
+                 "learned": [["tapparela", "tapparella"]]},
+                {"say": "Sì", "heard": "Sì.", "learned": []},
+            ][:looks]  # fmt: skip
+            return {"active": looks < 2, "lines": lines, "heard": heard}
 
         return Tools(
             shell=self.shell,
@@ -116,6 +140,7 @@ class World:
             sleep=no_sleep,
             check_key=check_key,
             serve_answers=serve_answers,
+            warm_up=warm_up,
         )
 
     def _copy(self, folder: Path) -> None:
@@ -144,6 +169,12 @@ class World:
 @pytest.fixture
 def world(fake_ha: FakeHomeAssistant, tmp_path: Path) -> World:
     return World(fake_ha, tmp_path)
+
+
+async def until_cancelled(question: Question) -> str:
+    """The user does not press the button: the setup ends the question itself."""
+    await asyncio.Event().wait()
+    return "ok"
 
 
 def voice_in_home_assistant(fake_ha: FakeHomeAssistant) -> None:
@@ -212,6 +243,8 @@ async def test_a_whole_setup_on_one_computer(
             ("Ada amministra Home Assistant", "yes"),
             ("Che ruolo do a Bruno?", "teen"),
             ("«Vecchia»", "yes"),
+            ("prove guidate", "yes"),
+            ("Ferma le prove", until_cancelled),
         ]
     )
 
@@ -220,12 +253,25 @@ async def test_a_whole_setup_on_one_computer(
     assert talk.answers == []
     assert "Claude non accetta questa chiave (401)" in " ".join(talk.said)
     assert talk.said[-1].startswith("Finito!")
+    # The warm-up, on Bartimaeus: names of the house, then yes and no.
+    method, address, _, body = world.warm_ups[0]
+    assert (method, address) == ("POST", "http://127.0.0.1:8765")
+    kinds = [line["kind"] for line in body["lines"]]
+    assert kinds[-3:] == ["yes", "no", "no"]
+    assert [line["say"] for line in body["lines"][-3:]] == ["Sì", "No", "Annulla"]
+    assert kinds.count("name") >= 3
+    said = " ".join(talk.said)
+    assert "Hai detto «Tapparella cucina»: ho sentito «Tapparela cucina»." in said
+    assert "Imparato: «tapparela» vuol dire «tapparella»." in said
+    assert "Prove finite: ho imparato una correzione." in said
     saved = installation.load(world.config_dir)
     assert saved.ha_url == fake_ha.base_url
     assert saved.ha_client_id == CLIENT_ID
     assert fake_ha.refresh_tokens[saved.ha_refresh_token or ""] == CLIENT_ID
     assert saved.claude_key == "sk-good"
     assert saved.secret and len(saved.secret) >= 32
+    assert {secret for _, _, secret, _ in world.warm_ups} == {saved.secret}
+    assert saved.warm_up_done
     assert (saved.serve_host, saved.serve_port) == ("127.0.0.1", 8765)
     assert saved.roles == {"u-ada": "adult", "u-bruno": "teen"}
     # Bartimaeus as a service, starting at every boot.
@@ -286,6 +332,7 @@ async def test_a_second_run_asks_nothing(
             ("Creo l'assistente vocale", "yes"),
             ("Ada", "yes"),
             ("Bruno", "guest"),
+            ("prove guidate", "no"),
         ]
     )
     assert await world.installer(first).run() is True
@@ -297,6 +344,36 @@ async def test_a_second_run_asks_nothing(
     for already in ("come l'altra volta", "Sono già entrato", "c'è già e funziona", "in ascolto"):
         assert already in said
     assert "Ruoli salvati" not in said
+
+
+async def test_a_warm_up_that_does_not_start_leaves_the_rest_done(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    voice_in_home_assistant(fake_ha)
+    ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    world.warm_up_refused = True
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "no"),
+            ("copio i suoi file", "yes"),
+            ("Creo l'assistente vocale", "yes"),
+            ("Ada", "yes"),
+            ("Bruno", "guest"),
+            ("prove guidate", "yes"),
+        ]
+    )
+    assert await world.installer(talk).run() is True
+    said = " ".join(talk.said)
+    assert "Le prove guidate non sono partite (Bartimaeus answered 400 to the warm-up)" in said
+    assert talk.said[-1].startswith("Finito!")
+    # Asked again next time.
+    assert not installation.load(world.config_dir).warm_up_done
 
 
 async def test_another_computer_gets_whisper_and_piper_and_hacs(
@@ -328,6 +405,7 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
             ("Creo l'assistente vocale", "no"),
             ("Ada", "yes"),
             ("Bruno", "adult"),
+            ("prove guidate", "no"),
         ]
     )
 
@@ -417,6 +495,23 @@ async def test_no_house_found_asks_the_address(world: World, fake_ha: FakeHomeAs
     assert await world.installer(talk, houses=[]).run() is False
     assert "A http://127.0.0.1:9 non risponde Home Assistant" in " ".join(talk.said)
     assert installation.load(world.config_dir).ha_url == fake_ha.base_url
+
+
+async def test_a_house_without_a_name_is_shown_by_its_address(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    def stop(question: Question) -> str:
+        raise Stop
+
+    talk = Scripted(
+        [
+            (f"Ho trovato Home Assistant a {fake_ha.base_url}. È la tua casa?", "no"),
+            ("Scrivimi l'indirizzo", stop),
+        ]
+    )
+    assert await world.installer(talk, houses=[Found(fake_ha.base_url, None)]).run() is False
+    # Once, not as a name too.
+    assert " ".join(talk.said).count(fake_ha.base_url) == 1
 
 
 async def test_an_integration_set_up_by_hand_is_replaced_only_with_a_yes(

@@ -17,6 +17,7 @@ Agentic voice assistant for Home Assistant: you call it by name, talk to it in t
 - **Audit log.** Every sentence ends up in a local JSONL file: who, what, plan, policy decision, outcome, and the state of the devices before and after.
 - **Terminal chat.** In dry-run mode it shows what Bartimaeus would do without running anything; with `--execute` it really acts.
 - **Home Assistant integration.** Bartimaeus can be the conversation agent of an Assist pipeline: typed in the HA app, or spoken to any Assist client and turned into text by Home Assistant (see [Home Assistant integration](#home-assistant-integration)).
+- **Guided setup.** `bartimaeus setup` installs and connects everything from a page on this computer, as a conversation: Home Assistant, the Claude key, speech, the service, the integration, the pipeline, the roles and a short warm-up of speech recognition (see [Guided setup](#guided-setup)).
 - **Two languages.** Italian and English; Bartimaeus speaks the language set in Home Assistant (see [Languages](#languages)).
 - **Eval set.** Over 100 cases in Italian, including ambiguous, dangerous or nonsensical sentences, attempts to get around the rules, different roles and multi-turn conversations. It measures a model's correctness, latency and cost.
 
@@ -28,7 +29,28 @@ python3 -m venv .venv
 cp .env.example .env   # then fill in the variables you need
 ```
 
-For the chat, `ANTHROPIC_API_KEY` is enough. To connect to a real Home Assistant you also need `HA_URL` and `HA_TOKEN`.
+For the chat, `ANTHROPIC_API_KEY` is enough. To connect to a real Home Assistant, run `bartimaeus setup` (see [Guided setup](#guided-setup)), or put `HA_URL` and `HA_TOKEN` in `.env`.
+
+## Guided setup
+
+```bash
+.venv/bin/bartimaeus setup
+```
+
+It opens a page on this computer and goes through the installation as a conversation, in the browser's language. Nobody writes or edits a file. The page listens only on `127.0.0.1` (port 8766, `--port` to change it) and opens only through the link `setup` prints, which carries a one-time key; `--no-browser` prints the link without opening it. The steps:
+
+1. **Home Assistant.** It looks for Home Assistant on the network (mDNS) and at the usual addresses, and asks which one is the house; if it finds none, it asks the address.
+2. **Sign in.** "Sign in with Home Assistant" opens Home Assistant's own sign-in page: the user signs in there, with an administrator user. Bartimaeus never sees the password; it keeps the refresh token Home Assistant gives it, and from then on asks for a new access token when the old one expires.
+3. **Claude key.** It asks the API key in a hidden field, and checks it with a request that costs nothing.
+4. **Speech.** If Home Assistant already has speech to text and text to speech for its language, they are used. Otherwise, with the user's yes, it sets up Whisper and Piper as Podman containers on this computer (Quadlet units, on the GPU if there is one) and adds them to Home Assistant through the Wyoming integration.
+5. **The service.** It makes a new secret and installs `bartimaeus serve --execute` as a user service (systemd), started now. With the user's yes it also starts when the computer does, before anyone signs in (systemd's lingering).
+6. **The integration.** If Home Assistant runs on this computer, it copies the integration into its configuration folder and restarts it; otherwise it asks to install it from HACS. Then it adds it, with the address of the service and the secret. An integration set up by hand is replaced only with the user's yes.
+7. **The pipeline.** It creates or updates an Assist pipeline called "Bartimaeus", with the speech of step 4 and "Prefer handling commands locally" off, and makes it the preferred one.
+8. **Roles.** For each person of Home Assistant with a user: administrators are offered the top role of the policy, the others choose from the list. The choice is saved, not written into `policy.toml`.
+9. **Fixes.** It turns "Prefer handling commands locally" off in the other pipelines that use Bartimaeus.
+10. **Warm-up** (optional, a couple of minutes). The page lists a few names of the house, chosen to cover as many of their words as possible, then a yes and two noes. The user says them one at a time to Assist, with the "Bartimaeus" pipeline. For each one, `serve` compares what speech recognition wrote with what was asked, and the page shows it. Where a name came out different ("tapparela" for "tapparella"), or a yes or a no did not sound like one, the correction goes into the house memory, trusted at once (see [Fast lane](#fast-lane)). For names, only pieces alike enough are learned, and none shorter than five letters, which could be another word ("luci" for "luce"). During the warm-up nothing is executed. Only the first person who speaks is part of it; the rest of the house is answered as usual. It ends after the last sentence, with the button on the page, or after 10 minutes.
+
+What `setup` saves goes in `~/.config/bartimaeus/` (`XDG_CONFIG_HOME`): `settings.json`, and `secrets.json` readable only by the user, with the refresh token, the Claude key and the secret. Every command reads them; `HA_URL`, `HA_TOKEN`, `ANTHROPIC_API_KEY` and `BARTIMAEUS_SECRET` in the environment or in `.env` win over them. Running `setup` again asks only what is missing or changed.
 
 ## Commands
 
@@ -79,7 +101,7 @@ Home Assistant loads a language's sentences the first time it is asked to recogn
 It is cautious on purpose: any doubt and the agent decides. These go to the agent:
 
 - questions, negations, conditions and times ("not", "if", "in 5 minutes", "instead"...);
-- sentences recognized only in part. With two exceptions. A name said in full, like "la lampada del comodino" for the device called "Lampada comodino", is put as it is written and HA is asked once more: the words of the name are all there, in their order, with only linking words between them ("di", "del", "della"...), so nothing is guessed and no question is added. And when speech recognition got a name wrong: the words HA did not understand that are close to a name of the house ("tappadelle", "dampparella") are put right and HA is asked once more. The guess becomes an assumption of the plan, said in the question ("I took “tappadelle” for “tapparella”"), so the policy always asks for confirmation and allows nothing red on it. The answer is remembered in the house memory, one file for each Home Assistant in `XDG_STATE_HOME/bartimaeus/`: after two yeses to commands that needed the same correction, it is put right before asking HA and is no longer a guess; a no forgets it. The agent says the same in its plan (which words it read as which names), checked against the sentence and the house's names before anything is learned, and the house learns the same way how speech recognition writes "yes" and "no" in answer to a confirmation;
+- sentences recognized only in part. With two exceptions. A name said in full, like "la lampada del comodino" for the device called "Lampada comodino", is put as it is written and HA is asked once more: the words of the name are all there, in their order, with only linking words between them ("di", "del", "della"...), so nothing is guessed and no question is added. And when speech recognition got a name wrong: the words HA did not understand that are close to a name of the house ("tappadelle", "dampparella") are put right and HA is asked once more. The guess becomes an assumption of the plan, said in the question ("I took “tappadelle” for “tapparella”"), so the policy always asks for confirmation and allows nothing red on it. The answer is remembered in the house memory, one file for each Home Assistant in `XDG_STATE_HOME/bartimaeus/`: after two yeses to commands that needed the same correction, it is put right before asking HA and is no longer a guess; a no forgets it. The agent says the same in its plan (which words it read as which names), checked against the sentence and the house's names before anything is learned, and the house learns the same way how speech recognition writes "yes" and "no" in answer to a confirmation. What the warm-up of `bartimaeus setup` teaches is trusted at once;
 - sentences without an area ("turn on the light"), until it is known which room the user is speaking from (Phase 2);
 - sensitive devices, that is locks, alarms, valves, garage doors, gates and doors;
 - a name shared by several devices;
@@ -121,7 +143,7 @@ The integration decides nothing. It sends `bartimaeus serve` the sentence, the c
 .venv/bin/bartimaeus serve --execute    # confirmed actions really run
 ```
 
-To set it up:
+`bartimaeus setup` does all of this (see [Guided setup](#guided-setup)). By hand:
 
 1. Put a long random secret in `.env` as `BARTIMAEUS_SECRET` (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`) and start `bartimaeus serve`.
 2. Copy [`custom_components/bartimaeus`](custom_components/bartimaeus) into the `custom_components` folder of Home Assistant's configuration, and restart HA.
@@ -276,6 +298,10 @@ server.py (serve, for HA) ─► dialog.py (Brain)
 | [`languages/`](src/bartimaeus/languages) | The language packs. |
 | [`server.py`](src/bartimaeus/server.py) | `bartimaeus serve`: the HTTP API for Home Assistant, with secret, roles by HA user and one conversation per speaker. |
 | [`config.py`](src/bartimaeus/config.py), [`cli.py`](src/bartimaeus/cli.py) | Environment variables and terminal commands. |
+| [`installation.py`](src/bartimaeus/installation.py) | What `bartimaeus setup` saves, and where. |
+| [`ha/auth.py`](src/bartimaeus/ha/auth.py) | "Sign in with Home Assistant": the authorization code, and access tokens renewed from the refresh token. |
+| [`setup/`](src/bartimaeus/setup) | `bartimaeus setup`: the local page, the conversation, finding Home Assistant, the Podman and systemd units, the calls to Home Assistant. |
+| [`warm_up.py`](src/bartimaeus/warm_up.py) | The guided warm-up: what is learned from a sentence said for a name, a yes or a no. |
 | [`custom_components/bartimaeus`](custom_components/bartimaeus) | The Home Assistant integration: a conversation agent that passes sentences to `serve`. |
 
 For a safety review, the places where a mistake costs the most are `policy.py` with `policy.toml`, the confirmations in `dialog.py`, `execution.py`, the instructions in `agent.py`, and `server.py`, which decides who is speaking. The tests replace HA and Claude with [`tests/fake_ha.py`](tests/fake_ha.py) and [`tests/fake_claude.py`](tests/fake_claude.py).

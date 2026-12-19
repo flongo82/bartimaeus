@@ -31,7 +31,7 @@ body {
   font: 1.05rem/1.5 system-ui, sans-serif;
 }
 header h1 { font-size: 1.2rem; font-weight: 600; margin: 1.2rem 1rem 0.4rem; }
-main { flex: 1; padding: 0.5rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+main { padding: 0.5rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
 .said {
   max-width: 85%;
   padding: 0.6rem 0.9rem;

@@ -13,7 +13,9 @@ interrupted setup starts again from the first step not finished:
  7. the "Bartimaeus" Assist pipeline, made the preferred one;
  8. the role of each person of the house;
  9. what to fix: "Prefer handling commands locally" in the pipelines with
-    Bartimaeus.
+    Bartimaeus;
+10. the guided warm-up: a few sentences said to Assist, to learn how speech
+    recognition hears the house's names and the user's yes and no.
 
 Everything that changes something asks first, with a yes or a no; what
 Bartimaeus can find out by itself it does not ask.
@@ -36,14 +38,16 @@ from bartimaeus import installation
 from bartimaeus.config import websocket_url
 from bartimaeus.ha.auth import RefreshToken, authorize_url, exchange_code
 from bartimaeus.ha.client import HAAuthError, HAClient, HAError, TokenSource
+from bartimaeus.ha.loader import load_catalog
 from bartimaeus.installation import Installation
 from bartimaeus.policy import PolicyConfig
-from bartimaeus.server import DEFAULT_PORT, STATUS_PATH
+from bartimaeus.server import DEFAULT_PORT, STATUS_PATH, WARM_UP_PATH
 from bartimaeus.setup import computer, discovery, house
 from bartimaeus.setup.computer import Places, Services, Shell
 from bartimaeus.setup.discovery import Found
 from bartimaeus.setup.page import Conversation, Question
 from bartimaeus.setup.texts import setup_texts
+from bartimaeus.warm_up import Line, choose_names
 
 REPOSITORY = "https://github.com/flongo82/bartimaeus"
 INTEGRATION = "bartimaeus"
@@ -81,6 +85,25 @@ async def check_claude_key(key: str, model: str) -> tuple[str, str] | None:
     return None
 
 
+async def warm_up_request(
+    method: str, url: str, secret: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Start (POST), follow (GET) or stop (DELETE) the warm-up on `bartimaeus serve`."""
+    async with (
+        aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
+        session.request(
+            method,
+            f"{url.rstrip('/')}{WARM_UP_PATH}",
+            json=body,
+            headers={"Authorization": f"Bearer {secret}"},
+        ) as response,
+    ):
+        data = await response.json(content_type=None)
+        if response.status != 200 or not isinstance(data, dict):
+            raise HAError(f"Bartimaeus answered {response.status} to the warm-up")
+        return data
+
+
 async def bartimaeus_answers(url: str, secret: str) -> bool:
     """Whether `bartimaeus serve` answers at this address, with this secret."""
     try:
@@ -115,6 +138,7 @@ class Tools:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     check_key: KeyCheck = check_claude_key
     serve_answers: Callable[[str, str], Awaitable[bool]] = bartimaeus_answers
+    warm_up: Callable[..., Awaitable[dict[str, Any]]] = warm_up_request
 
 
 class Installer:
@@ -160,6 +184,7 @@ class Installer:
             await self._pipeline()
             await self._roles()
             await self._fixes()
+            await self._warm_up()
         except Stop:
             self.talk.say(self.t("stopped"))
             return False
@@ -201,12 +226,12 @@ class Installer:
     async def _choose_house(self, found: list[Found]) -> str | None:
         if len(found) == 1:
             item = found[0]
-            name = item.name or urlsplit(item.url).netloc
-            return (
-                item.url
-                if await self._yes(self.t("ha_found_one", name=name, url=item.url))
-                else None
+            question = (
+                self.t("ha_found_one", name=item.name, url=item.url)
+                if item.name
+                else self.t("ha_found_address", url=item.url)
             )
+            return item.url if await self._yes(question) else None
         if len(found) > 1:
             options = tuple(
                 (item.url, f"{item.name} ({item.url})" if item.name else item.url) for item in found
@@ -643,3 +668,74 @@ class Installer:
             if await self._yes(self.t("fix_local_commands", name=pipeline.get("name", "?"))):
                 await house.turn_off_local_commands(self.client, pipeline)
                 self.talk.say(self.t("fix_done"))
+
+    # --- 10. The warm-up ------------------------------------------------------------------
+
+    async def _warm_up(self) -> None:
+        assert self.client is not None
+        if self.saved.warm_up_done or self.engines is None or self.engines.stt is None:
+            return
+        if not await self._yes(self.t("warm_up_ask")):
+            self._save(warm_up_done=True)
+            return
+        catalog = await load_catalog(self.client, "assist")
+        lines = [Line(name, "name") for name in choose_names(catalog)]
+        spoken = setup_texts(self.language)
+        if spoken.code == self.language.replace("_", "-").split("-")[0].lower():
+            # The yes and no to say, in the house's language, whatever the page's.
+            lines += [
+                Line(spoken("warm_up_yes"), "yes"),
+                Line(spoken("warm_up_no"), "no"),
+                Line(spoken("warm_up_cancel"), "no"),
+            ]
+        if not lines:
+            return
+        try:
+            learned = await self._warm_up_with(lines)
+        except (HAError, aiohttp.ClientError, TimeoutError, KeyError, TypeError) as err:
+            # Everything else is ready: the warm-up is not worth failing the setup for.
+            self.talk.say(self.t("warm_up_failed", problem=str(err) or type(err).__name__))
+            return
+        if learned is None:
+            self.talk.say(self.t("warm_up_nothing"))
+            return
+        if learned == 0:
+            self.talk.say(self.t("warm_up_all_right"))
+        elif learned == 1:
+            self.talk.say(self.t("warm_up_over_one"))
+        else:
+            self.talk.say(self.t("warm_up_over", count=learned))
+        self._save(warm_up_done=True)
+
+    async def _warm_up_with(self, lines: list[Line]) -> int | None:
+        """The warm-up on `serve`: how many corrections it learned, None if it heard nothing."""
+        address = f"http://{self.saved.serve_host}:{self.saved.serve_port}"
+        secret = self.saved.secret or ""
+        body = {"lines": [{"say": line.say, "kind": line.kind} for line in lines]}
+        progress = await self.tools.warm_up("POST", address, secret, body)
+        said = ", ".join(self.t("warm_up_line", say=line.say) for line in lines)
+        self.talk.say(self.t("warm_up_start", lines=said))
+        stop = asyncio.create_task(
+            self.talk.ask(Question("ok", self.t("warm_up_button"), button=self.t("warm_up_button")))
+        )
+        shown = 0
+        learned = 0
+        try:
+            while True:
+                for heard in progress["heard"][shown:]:
+                    self.talk.say(self.t("warm_up_heard", say=heard["say"], heard=heard["heard"]))
+                    for said, meant in heard["learned"]:
+                        self.talk.say(self.t("warm_up_learned", heard=said, meant=meant))
+                        learned += 1
+                shown = len(progress["heard"])
+                if not progress["active"] or stop.done():
+                    break
+                await self.tools.sleep(1.0)
+                progress = await self.tools.warm_up("GET", address, secret)
+        finally:
+            if not stop.done():
+                stop.cancel()
+            await asyncio.gather(stop, return_exceptions=True)
+        if progress["active"]:
+            await self.tools.warm_up("DELETE", address, secret)
+        return learned if shown else None
