@@ -418,3 +418,19 @@ async def test_a_learned_name_still_needs_home_assistant(
 
     assert result.plan is None
     assert CORRECTED in client.sent
+
+
+async def test_a_no_forgets_even_a_learned_name(
+    catalog: Catalog, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    for _ in range(2):
+        memory.confirm("name", "tappadelle", "tapparella")
+    brain, _ = remembering_brain(catalog, clock, memory)
+
+    session = Session(role="adult")
+    asked = await brain.handle(session, HEARD)
+    assert asked.fast_lane is not None and asked.fast_lane.learned
+    await brain.handle(session, "no")
+
+    assert len(memory) == 0

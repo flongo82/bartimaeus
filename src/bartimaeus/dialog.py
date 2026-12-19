@@ -77,8 +77,9 @@ class PendingConfirmation:
     # True once the question was asked again after an answer not understood:
     # a second one goes to the agent.
     asked_again: bool = False
-    # Names the fast lane guessed for the plan, (heard, meant): a yes teaches
-    # them to the house memory, a no makes it forget them.
+    # Names misheard in the request, (heard, meant): guessed by the fast lane,
+    # already learned, or read so by the agent. A yes teaches them to the house
+    # memory; a no makes it forget them, even those it had learned.
     corrections: tuple[tuple[str, str], ...] = ()
     # The last answer not understood ("c"): if a clear yes or no follows, the
     # house memory learns what it was.
@@ -343,7 +344,7 @@ class Brain:
                 0.0,
                 note=note,
                 corrections=(
-                    fast.corrections
+                    (*fast.corrections, *fast.learned)
                     if fast is not None and fast.plan is plan
                     else _checked_heard_as(plan, text, catalog)
                 ),
