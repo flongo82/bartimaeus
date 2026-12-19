@@ -51,6 +51,8 @@ class FakeHomeAssistant:
         self.recognitions: dict[str, Any] = {}
         # Called at every call_service before answering, e.g. to send events.
         self.on_service: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+        # True: connections are refused, as while Home Assistant restarts.
+        self.refuse = False
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
@@ -80,6 +82,8 @@ class FakeHomeAssistant:
             await ws.close()
 
     async def _handle(self, request: web.Request) -> web.WebSocketResponse:
+        if self.refuse:
+            raise web.HTTPServiceUnavailable()
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self._sockets.append(ws)

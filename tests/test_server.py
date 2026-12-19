@@ -293,6 +293,24 @@ async def test_the_agents_question_is_answered_from_a_new_conversation(catalog: 
     assert third is not first
 
 
+async def test_while_home_assistant_is_away_nothing_is_tried(catalog: Catalog) -> None:
+    reachable = True
+    harness = Harness(catalog, AgentReply(plan=CLOSE_KITCHEN))
+    harness.service._house_reachable = lambda: reachable
+
+    await harness.say("chiudi la tapparella", user_id=ADULT)
+    reachable = False
+    away = await harness.say("sì", user_id=ADULT)
+
+    assert away["speech"] == IT.unavailable
+    assert (away["outcome"], away["continue_conversation"]) == ("error", False)
+    assert harness.executor.executed == []
+    # The confirmation kept waiting.
+    reachable = True
+    answer = await harness.say("sì", user_id=ADULT)
+    assert answer["outcome"] == "executed"
+
+
 async def test_idle_conversations_are_forgotten(catalog: Catalog) -> None:
     harness = Harness(catalog, AgentReply(text="Ciao."), AgentReply(text="Ciao."))
     await harness.say("ciao", user_id=ADULT)

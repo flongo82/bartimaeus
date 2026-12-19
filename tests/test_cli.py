@@ -21,6 +21,7 @@ import pytest
 from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
 from bartimaeus.fast_lane import WARM_UP_SENTENCE, FastLane
+from bartimaeus.ha.client import HAAuthError
 from bartimaeus.languages import UnsupportedLanguage, get_language
 from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
@@ -658,6 +659,87 @@ async def test_serve_warms_up_the_recognizer_at_start(fake_ha: FakeHomeAssistant
     assert await cli._serve(settings, args, client=FakeClaude(), until=until) == 0
 
     assert warm_up[0]["language"] == "it"
+
+
+async def wait_until(condition: Any, seconds: float = 3.0) -> None:
+    for _ in range(int(seconds / 0.01)):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("never happened")
+
+
+async def test_serve_waits_for_home_assistant_at_start(
+    fake_ha: FakeHomeAssistant,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli, "RECONNECT_DELAYS", (0.05,))
+    settings = replace(settings_for(fake_ha), secret=SECRET)
+    fake_ha.refuse = True
+    asyncio.get_running_loop().call_later(0.12, setattr, fake_ha, "refuse", False)
+
+    async def until(address: str) -> None:
+        pass
+
+    args = serve_args(sample_house=False, no_fast_lane=True)
+    assert await cli._serve(settings, args, client=FakeClaude(), until=until) == 0
+
+    assert "Home Assistant does not answer at" in capsys.readouterr().err
+
+
+async def test_serve_connects_again_when_home_assistant_restarts(
+    fake_ha: FakeHomeAssistant,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli, "RECONNECT_DELAYS", (0.02,))
+    claude = FakeClaude(response(text("Ciao.")))
+    settings = replace(settings_for(fake_ha), secret=SECRET)
+    replies: list[dict[str, Any]] = []
+
+    async def until(address: str) -> None:
+        fake_ha.refuse = True
+        await fake_ha.disconnect_all()
+        # "Grazie" needs no agent: asked until Bartimaeus notices it is cut off.
+        for _ in range(300):
+            _, away = await post(address, {"text": "grazie", "language": "it"})
+            if away["outcome"] == "error":
+                break
+            await asyncio.sleep(0.01)
+        replies.append(away)
+        loads = len(fake_ha.commands("get_states"))
+        fake_ha.refuse = False
+        await wait_until(lambda: len(fake_ha.commands("get_states")) > loads)
+        replies.append((await post(address, {"text": "ciao", "language": "it"}))[1])
+
+    args = serve_args(sample_house=False, no_fast_lane=True)
+    assert await cli._serve(settings, args, client=claude, until=until) == 0
+
+    away, back = replies
+    assert away["speech"] == get_language("it").unavailable
+    assert back["speech"] == "Ciao."
+    err = capsys.readouterr().err
+    assert "Connection with Home Assistant lost" in err
+    assert "Connected to Home Assistant again" in err
+
+
+async def test_serve_stops_when_home_assistant_rejects_the_token(
+    fake_ha: FakeHomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "RECONNECT_DELAYS", (0.02,))
+    settings = replace(settings_for(fake_ha), secret=SECRET)
+
+    async def revoke() -> None:
+        await wait_until(lambda: fake_ha.commands("get_states"))
+        monkeypatch.setattr("tests.fake_ha.TOKEN", "another-token")
+        await fake_ha.disconnect_all()
+
+    revoking = asyncio.create_task(revoke())
+    args = serve_args(sample_house=False, no_fast_lane=True)
+    with pytest.raises(HAAuthError):
+        await asyncio.wait_for(cli._serve(settings, args, client=FakeClaude()), 5)
+    await revoking
 
 
 async def test_serve_needs_the_secret() -> None:

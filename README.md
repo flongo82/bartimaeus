@@ -126,11 +126,14 @@ To set it up:
 3. Settings → Devices & services → Add integration → Bartimaeus: the address (`http://127.0.0.1:8765` if HA runs on the same computer) and the secret.
 4. Settings → Voice assistants: choose Bartimaeus as the conversation agent of a pipeline, and leave **Prefer handling commands locally** off. With it on, Home Assistant runs the simple commands itself, without Bartimaeus's policy and confirmations: Bartimaeus already has its own fast lane, which goes through them. `bartimaeus verify` reports the pipelines where it is on.
 
+`serve` waits for Home Assistant if it is not up yet, and connects again when Home Assistant restarts or the network to it drops: it can run as a service, also on another computer than Home Assistant. Meanwhile it says it cannot answer, without asking the agent, and a confirmation on hold keeps waiting until it expires. Only a token Home Assistant no longer accepts stops it.
+
 What keeps it safe:
 
 - `serve` listens on 127.0.0.1 unless `--host` says otherwise, and then it warns that the secret travels unencrypted. Every request needs the secret, compared in constant time; without it there is only a 401.
 - Home Assistant says who is speaking, the policy decides what they may do. The role comes from the `[users]` table of the policy, by HA user ID; whoever is not there gets `default_role` (guest), and so do voice satellites, which speak for no user. The first time an unknown user speaks, the log shows their ID.
 - A conversation belongs to the user, device and language that started it: the same conversation ID from anyone else starts another conversation, so nobody can answer someone else's confirmation. It is forgotten after 10 minutes of silence.
+- Some clients lose the conversation ID between a question and its answer (Home Assistant's Android app did, with replies it could not read). A sentence that starts a new conversation goes to the question still waiting from the same user, device and language: a confirmation until it expires, a question of the agent for 30 seconds. A speaker Home Assistant names neither by user nor by device never joins another conversation.
 - There is no second factor yet, so red actions are denied. A confirmation expires after 30 seconds (`--confirm-timeout`).
 - The text of a sentence does not go into the service's log, which may be read by more people: it is in the audit log, with the codes masked.
 - If Bartimaeus does not answer, the integration says so; if it refuses the secret, Home Assistant asks for the new one.

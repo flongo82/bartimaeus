@@ -92,6 +92,16 @@ class HAClient:
             await self._session.close()
         self._ws = self._reader = self._session = None
 
+    async def reconnect(self) -> None:
+        """Connect again, after the connection closed or to replace it.
+
+        The subscriptions belonged to the old connection: whoever needs them
+        subscribes again.
+        """
+        await self.close()
+        self._subscriptions.clear()
+        await self.connect()
+
     async def wait_closed(self) -> None:
         """Wait for the connection to close (for example when HA restarts)."""
         if self._reader is not None:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import sys
@@ -47,7 +48,7 @@ from bartimaeus.evals import (
 from bartimaeus.execution import DryRunExecutor, Executor, HAExecutor, SimulatedExecutor
 from bartimaeus.fast_lane import FastLane
 from bartimaeus.ha.catalog import Catalog, Entity, diff_catalogs
-from bartimaeus.ha.client import HAClient, HAError
+from bartimaeus.ha.client import HAAuthError, HAClient, HAConnectionError, HAError
 from bartimaeus.ha.loader import (
     CatalogManager,
     catalog_from_snapshot,
@@ -334,8 +335,9 @@ async def _chat(
     audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
-        async with _catalog_source(settings, args) as (get_catalog, origin, ha, house_language):
-            language = resolve_language(settings.language, house_language)
+        async with _catalog_source(settings, args) as source:
+            get_catalog, origin, ha = source.catalog, source.origin, source.ha
+            language = resolve_language(settings.language, source.language)
             agent = Agent(client, language, model=settings.model, effort=settings.effort)
             # With the sample house, confirmed actions change its state; with
             # Home Assistant they only really run with --execute.
@@ -431,7 +433,12 @@ async def _serve(
     client: Any = None,
     until: Callable[[str], Awaitable[Any]] | None = None,
 ) -> int:
-    """Serve Home Assistant until Ctrl+C, or until the connection with it closes.
+    """Serve Home Assistant until Ctrl+C.
+
+    Home Assistant may be down at start, restart, or be on another computer
+    whose network drops: Bartimaeus waits for it and connects again, and
+    meanwhile says it cannot answer. Only a token Home Assistant no longer
+    accepts stops it.
 
     `until` is for the tests: it gets the service's address and, when it
     returns, the service stops.
@@ -449,8 +456,9 @@ async def _serve(
     audit = AuditLog(settings.audit_path) if settings.audit_path else None
 
     try:
-        async with _catalog_source(settings, args) as (get_catalog, origin, ha, house_language):
-            language = resolve_language(settings.language, house_language)
+        async with _catalog_source(settings, args, stay_connected=True) as source:
+            get_catalog, origin, ha = source.catalog, source.origin, source.ha
+            language = resolve_language(settings.language, source.language)
             executor: Executor
             if args.execute:
                 executor = HAExecutor(ha, get_catalog)
@@ -475,7 +483,13 @@ async def _serve(
                     fast_lane=FastLane(ha, lang) if fast_lane and ha is not None else None,
                 )
 
-            service = Service(brain_for, policy, language, dry_run=executor.dry_run)
+            service = Service(
+                brain_for,
+                policy,
+                language,
+                dry_run=executor.dry_run,
+                house_reachable=(lambda: ha.connected) if ha is not None else None,
+            )
             # The house's language; another one asked by Assist loads at its first sentence.
             lane = FastLane(ha, language) if fast_lane and ha is not None else None
             try:
@@ -510,10 +524,9 @@ async def _serve(
                         )
                     if until is not None:
                         await until(address)
-                    elif ha is not None:
-                        await ha.wait_closed()
-                        print("Connection with Home Assistant closed.", file=sys.stderr)
-                        return 1
+                    elif source.connection is not None:
+                        # It ends only with an error: a token no longer accepted.
+                        await source.connection
                     else:
                         await asyncio.Event().wait()
                 finally:
@@ -717,26 +730,110 @@ async def _warming_up(lane: FastLane | None) -> AsyncIterator[None]:
                 await task
 
 
+@dataclass(frozen=True)
+class _Source:
+    """Where the house comes from: the sample house, or Home Assistant."""
+
+    # The catalog to use, kept up to date with Home Assistant.
+    catalog: Callable[[], Catalog]
+    # What it is: "Sample house", or HA's version and address.
+    origin: str
+    # None with the sample house.
+    ha: HAClient | None
+    # The language the house speaks.
+    language: str | None
+    # With `stay_connected`: the task that connects again when the connection
+    # closes; it ends only with an error.
+    connection: asyncio.Task[None] | None = None
+
+
+# Seconds between attempts to reach Home Assistant; the last one repeats.
+RECONNECT_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
+
+
+def _reconnect_delay(attempt: int) -> float:
+    return RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)]
+
+
 @asynccontextmanager
 async def _catalog_source(
-    settings: Settings, args: argparse.Namespace
-) -> AsyncIterator[tuple[Callable[[], Catalog], str, HAClient | None, str | None]]:
-    """The catalog to use (the sample house, or HA's kept up to date), its
-    description, the HA client (None with the sample house) and the house's language."""
+    settings: Settings, args: argparse.Namespace, *, stay_connected: bool = False
+) -> AsyncIterator[_Source]:
+    """The house to use. With `stay_connected`, Home Assistant is waited for
+    at start and connected to again whenever the connection closes."""
     if args.sample_house:
         snapshot = sample_house()
         catalog = catalog_from_snapshot(snapshot, settings.exposure)
-        yield (lambda: catalog), "Sample house", None, snapshot.get("language")
+        yield _Source(lambda: catalog, "Sample house", None, snapshot.get("language"))
         return
     url, token = settings.ha_websocket_url, settings.require_ha()[1]
-    async with HAClient(url, token) as client:
+    where = urlsplit(settings.require_ha()[0]).netloc
+    client = HAClient(url, token)
+    try:
+        await _connect(client, where, wait=stay_connected)
         manager = CatalogManager(client, settings.exposure)
         await manager.start()
+        connection = (
+            asyncio.create_task(_stay_connected(client, manager, where)) if stay_connected else None
+        )
         try:
-            language = await ha_language(client)
-            yield (lambda: manager.catalog), _ha_origin(client, settings), client, language
+            yield _Source(
+                lambda: manager.catalog,
+                _ha_origin(client, settings),
+                client,
+                await ha_language(client),
+                connection,
+            )
         finally:
+            if connection is not None:
+                connection.cancel()
+                await asyncio.gather(connection, return_exceptions=True)
             await manager.stop()
+    finally:
+        await client.close()
+
+
+async def _connect(client: HAClient, where: str, *, wait: bool) -> None:
+    """Connect to Home Assistant; with `wait`, until it answers.
+
+    A rejected token is never waited for: it will not change by itself.
+    """
+    for attempt in itertools.count():
+        try:
+            await client.connect()
+            return
+        except HAConnectionError as err:
+            if not wait:
+                raise
+            delay = _reconnect_delay(attempt)
+            print(
+                f"Home Assistant does not answer at {where} ({err}): trying again in {delay:g} s.",
+                file=sys.stderr,
+            )
+            await asyncio.sleep(delay)
+
+
+async def _stay_connected(client: HAClient, manager: CatalogManager, where: str) -> None:
+    """Connect again every time the connection with Home Assistant closes.
+
+    The catalog is loaded again too: the house may have changed meanwhile.
+    """
+    while True:
+        await client.wait_closed()
+        await manager.stop()
+        print(f"Connection with Home Assistant lost ({where}): trying again.", file=sys.stderr)
+        for attempt in itertools.count():
+            await asyncio.sleep(_reconnect_delay(attempt))
+            try:
+                await client.reconnect()
+                await manager.start()
+            except HAAuthError:
+                raise
+            except HAError as err:
+                logging.getLogger(__name__).debug("Home Assistant still unreachable: %s", err)
+                continue
+            break
+        print(f"Connected to Home Assistant again ({where}).", file=sys.stderr)
 
 
 async def _load_once(

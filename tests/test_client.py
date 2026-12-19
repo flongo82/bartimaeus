@@ -93,3 +93,17 @@ async def test_disconnect_fails_pending_commands(fake_ha: FakeHomeAssistant) -> 
             await pending
         await asyncio.wait_for(ha.wait_closed(), 2)
         assert not ha.connected
+
+
+async def test_reconnect_after_the_connection_closed(fake_ha: FakeHomeAssistant) -> None:
+    async with HAClient(fake_ha.url, TOKEN, command_timeout=2) as ha:
+        await ha.subscribe_events("state_changed", lambda event: None)
+        await fake_ha.disconnect_all()
+        await asyncio.wait_for(ha.wait_closed(), 2)
+
+        await ha.reconnect()
+
+        assert ha.connected
+        assert isinstance(await ha.command("get_states"), list)
+        # The old connection's subscriptions are gone: whoever needs them subscribes again.
+        assert ha._subscriptions == {}

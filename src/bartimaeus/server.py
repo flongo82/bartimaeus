@@ -140,6 +140,7 @@ class Service:
         clock: Callable[[], float] = time.monotonic,
         conversation_ttl: float = CONVERSATION_TTL,
         max_conversations: int = MAX_CONVERSATIONS,
+        house_reachable: Callable[[], bool] | None = None,
     ) -> None:
         # Builds the Brain for a language; each is built once, the first time it is needed.
         self._brain_for = brain_for
@@ -152,6 +153,9 @@ class Service:
         self._ttl = conversation_ttl
         self._max = max_conversations
         self._conversations: dict[_Key, _Conversation] = {}
+        # False while the connection with Home Assistant is down: nothing could be
+        # done, and asking the agent would only cost time and money.
+        self._house_reachable = house_reachable
         self._reported: set[str] = set()
         # Speakers (HA user, device) already told that nothing really runs.
         self._told_dry_run: set[tuple[str | None, str | None]] = set()
@@ -168,6 +172,19 @@ class Service:
     async def reply(self, utterance: Utterance) -> dict[str, Any]:
         language = self._language(utterance.language)
         conversation_id = utterance.conversation_id or uuid.uuid4().hex
+        if self._house_reachable is not None and not self._house_reachable():
+            _LOGGER.warning(
+                "Home Assistant is not connected: conversation %s waits", conversation_id
+            )
+            # Whatever waited for an answer keeps waiting, until it expires.
+            return {
+                "speech": language.unavailable,
+                "continue_conversation": False,
+                "outcome": "error",
+                "expects": "nothing",
+                "conversation_id": conversation_id,
+                "language": language.code,
+            }
         conversation = self._conversation(utterance, conversation_id, language)
         async with conversation.lock:
             # A phone moves from room to room; a satellite's room can be changed in HA.
