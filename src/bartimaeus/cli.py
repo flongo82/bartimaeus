@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import sys
@@ -360,6 +361,8 @@ async def _chat(
                     "--terminal-second-factor is only for the sandbox HA: this Home Assistant "
                     "is not on this computer with the Demo integration"
                 )
+            # With the sample house there is no Home Assistant to recognize sentences.
+            lane = None if ha is None or args.no_fast_lane else FastLane(ha, language)
             brain = Brain(
                 agent,
                 get_catalog,
@@ -370,8 +373,7 @@ async def _chat(
                 confirm_timeout=args.confirm_timeout,
                 audit=audit,
                 speech_hints=settings.speech_hints,
-                # With the sample house there is no Home Assistant to recognize sentences.
-                fast_lane=None if ha is None or args.no_fast_lane else FastLane(ha, language),
+                fast_lane=lane,
             )
             role = policy.role(args.role).name
             mode = (
@@ -390,31 +392,32 @@ async def _chat(
                 "asking to undo puts back the last command.\n"
             )
             session = Session(role=role, area=args.area)
-            while True:
-                try:
-                    text = (await read("you> ")).strip()
-                except EOFError:
+            async with _warming_up(lane):
+                while True:
+                    try:
+                        text = (await read("you> ")).strip()
+                    except EOFError:
+                        print()
+                        break
+                    if not text:
+                        continue
+                    if text in ("/quit", "/exit"):
+                        break
+                    if text == "/new":
+                        session = Session(role=role, area=args.area)
+                        print("(new conversation)\n")
+                        continue
+                    try:
+                        turn = await brain.handle(session, text)
+                    except (AgentError, HAError) as err:
+                        print(f"Error: {err}\n", file=sys.stderr)
+                        continue
+                    print(f"bartimaeus> {turn.speech}")
+                    if args.details:
+                        print(_turn_details(turn, settings.model))
+                    elif turn.executed and executor.dry_run:
+                        print("  (dry run: no action really ran)")
                     print()
-                    break
-                if not text:
-                    continue
-                if text in ("/quit", "/exit"):
-                    break
-                if text == "/new":
-                    session = Session(role=role, area=args.area)
-                    print("(new conversation)\n")
-                    continue
-                try:
-                    turn = await brain.handle(session, text)
-                except (AgentError, HAError) as err:
-                    print(f"Error: {err}\n", file=sys.stderr)
-                    continue
-                print(f"bartimaeus> {turn.speech}")
-                if args.details:
-                    print(_turn_details(turn, settings.model))
-                elif turn.executed and executor.dry_run:
-                    print("  (dry run: no action really ran)")
-                print()
     finally:
         if own_client:
             await client.close()
@@ -473,45 +476,48 @@ async def _serve(
                 )
 
             service = Service(brain_for, policy, language, dry_run=executor.dry_run)
+            # The house's language; another one asked by Assist loads at its first sentence.
+            lane = FastLane(ha, language) if fast_lane and ha is not None else None
             try:
                 runner = await start_server(service, secret, args.host, args.port)
             except OSError as err:
                 raise ConfigError(
                     f"Cannot listen on {args.host}:{args.port}: {err.strerror or err}"
                 ) from None
-            try:
-                host, port = runner.addresses[0][:2]
-                address = f"http://{f'[{host}]' if ':' in host else host}:{port}"
-                mode = (
-                    "Bartimaeus: confirmed actions really run."
-                    if args.execute
-                    else "Bartimaeus, dry run: no action really runs."
-                )
-                users = len(policy.users)
-                print(
-                    f"{mode} Red actions are denied: there is no second factor yet.\n"
-                    f"{origin}, model {settings.model} (effort {settings.effort}), "
-                    f"language {language.name} unless Assist asks for another.\n"
-                    f"Roles: {users} Home Assistant user{'s' if users != 1 else ''} in the "
-                    f"policy, everyone else {policy.default_role}.\n"
-                    + (f"Audit log: {settings.audit_path}\n" if audit else "")
-                    + f"Listening on {address} for Home Assistant (Ctrl+C to quit)."
-                )
-                if args.host not in _LOCAL_HOSTS:
-                    print(
-                        "WARNING: listening beyond this computer, and the secret travels "
-                        "unencrypted: only on a network you trust."
+            async with _warming_up(lane):
+                try:
+                    host, port = runner.addresses[0][:2]
+                    address = f"http://{f'[{host}]' if ':' in host else host}:{port}"
+                    mode = (
+                        "Bartimaeus: confirmed actions really run."
+                        if args.execute
+                        else "Bartimaeus, dry run: no action really runs."
                     )
-                if until is not None:
-                    await until(address)
-                elif ha is not None:
-                    await ha.wait_closed()
-                    print("Connection with Home Assistant closed.", file=sys.stderr)
-                    return 1
-                else:
-                    await asyncio.Event().wait()
-            finally:
-                await runner.cleanup()
+                    users = len(policy.users)
+                    print(
+                        f"{mode} Red actions are denied: there is no second factor yet.\n"
+                        f"{origin}, model {settings.model} (effort {settings.effort}), "
+                        f"language {language.name} unless Assist asks for another.\n"
+                        f"Roles: {users} Home Assistant user{'s' if users != 1 else ''} in the "
+                        f"policy, everyone else {policy.default_role}.\n"
+                        + (f"Audit log: {settings.audit_path}\n" if audit else "")
+                        + f"Listening on {address} for Home Assistant (Ctrl+C to quit)."
+                    )
+                    if args.host not in _LOCAL_HOSTS:
+                        print(
+                            "WARNING: listening beyond this computer, and the secret travels "
+                            "unencrypted: only on a network you trust."
+                        )
+                    if until is not None:
+                        await until(address)
+                    elif ha is not None:
+                        await ha.wait_closed()
+                        print("Connection with Home Assistant closed.", file=sys.stderr)
+                        return 1
+                    else:
+                        await asyncio.Event().wait()
+                finally:
+                    await runner.cleanup()
     finally:
         if own_client:
             await client.close()
@@ -695,6 +701,20 @@ def _positive_int(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return value
+
+
+@asynccontextmanager
+async def _warming_up(lane: FastLane | None) -> AsyncIterator[None]:
+    """Warms up Home Assistant's recognizer in the background, so that the first
+    command does not wait for it to load the language (see `FastLane.warm_up`)."""
+    task = asyncio.create_task(lane.warm_up()) if lane is not None else None
+    try:
+        yield
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 @asynccontextmanager

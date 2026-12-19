@@ -12,6 +12,7 @@ import pytest
 
 from bartimaeus.fast_lane import (
     RECOGNIZE_COMMAND,
+    WARM_UP_SENTENCE,
     FastLane,
     agent_only,
     house_words,
@@ -264,12 +265,15 @@ class StubClient:
         self.result = result
         self.error = error
         self.hang = False
+        # Seconds it takes to answer, like a server loading a language.
+        self.delay = 0.0
         self.sent: list[tuple[str, dict[str, Any]]] = []
 
     async def command(self, command_type: str, **payload: Any) -> Any:
         self.sent.append((command_type, payload))
         if self.hang:
             await asyncio.sleep(10)
+        await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
         return self.result
@@ -325,6 +329,36 @@ async def test_propose_gives_up_when_home_assistant_is_slow(catalog: Catalog) ->
 
     assert result.plan is None
     assert result.reason == "recognizer not available (TimeoutError)"
+
+
+async def test_warm_up_has_home_assistant_load_the_language() -> None:
+    times = iter([5.0, 8.5])
+    client = StubClient({"results": [None]})
+    lane = FastLane(client, IT, clock=lambda: next(times))
+
+    assert await lane.warm_up() == pytest.approx(3.5)
+    assert client.sent == [(RECOGNIZE_COMMAND, {"sentences": [WARM_UP_SENTENCE], "language": "it"})]
+
+
+async def test_warm_up_waits_longer_than_a_command(catalog: Catalog) -> None:
+    # Loading the language is the slow time: a command would give up first.
+    client = StubClient({"results": [KITCHEN_LIGHT_OFF]})
+    client.delay = 0.05
+    lane = FastLane(client, IT, timeout=0.01, warm_up_timeout=5.0)
+
+    assert await lane.warm_up() is not None
+    result = await lane.propose("spegni la luce della cucina", catalog)
+    assert result.reason == "recognizer not available (TimeoutError)"
+
+
+async def test_warm_up_never_fails() -> None:
+    # Without it the first command is only slower: it must not stop Bartimaeus.
+    broken = StubClient(error=HAError("Connection with Home Assistant lost"))
+    assert await FastLane(broken, IT).warm_up() is None
+
+    silent = StubClient({"results": [None]})
+    silent.hang = True
+    assert await FastLane(silent, IT, warm_up_timeout=0.01).warm_up() is None
 
 
 async def test_propose_survives_an_unexpected_format(catalog: Catalog) -> None:

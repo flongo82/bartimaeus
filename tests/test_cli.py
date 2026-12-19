@@ -6,6 +6,7 @@ goes through `main` runs from an empty directory.
 """
 
 import argparse
+import asyncio
 import json
 import socket
 from collections.abc import Iterable
@@ -19,13 +20,30 @@ import pytest
 
 from bartimaeus import cli
 from bartimaeus.config import ConfigError, Settings
-from bartimaeus.languages import UnsupportedLanguage
+from bartimaeus.fast_lane import WARM_UP_SENTENCE, FastLane
+from bartimaeus.languages import UnsupportedLanguage, get_language
 from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
 from tests.fake_ha import TOKEN, FakeHomeAssistant
 from tests.test_dialog_fast_lane import CLOSE_KITCHEN_SHUTTER
+from tests.test_fast_lane import StubClient
 
 RECOGNIZE = "conversation/agent/homeassistant/debug"
+
+
+def recognized_sentences(fake_ha: FakeHomeAssistant) -> list[dict[str, Any]]:
+    """What the recognizer was asked, without the warm-up at start."""
+    return [m for m in fake_ha.commands(RECOGNIZE) if m["sentences"] != [WARM_UP_SENTENCE]]
+
+
+async def warmed_up(fake_ha: FakeHomeAssistant) -> dict[str, Any]:
+    """The warm-up the recognizer got, waiting for it: it runs in the background."""
+    for _ in range(500):
+        for message in fake_ha.commands(RECOGNIZE):
+            if message["sentences"] == [WARM_UP_SENTENCE]:
+                return message
+        await asyncio.sleep(0.01)
+    raise AssertionError("the recognizer was not warmed up")
 
 
 def settings_for(fake: FakeHomeAssistant) -> Settings:
@@ -320,7 +338,7 @@ async def test_chat_speaks_the_language_of_home_assistant(
     assert "bartimaeus> I'll close Tapparella cucina. Shall I go ahead?" in out
     assert "bartimaeus> All right, I won't do anything." in out
     # Home Assistant's recognizer is asked in the same language.
-    [recognize] = fake_ha.commands(RECOGNIZE)
+    [recognize] = recognized_sentences(fake_ha)
     assert recognize["language"] == "en"
 
 
@@ -439,7 +457,7 @@ async def test_chat_uses_the_fast_lane_of_home_assistant(
     assert "fast lane: used (HassTurnOff, " in out
     assert "bartimaeus> Fatto: ho chiuso Tapparella cucina." in out
     assert claude.requests == []
-    [recognize] = fake_ha.commands(RECOGNIZE)
+    [recognize] = recognized_sentences(fake_ha)
     assert recognize["language"] == "it"
     [call] = fake_ha.commands("call_service")
     assert (call["domain"], call["service"]) == ("cover", "close_cover")
@@ -447,6 +465,39 @@ async def test_chat_uses_the_fast_lane_of_home_assistant(
     assert await cli._log(settings, argparse.Namespace(last=2)) == 0
     shown = capsys.readouterr().out
     assert "fast lane: used (HassTurnOff)" in shown
+
+
+async def test_chat_warms_up_the_recognizer_at_start(fake_ha: FakeHomeAssistant) -> None:
+    # On a small server Home Assistant loads the language at the first sentence,
+    # and that one would go to the agent: the warm-up pays for it before.
+    fake_ha.data["language"] = "en-GB"
+
+    async def read(prompt: str) -> str:
+        assert (await warmed_up(fake_ha))["language"] == "en"
+        return "/quit"
+
+    await cli._chat(
+        settings_for(fake_ha),
+        chat_args(sample_house=False),
+        client=FakeClaude(),
+        read_line=read,
+    )
+
+    assert recognized_sentences(fake_ha) == []
+
+
+async def test_warm_up_stops_with_bartimaeus() -> None:
+    # A Home Assistant that does not answer must not keep Bartimaeus from quitting.
+    silent = StubClient()
+    silent.hang = True
+
+    async with asyncio.timeout(2):
+        async with cli._warming_up(FastLane(silent, get_language("it"))):
+            await asyncio.sleep(0.01)
+
+    assert [sentences for _, sentences in silent.sent] == [
+        {"sentences": [WARM_UP_SENTENCE], "language": "it"}
+    ]
 
 
 async def test_chat_without_the_fast_lane_asks_the_agent(
@@ -593,6 +644,20 @@ async def test_serve_with_home_assistant(
     out = capsys.readouterr().out
     assert f"Home Assistant {fake_ha.version}" in out
     assert "language Italian unless Assist asks for another" in out
+    assert fake_ha.commands(RECOGNIZE) == []
+
+
+async def test_serve_warms_up_the_recognizer_at_start(fake_ha: FakeHomeAssistant) -> None:
+    settings = replace(settings_for(fake_ha), secret=SECRET)
+    warm_up: list[dict[str, Any]] = []
+
+    async def until(address: str) -> None:
+        warm_up.append(await warmed_up(fake_ha))
+
+    args = serve_args(sample_house=False)
+    assert await cli._serve(settings, args, client=FakeClaude(), until=until) == 0
+
+    assert warm_up[0]["language"] == "it"
 
 
 async def test_serve_needs_the_secret() -> None:

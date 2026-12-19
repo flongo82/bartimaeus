@@ -38,6 +38,12 @@ listening, which will come with the integration (Phase 2).
 It is an API meant for debugging and it may change from one version to the
 next: that is why any unexpected answer sends the sentence to the agent
 instead of failing.
+
+Home Assistant loads a language's sentences the first time it is asked to
+recognize one. On a small server that takes longer than the lane waits: on
+an Atom with HA 2026.12 the first Italian sentence ran past the second and
+went to the agent, 7 seconds in all, while the next ones took 0.1 seconds.
+`warm_up` asks once, at start, so that the first command does not pay for it.
 """
 
 from __future__ import annotations
@@ -62,6 +68,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 RECOGNIZE_COMMAND = "conversation/agent/homeassistant/debug"
+# Any sentence will do to warm up: what loads the language is being asked to
+# recognize one, and recognizing runs nothing.
+WARM_UP_SENTENCE = "Bartimaeus"
 _WORD = re.compile(r"[^\W_]+")
 SOURCE = "fast_lane"
 
@@ -137,12 +146,38 @@ class FastLane:
         language: Language,
         *,
         timeout: float = 1.0,
+        warm_up_timeout: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
         self._language = language
         self._timeout = timeout
+        self._warm_up_timeout = warm_up_timeout
         self._clock = clock
+
+    async def warm_up(self) -> float | None:
+        """Has Home Assistant load the language's sentences before the first command.
+
+        It waits longer than `propose`, because this is the slow time. Returns
+        how long it took, or None if Home Assistant did not answer: then the
+        first command will simply be slower.
+        """
+        started = self._clock()
+        try:
+            await asyncio.wait_for(
+                self._client.command(
+                    RECOGNIZE_COMMAND,
+                    sentences=[WARM_UP_SENTENCE],
+                    language=self._language.code,
+                ),
+                self._warm_up_timeout,
+            )
+        except Exception as err:
+            _LOGGER.info("Home Assistant's recognizer did not warm up: %r", err)
+            return None
+        elapsed = self._clock() - started
+        _LOGGER.debug("Home Assistant's recognizer warmed up in %.1f s", elapsed)
+        return elapsed
 
     async def propose(self, text: str, catalog: Catalog) -> FastLaneResult:
         """The plan for the sentence, if it is a simple command with no doubts."""
