@@ -932,6 +932,7 @@ def _turn_details(turn: Turn, model: str) -> str:
                 f"  plan: {action.domain}.{action.service} → {', '.join(action.entity_ids)}{data}"
             )
         lines += [f"  assumption: {a}" for a in turn.plan.assumptions]
+        lines += [f"  heard as: «{h}» → «{m}»" for h, m in turn.plan.heard_as]
     if turn.decision is not None:
         lines.append(f"  policy: {turn.decision.outcome.value}, risk {turn.decision.risk.label}")
         lines += [f"    - {reason}" for reason in turn.decision.reasons]

@@ -128,6 +128,11 @@ def turn_entry(
                 for a in turn.plan.actions
             ],
             "assumptions": [_mask(item, secrets) for item in turn.plan.assumptions],
+            **(
+                {"heard_as": [list(pair) for pair in turn.plan.heard_as]}
+                if turn.plan.heard_as
+                else {}
+            ),
         }
     if turn.decision is not None:
         entry["policy"] = {

@@ -1180,3 +1180,51 @@ async def test_a_learned_yes_is_never_a_second_factor(
     turn = await brain.handle(session, "Gatto.")
 
     assert not turn.executed
+
+
+# --- Names the agent read as the house's ---------------------------------------------
+
+
+async def test_the_agents_reading_of_a_name_is_learned_on_yes(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    plan = replace(
+        CLOSE_KITCHEN,
+        heard_as=(
+            ("seranda", "tapparella"),  # heard, and a word of the house's names: learned
+            ("Cucina", "Cucina"),  # nothing to learn
+            ("garage", "tapparella"),  # not in the sentence: dropped
+            ("seranda", "zanzariera"),  # not a name of this house: dropped
+        ),
+    )
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=plan), memory=memory)
+
+    session = Session(role="adult")
+    await brain.handle(session, "chiudi la seranda della cucina")
+    assert (await brain.handle(session, "sì")).executed
+
+    assert [(e.heard, e.meant, e.confirmations) for e in memory.entries()] == [
+        ("seranda", "tapparella", 1)
+    ]
+
+
+async def test_nothing_is_learned_from_a_plan_with_a_second_factor(
+    catalog: Catalog, executor: DryRunExecutor, clock: Clock, tmp_path: Path
+) -> None:
+    memory = HouseMemory(tmp_path / "memory.json")
+    plan = replace(OPEN_GARAGE, heard_as=(("basculande", "basculante"),))
+    brain, _ = make_brain(
+        catalog,
+        executor,
+        clock,
+        AgentReply(plan=plan),
+        memory=memory,
+        second_factor=always_yes,
+    )
+
+    session = Session(role="adult")
+    await brain.handle(session, "apri la basculande del garage")
+    await brain.handle(session, "sì")
+
+    assert len(memory) == 0

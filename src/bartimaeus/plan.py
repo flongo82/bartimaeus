@@ -35,6 +35,9 @@ class Plan:
     assumptions: tuple[str, ...] = ()
     # Who proposed it: "agent", "fast_lane" or "undo".
     source: str = "agent"
+    # Words of the request the agent read as words of the house's names:
+    # (heard, meant). Checked before the house memory learns them.
+    heard_as: tuple[tuple[str, str], ...] = ()
 
     @property
     def entity_ids(self) -> tuple[str, ...]:
@@ -61,9 +64,12 @@ def plan_from_tool_input(data: Mapping[str, Any], *, source: str = "agent") -> P
             for item in data["actions"]
         )
         assumptions = tuple(str(a) for a in data.get("assumptions") or [] if str(a).strip())
+        heard_as = tuple(
+            (str(item["heard"]), str(item["meant"])) for item in data.get("heard_as") or []
+        )
     except (KeyError, TypeError) as err:
         raise PlanError(f"malformed plan: {err!r}") from err
-    return Plan(actions, assumptions, source)
+    return Plan(actions, assumptions, source, heard_as)
 
 
 def validate_plan(plan: Plan, catalog: Catalog) -> list[str]:

@@ -69,6 +69,10 @@ word that does not exist. If you had to work out the action from such a word \
 (e.g. a verb written wrong), that is a guess: write in "assumptions" what you \
 understood. A device or room name written wrong that still matches only one \
 in the catalog is not a guess.
+- In "heard_as", write every word of the request that you read as a word of \
+the catalog's names, both exactly as written (e.g. heard "seranda", meant \
+"serranda"). Empty if there is none. It is not read to the user: the system \
+learns from it how speech recognition writes this house's names.
 - A pronoun with no name ("turn it off", "turn them off") refers to what the \
 last command touched. Speech recognition mixes up singular and plural: if \
 the last command touched one device, "them" is still that one, and you write \
@@ -193,6 +197,22 @@ TOOLS: list[dict[str, Any]] = [
                         "additionalProperties": False,
                     },
                 },
+                "heard_as": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "heard": {"type": "string"},
+                            "meant": {"type": "string"},
+                        },
+                        "required": ["heard", "meant"],
+                        "additionalProperties": False,
+                    },
+                    "description": (
+                        "Words of the request read as words of the catalog's names, "
+                        "exactly as written in each. Empty if none."
+                    ),
+                },
                 "assumptions": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -202,7 +222,7 @@ TOOLS: list[dict[str, Any]] = [
                     ),
                 },
             },
-            "required": ["actions", "assumptions"],
+            "required": ["actions", "assumptions", "heard_as"],
             "additionalProperties": False,
         },
     },

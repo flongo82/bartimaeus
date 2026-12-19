@@ -342,7 +342,11 @@ class Brain:
                 description,
                 0.0,
                 note=note,
-                corrections=fast.corrections if fast is not None and fast.plan is plan else (),
+                corrections=(
+                    fast.corrections
+                    if fast is not None and fast.plan is plan
+                    else _checked_heard_as(plan, text, catalog)
+                ),
             )
             self._ask(session, turn, pending)
             turn.speech = " ".join(
@@ -354,10 +358,12 @@ class Brain:
         """What the user's answer says about the names the fast lane guessed."""
         if self._memory is None:
             return
+        # Nothing is learned from a plan that needs more than a plain yes.
+        learn = confirmed and pending.decision.outcome is Outcome.CONFIRM
         for heard, meant in pending.corrections:
-            if confirmed:
+            if learn:
                 self._memory.confirm("name", heard, meant)
-            else:
+            elif not confirmed:
                 self._memory.deny("name", heard, meant)
 
     def _learned_answer(self, text: str, pending: PendingConfirmation) -> str | None:
@@ -715,6 +721,24 @@ def is_hint_echo(text: str, hints: Sequence[tuple[str, ...]]) -> bool:
         return False
 
     return bool(words) and fits(0, 0, 0)
+
+
+def _checked_heard_as(plan: Plan, text: str, catalog: Catalog) -> tuple[tuple[str, str], ...]:
+    """The agent's (heard, meant) that hold: heard in the sentence, meant in the
+    house's names. Whatever else it wrote is not learned."""
+    said = f" {_normalize(text)} "
+    names = " | ".join(
+        _normalize(name)
+        for item in (*catalog.entities.values(), *catalog.areas.values(), *catalog.floors.values())
+        for name in (item.name, *item.aliases)
+    )
+    names = f" {names} "
+    checked = []
+    for heard, meant in plan.heard_as:
+        heard, meant = _normalize(heard), _normalize(meant)
+        if heard and meant and heard != meant and f" {heard} " in said and f" {meant} " in names:
+            checked.append((heard, meant))
+    return tuple(checked)
 
 
 def _heard(text: str, language: Language) -> str:

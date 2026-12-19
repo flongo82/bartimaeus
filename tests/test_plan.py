@@ -232,3 +232,16 @@ def test_describe_plan_in_english(catalog: Catalog) -> None:
 def test_describe_plan_names_entities_it_cannot_see_by_id(catalog: Catalog) -> None:
     unseen = Action("light", "turn_off", ("light.cucina", "light.garage"))
     assert describe_plan(plan(unseen), catalog, IT) == "Spengo Luce cucina e light.garage"
+
+
+def test_plan_from_tool_input_reads_what_was_heard_as_a_name() -> None:
+    plan = plan_from_tool_input(
+        {
+            "actions": [],
+            "assumptions": [],
+            "heard_as": [{"heard": "seranda", "meant": "serranda"}],
+        }
+    )
+    assert plan.heard_as == (("seranda", "serranda"),)
+    # Older answers without the field still work.
+    assert plan_from_tool_input({"actions": [], "assumptions": []}).heard_as == ()
