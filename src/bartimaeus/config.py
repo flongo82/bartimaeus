@@ -211,7 +211,7 @@ def load_settings(
         audit_path=audit_path,
         language=language,
         secret=secret,
-        speech_hints=env.get("BARTIMAEUS_SPEECH_HINTS", "").strip() or None,
+        speech_hints=env.get("BARTIMAEUS_SPEECH_HINTS", "").strip() or saved.speech_hints,
         state_dir=state_dir,
         config_dir=installation.config_dir(env),
         claude_key=None if env.get("ANTHROPIC_API_KEY", "").strip() else saved.claude_key,

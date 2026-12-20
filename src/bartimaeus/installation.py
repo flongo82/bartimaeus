@@ -64,6 +64,8 @@ class Installation:
     risks: Mapping[str, str] = field(default_factory=dict)
     # The fixes the user said no to: never proposed again (see setup.fixes).
     declined: tuple[str, ...] = ()
+    # The names of the house given to the setup's Whisper (see speech_hints).
+    speech_hints: str | None = None
 
     @property
     def signed_in(self) -> bool:
@@ -128,6 +130,7 @@ def _check(installation: Installation, folder: Path) -> None:
         "secret",
         "serve_host",
         "integration_address",
+        "speech_hints",
     ):
         value = getattr(installation, name)
         if value is not None and not isinstance(value, str):

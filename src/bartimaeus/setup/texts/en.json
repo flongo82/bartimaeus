@@ -51,6 +51,7 @@
   "voice_downloading": "Downloading {what}: it may take a few minutes.",
   "voice_starting": "Starting {what}: the first start downloads its model.",
   "voice_ready": "Whisper and Piper are ready.",
+  "voice_hints_updated": "I gave Whisper the names of the house, so it writes them better. Restarting it: it does not listen for a few seconds.",
   "voice_failed": "{what} did not start: {reason}.",
   "voice_added": "I added {name} to Home Assistant.",
 

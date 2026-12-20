@@ -52,6 +52,7 @@ from bartimaeus.setup.discovery import Found
 from bartimaeus.setup.fixes import HouseFixes
 from bartimaeus.setup.page import Conversation, Question
 from bartimaeus.setup.texts import setup_texts
+from bartimaeus.speech_hints import house_hints
 from bartimaeus.verify import BadName
 from bartimaeus.warm_up import Line, choose_names
 
@@ -355,6 +356,7 @@ class Installer:
             names = await self._names([found.stt, found.tts])
             if await self._yes(self.t("voice_in_ha", stt=names[0], tts=names[1])):
                 self.engines = found
+                await self._speech_hints()
                 return
         listen = self._listen_address()
         here = await self.tools.wyoming_answers(
@@ -371,6 +373,35 @@ class Installer:
             if result.created:
                 self.talk.say(self.t("voice_added", name=result.title or "Wyoming"))
         self.engines = await house.engines(self.client, self.language)
+        await self._speech_hints()
+
+    async def _speech_hints(self) -> None:
+        """The house's names for the setup's Whisper, if it is the one in use here."""
+        places = self.tools.places
+        if not computer.takes_prompt(places):
+            return
+        hints = await self._house_hints()
+        if computer.write_prompt(places, hints):
+            self.talk.say(self.t("voice_hints_updated"))
+            services = Services(self.tools.shell, places)
+            if problem := await services.start(f"{computer.WHISPER}.service"):
+                self._failed("Whisper", problem)
+            listen = self._listen_address()
+            if not await self._wait(
+                lambda: self.tools.wyoming_answers(listen, computer.WHISPER_PORT), VOICE_START
+            ):
+                self._failed("Whisper", "no answer")
+        if hints != self.saved.speech_hints:
+            self._save(speech_hints=hints)
+
+    async def _house_hints(self) -> str:
+        assert self.client is not None
+        catalog = await load_catalog(self.client, "assist")
+        spoken = setup_texts(self.language)
+        answers: list[str] = []
+        if spoken.code == self.language.replace("_", "-").split("-")[0].lower():
+            answers = [spoken("warm_up_yes"), spoken("warm_up_no"), spoken("warm_up_cancel")]
+        return house_hints(catalog, answers)
 
     async def _voice_services(self, listen: str) -> bool:
         """Whisper and Piper on this computer; False if the user prefers without voice."""
@@ -402,6 +433,9 @@ class Installer:
         for folder in (places.data / "whisper", places.data / "piper"):
             folder.mkdir(parents=True, exist_ok=True)
         code = self.language.replace("_", "-").split("-")[0].lower()
+        if card == "ok":
+            # Before its first start: Whisper does not start without the file.
+            computer.write_prompt(places, await self._house_hints())
         services.write_unit(
             places.quadlet,
             f"{computer.WHISPER}.container",

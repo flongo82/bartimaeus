@@ -17,7 +17,7 @@ from bartimaeus.config import Settings
 from bartimaeus.ha.client import HAError
 from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
-from bartimaeus.setup.computer import Places, copy_integration, serve_unit
+from bartimaeus.setup.computer import Places, copy_integration, serve_unit, whisper_unit
 from bartimaeus.setup.discovery import Found
 from bartimaeus.setup.installer import Installer, Stop, Tools
 from bartimaeus.setup.page import Question
@@ -444,6 +444,12 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
     assert "AddDevice=nvidia.com/gpu=all" in whisper
     assert "--device cuda --language it" in whisper
     assert "[Install]" in whisper
+    # The names of the house, for Whisper and for Bartimaeus's echo check.
+    assert "Environment=WYO_WHISPER_INITIAL_PROMPT_FILE=/data/prompt.txt" in whisper
+    prompt = (world.places.data / "whisper" / "prompt.txt").read_text()
+    assert prompt.startswith("Sì, No, Annulla. Soggiorno, salotto, Cucina")
+    assert "Tapparella cucina" in prompt
+    assert installation.load(world.config_dir).speech_hints == prompt
     piper = (world.places.quadlet / "bartimaeus-piper.container").read_text()
     assert "PublishPort=10.0.0.25:10200:10200" in piper
     assert "Exec=--voice it_IT-paola-medium" in piper
@@ -646,3 +652,34 @@ async def test_the_page_drives_the_setup(
     assert "sk-good" not in said
     assert said[-1].startswith("Mi fermo qui")
     assert installation.load(world.config_dir).signed_in
+
+
+async def test_whisper_gets_the_new_names_of_the_house(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    """The setup's Whisper, already there: a new name in the house restarts it."""
+    voice_in_home_assistant(fake_ha)
+    ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    world.places.quadlet.mkdir(parents=True)
+    (world.places.quadlet / "bartimaeus-whisper.container").write_text(
+        whisper_unit(world.places, listen="127.0.0.1", language="it", card=True)
+    )
+    (world.places.data / "whisper").mkdir(parents=True)
+    (world.places.data / "whisper" / "prompt.txt").write_text("Sì, No, Annulla. Vecchia casa")
+    world.voice_here = True
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("come servizio", "no"),
+        ]
+    )
+    assert await world.installer(talk).run() is False
+    assert "Ho dato a Whisper i nomi della casa" in " ".join(talk.said)
+    assert ["systemctl", "--user", "restart", "bartimaeus-whisper.service"] in world.shell.ran
+    prompt = (world.places.data / "whisper" / "prompt.txt").read_text()
+    assert "Tapparella cucina" in prompt
+    assert installation.load(world.config_dir).speech_hints == prompt

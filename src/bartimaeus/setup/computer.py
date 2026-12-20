@@ -35,6 +35,9 @@ WHISPER_PORT = 10300
 PIPER_PORT = 10200
 GPU_MODEL = "large-v3-turbo"
 CUDA_LIBS = "cuda-libs"
+# The names of the house for Whisper (see bartimaeus.speech_hints), in its data folder.
+PROMPT_FILE = "prompt.txt"
+PROMPT_ENV = "WYO_WHISPER_INITIAL_PROMPT_FILE"
 QUADLET = ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet")
 CDI = ("/etc/cdi", "/var/run/cdi")
 # What the voice services download, roughly, for the question to the user.
@@ -181,6 +184,9 @@ AddDevice=nvidia.com/gpu=all
 SecurityLabelDisable=true
 # cuBLAS and cuDNN are not in the image: the setup put them here.
 Environment=LD_LIBRARY_PATH={_LIBS.format(name="cublas")}:{_LIBS.format(name="cudnn")}
+# The names of the house, which Whisper then writes better: the setup keeps
+# the file up to date. The file must be there, even empty.
+Environment={PROMPT_ENV}=/data/{PROMPT_FILE}
 Exec=--device cuda --language {language} --stt-library faster-whisper \
   --model {GPU_MODEL} --vad-filter
 """
@@ -190,6 +196,31 @@ Exec=--device cuda --language {language} --stt-library faster-whisper \
 Exec=--language {language} --stt-library onnx-asr --onnx-quantization int8
 """
     return common + middle + _SERVICE.format(start=900) + "MemorySwapMax=0\n" + _INSTALL
+
+
+def takes_prompt(places: Places) -> bool:
+    """Whether the Whisper of this computer is the setup's, reading the names from a file."""
+    try:
+        return PROMPT_ENV in (places.quadlet / f"{WHISPER}.container").read_text("utf-8")
+    except OSError:
+        return False
+
+
+def write_prompt(places: Places, text: str) -> bool:
+    """Give Whisper the house's names (from its next start); False if it had them already."""
+    path = places.data / "whisper" / PROMPT_FILE
+    try:
+        if path.read_text("utf-8") == text:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{PROMPT_FILE}.")
+    with os.fdopen(handle, "w", encoding="utf-8") as file:
+        file.write(text)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+    return True
 
 
 def piper_unit(places: Places, *, listen: str, voice: str) -> str:
