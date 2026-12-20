@@ -182,16 +182,16 @@ async def test_the_name_alone_waits_for_the_request(
 async def test_the_name_alone_keeps_a_confirmation_waiting(
     catalog: Catalog, executor: DryRunExecutor, clock: Clock
 ) -> None:
-    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=LIGHT_ON))
+    brain, _ = make_brain(catalog, executor, clock, AgentReply(plan=CLOSE_KITCHEN))
     session = Session(role="adult")
-    await brain.handle(session, "accendi la luce in cucina")
+    await brain.handle(session, "chiudi la tapparella in cucina")
 
     turn = await brain.handle(session, "Bartimeus")
     assert turn.speech == "Dimmi."
     turn = await brain.handle(session, "sì")
 
     assert turn.executed
-    assert executor.executed == [LIGHT_ON]
+    assert executor.executed == [CLOSE_KITCHEN]
 
 
 @pytest.mark.parametrize(
@@ -226,16 +226,16 @@ async def test_ok_after_a_question_is_an_answer(
         catalog,
         executor,
         clock,
-        AgentReply(text="Accendo quella della cucina?"),
-        AgentReply(plan=LIGHT_ON),
+        AgentReply(text="Chiudo quella della cucina?"),
+        AgentReply(plan=CLOSE_KITCHEN),
     )
     session = Session(role="adult")
-    await brain.handle(session, "accendi la luce")
+    await brain.handle(session, "chiudi la tapparella")
 
     turn = await brain.handle(session, "ok")
 
-    assert agent.heard == ["accendi la luce", "ok"]
-    assert turn.plan == LIGHT_ON
+    assert agent.heard == ["chiudi la tapparella", "ok"]
+    assert turn.plan == CLOSE_KITCHEN
     # Only the next sentence answers the question: later, "ok" is just "ok".
     await brain.handle(session, "no")
     assert (await brain.handle(session, "ok")).speech == "Ok."

@@ -260,8 +260,10 @@ async def test_chat_as_guest_and_new_conversation(capsys: pytest.CaptureFixture[
 
 
 async def test_chat_confirmation_wait_is_configurable(capsys: pytest.CaptureFixture[str]) -> None:
-    claude = FakeClaude(response(propose(action("light", "turn_on", ["light.cucina"]))))
-    read = scripted(["accendi la luce della cucina", "sì"])
+    claude = FakeClaude(
+        response(propose(action("cover", "close_cover", ["cover.tapparella_cucina"])))
+    )
+    read = scripted(["chiudi la tapparella della cucina", "sì"])
 
     await cli._chat(
         Settings(), chat_args(details=False, confirm_timeout=0), client=claude, read_line=read

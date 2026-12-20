@@ -117,7 +117,7 @@ Say no when the setup offers to install speech. The pipeline is created without 
 - **The Home Assistant app, by voice:** the same, then tap the microphone. For the app's own wake word, see [the Home Assistant app](architectures.md#the-home-assistant-app-by-voice).
 - **Ogion:** see [its repository](https://github.com/flongo82/ogion). It is still a personal app, configured when it is built.
 
-Try a harmless sentence first, such as "turn on the kitchen light". If it asks "Shall I go ahead?", answer yes: every action asks while the project is young.
+Try a harmless sentence first, such as "turn on the kitchen light": a light runs at once. Then try a blind: Bartimaeus asks "Shall I go ahead?", and runs it after your yes.
 
 ## Running it again, and updates
 

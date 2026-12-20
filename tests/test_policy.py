@@ -68,8 +68,14 @@ def test_green_action_runs(catalog: Catalog, policy: PolicyConfig) -> None:
     assert decision.risk is Risk.GREEN
 
 
-def test_default_policy_always_confirms(catalog: Catalog) -> None:
+def test_default_policy_runs_green_at_once(catalog: Catalog) -> None:
     decision = judge(plan(LIGHT_ON), catalog, load_policy())
+    assert decision.outcome is Outcome.EXECUTE
+    assert decision.risk is Risk.GREEN
+
+
+def test_always_confirm_asks_even_for_green(catalog: Catalog) -> None:
+    decision = judge(plan(LIGHT_ON), catalog, replace(load_policy(), always_confirm=True))
     assert decision.outcome is Outcome.CONFIRM
     assert decision.risk is Risk.GREEN
 
@@ -268,6 +274,57 @@ def test_invalid_policy_files(tmp_path: Path, content: str, message: str) -> Non
 def test_missing_policy_file(tmp_path: Path) -> None:
     with pytest.raises(PolicyConfigError, match="Cannot read the policy"):
         load_policy(tmp_path / "missing.toml")
+
+
+# --- Stopping -------------------------------------------------------------------
+
+STOP_BLINDS = Action(
+    "cover",
+    "stop_cover",
+    (
+        "cover.tapparella_cucina",
+        "cover.tapparella_soggiorno",
+        "cover.tapparella_camera",
+        "cover.tapparella_cameretta",
+    ),
+)
+STOP_TV = Action("media_player", "media_stop", ("media_player.tv_soggiorno",))
+
+
+def test_stopping_runs_at_once(full_catalog: Catalog) -> None:
+    """Four blinds, at night, on a guess, with a policy that asks for everything:
+    stopping is never worth a question of its own."""
+    asking = replace(load_policy(), always_confirm=True)
+    guessed = plan(STOP_BLINDS, STOP_TV, assumptions=("«se renda» per «serranda»",))
+
+    decision = judge(guessed, full_catalog, asking, now=time(23, 30))
+
+    assert decision.outcome is Outcome.EXECUTE
+    assert decision.risk is Risk.GREEN
+    assert decision.reasons == ()
+
+
+def test_a_stop_with_something_else_asks(catalog: Catalog) -> None:
+    decision = judge(plan(STOP_BLINDS, CLOSE_KITCHEN), catalog, load_policy())
+    assert decision.outcome is Outcome.CONFIRM
+
+
+def test_what_a_device_is_still_counts_when_stopping(catalog: Catalog) -> None:
+    """A garage door is red by its type: stopping it is not a green action."""
+    stop_garage = Action("cover", "stop_cover", ("cover.basculante_garage",))
+    decision = judge(plan(stop_garage), catalog, load_policy())
+    assert decision.risk is Risk.RED
+    assert decision.outcome is Outcome.CONFIRM_SECOND_FACTOR
+    teen = judge(plan(stop_garage), catalog, load_policy(), role="teen")
+    assert teen.outcome is Outcome.DENY
+
+
+@pytest.mark.parametrize("value", ["cover.stop_cover", ["stop_cover"], ["cover."], [3]])
+def test_stop_services_are_checked(value: object) -> None:
+    data = tomllib.loads(default_policy_text())
+    data["stop_services"] = value
+    with pytest.raises(PolicyConfigError, match="stop_services"):
+        parse_policy(data)
 
 
 # --- Direction, scenes, quiet hours, cap ------------------------------------------

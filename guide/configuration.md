@@ -37,7 +37,7 @@ The colors, by default:
 
 On top of the colors:
 
-- **Every action asks for now.** While the project is young, the policy's `always_confirm` is on, so even green actions wait for a yes.
+- **Stopping runs at once:** stopping a blind, stopping or pausing music or a vacuum never asks, not even at night, on many devices or on a guess. A garage door or a gate keeps its red: stopping it is not a green action.
 - **Red actions are refused for now.** The second factor, a confirmation on an adult's phone, does not exist yet.
 - **Several devices at once:** a command for more than 3 devices asks first, and one for more than 30 is refused.
 - **Unusual values ask first:** a thermostat outside 16–26 °C, a water heater outside 35–60 °C.

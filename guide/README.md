@@ -28,9 +28,10 @@ Every sentence, with what was planned, decided and done, goes into an audit log 
 ## What keeps it safe
 
 - **Colors.** Each action has a risk color: green (a light), yellow (a blind, the heating), red (a lock, a garage door, an alarm). Who may do what depends on their role: adult, teen or guest. See [Roles and permissions](configuration.md#roles-and-permissions).
-- **It asks first.** A yellow action, a guess, a value out of the usual range, or music, a vacuum or a siren at night is said back to you before anything happens. Only a clear yes runs it. A question back ("Are you sure?") is never taken as a yes.
+- **It asks first.** A green action (a light) runs at once. A yellow action, a guess, a value out of the usual range, or music, a vacuum or a siren at night is said back to you before anything happens. Only a clear yes runs it. A question back ("Are you sure?") is never taken as a yes.
 - **No guesswork on sensitive things.** If Bartimaeus had to assume something, it does not run a red action on that assumption: it asks you to say it explicitly.
 - **It tells the truth.** "Done" is said only of what was seen changing. A device that did not react, or did not finish moving, is said by name.
+- **Stopping never waits.** "Stop the blind", or pausing the music or the vacuum, runs at once, even at night or on many devices.
 - **Undo.** "Undo" or "put it back" restores what the last command changed, within 10 minutes.
 
 ## Where the project stands
@@ -38,5 +39,4 @@ Every sentence, with what was planned, decided and done, goes into an audit log 
 Bartimaeus is in its first phase: it works, but it is young.
 
 - **Red actions are refused for now.** They need a second factor, a confirmation on an adult's phone, and that does not exist yet.
-- **Every action asks for a yes, even a light.** The policy's `always_confirm` is on while the project is young.
 - **Not every combination has been tried.** The configurations have been tried to different degrees: see [how far each one has been tried](architectures.md#how-far-each-one-has-been-tried).

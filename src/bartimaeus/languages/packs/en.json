@@ -196,6 +196,26 @@
    "I'll stop {names}",
    "I stopped {names}"
   ],
+  "stop_cover_tilt": [
+   "I'll stop the tilt of {names}",
+   "I stopped the tilt of {names}"
+  ],
+  "media_stop": [
+   "I'll stop {names}",
+   "I stopped {names}"
+  ],
+  "media_pause": [
+   "I'll pause {names}",
+   "I paused {names}"
+  ],
+  "vacuum.stop": [
+   "I'll stop {names}",
+   "I stopped {names}"
+  ],
+  "vacuum.pause": [
+   "I'll pause {names}",
+   "I paused {names}"
+  ],
   "set_cover_position": [
    "I'll set {names} to {position}%",
    "I set {names} to {position}%"

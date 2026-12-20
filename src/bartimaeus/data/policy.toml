@@ -7,8 +7,21 @@
 #   yellow = lists it and asks for confirmation
 #   red    = asks for confirmation plus a second factor (e.g. an adult's phone)
 
-# Early phase: asks for confirmation even for green actions.
-always_confirm = true
+# Green actions run without asking. With true, every action asks first.
+always_confirm = false
+
+# Stopping is the safest action there is: a plan that only stops runs at
+# once, without asking because of quiet hours, of many devices or of a guess.
+# Each of these is green, unless the device's type or an exception for it
+# says otherwise: a garage door, red by its type, is not stopped without asking.
+stop_services = [
+    "cover.stop_cover",
+    "cover.stop_cover_tilt",
+    "vacuum.stop",
+    "vacuum.pause",
+    "media_player.media_stop",
+    "media_player.media_pause",
+]
 
 # With more entities than this in one command, confirmation is needed anyway.
 max_entities_without_confirm = 3

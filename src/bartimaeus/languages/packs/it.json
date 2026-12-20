@@ -182,6 +182,26 @@
    "fermo {names}",
    "ho fermato {names}"
   ],
+  "stop_cover_tilt": [
+   "fermo l'inclinazione di {names}",
+   "ho fermato l'inclinazione di {names}"
+  ],
+  "media_stop": [
+   "fermo {names}",
+   "ho fermato {names}"
+  ],
+  "media_pause": [
+   "metto in pausa {names}",
+   "ho messo in pausa {names}"
+  ],
+  "vacuum.stop": [
+   "fermo {names}",
+   "ho fermato {names}"
+  ],
+  "vacuum.pause": [
+   "metto in pausa {names}",
+   "ho messo in pausa {names}"
+  ],
   "set_cover_position": [
    "porto {names} {al_position}%",
    "ho portato {names} {al_position}%"

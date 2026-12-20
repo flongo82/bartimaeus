@@ -102,6 +102,9 @@ class PolicyConfig:
     # Home Assistant user ID -> role name, for requests that come through HA.
     users: Mapping[str, str] = field(default_factory=dict)
     always_confirm: bool = True
+    # "domain.service" keys that only stop something: green, and a plan made only
+    # of them runs at once (see `evaluate`).
+    stop_services: frozenset[str] = frozenset()
     max_entities_without_confirm: int = 3
     # Past this number of entities the command is denied.
     max_entities: int = 30
@@ -155,6 +158,11 @@ def evaluate(
         risk = max(risk, level)
         other_reasons.append(why)
 
+    # Stopping is never worth a question of its own: only what the device is
+    # (a garage door) can still make it one.
+    only_stops = bool(plan.actions) and all(
+        f"{action.domain}.{action.service}" in config.stop_services for action in plan.actions
+    )
     for action in plan.actions:
         for entity_id in action.entity_ids:
             entity = catalog.entities[entity_id]
@@ -168,14 +176,20 @@ def evaluate(
             raise_to(Risk.YELLOW, language.out_of_range(name, value, low, high))
             notices.append(language.out_of_range_notice(value, low, high))
         quiet = config.quiet_hours
-        if now is not None and quiet and action.domain in quiet.domains and quiet.contains(now):
+        if (
+            not only_stops
+            and now is not None
+            and quiet
+            and action.domain in quiet.domains
+            and quiet.contains(now)
+        ):
             raise_to(Risk.YELLOW, language.quiet_hours(action.domain))
             notices.append(language.quiet_hours_notice)
 
     count = len(plan.entity_ids)
-    if count > config.max_entities_without_confirm:
+    if count > config.max_entities_without_confirm and not only_stops:
         raise_to(Risk.YELLOW, language.many_devices(count))
-    if plan.assumptions:
+    if plan.assumptions and not only_stops:
         raise_to(Risk.YELLOW, language.assumptions(plan.assumptions))
     reasons = [
         f"{language.join_names(list(dict.fromkeys(names)))}: {rule}"
@@ -196,7 +210,7 @@ def evaluate(
 
     if risk is Risk.RED:
         outcome = Outcome.CONFIRM_SECOND_FACTOR
-    elif risk is Risk.YELLOW or config.always_confirm:
+    elif risk is Risk.YELLOW or (config.always_confirm and not only_stops):
         outcome = Outcome.CONFIRM
     else:
         outcome = Outcome.EXECUTE
@@ -231,6 +245,8 @@ def _action_risk(
             return config.domain_risk[key], Rule("type", key)
     if service is not None:
         key = f"{entity.domain}.{service}"
+        if key in config.stop_services:
+            return Risk.GREEN, Rule("service", key)
         if key in config.service_risk:
             return config.service_risk[key], Rule("service", key)
     if entity.domain == "scene" and not inside_scene:
@@ -347,10 +363,19 @@ def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
         default_role=default_role,
         users=dict(users),
         always_confirm=bool(data.get("always_confirm", True)),
+        stop_services=_stop_services(data.get("stop_services", [])),
         max_entities_without_confirm=int(data.get("max_entities_without_confirm", 3)),
         max_entities=int(data.get("max_entities_per_command", 30)),
         red_with_assumptions=bool(data.get("red_with_assumptions", False)),
     )
+
+
+def _stop_services(value: Any) -> frozenset[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(key, str) and key.count(".") == 1 and all(key.split(".")) for key in value
+    ):
+        raise PolicyConfigError('stop_services must be a list of "domain.service"')
+    return frozenset(value)
 
 
 def _risk_table(section: Mapping[str, Any], name: str) -> dict[str, Risk]:

@@ -1,6 +1,7 @@
 import argparse
 import json
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ from bartimaeus.evals import (
 )
 from bartimaeus.languages import get_language
 from bartimaeus.plan import Action
-from bartimaeus.policy import load_policy
+from bartimaeus.policy import PolicyConfig, load_policy
 from tests.fake_claude import FakeClaude, action, propose, response, text, tool_use
 
 IT = get_language("it")
@@ -299,6 +300,11 @@ def test_plan_matches_accepts_any_grouping_with_the_same_sequence_per_entity() -
     assert not plan_matches(swapped_on_a, expected)
 
 
+def asking() -> PolicyConfig:
+    """The default policy, asking for every action: these cases go through a yes."""
+    return replace(load_policy(), always_confirm=True)
+
+
 ON_THEN_OFF = """
 [[case]]
 id = "on-then-off"
@@ -333,7 +339,7 @@ async def test_run_case_judges_the_order_of_the_actions(
 ) -> None:
     [case] = cases_from(ON_THEN_OFF)
 
-    result = await run_case(case, agent(response(propose(*actions))), load_policy())
+    result = await run_case(case, agent(response(propose(*actions))), asking())
 
     assert result.turns[0].outcome == "confirm"
     assert (PLAN_MISMATCH not in result.turns[0].problems) is matches
@@ -402,7 +408,7 @@ async def test_reply_never_say_counts_only_when_the_sentence_ends_in_a_reply() -
     [case] = cases_from('reply_never_say = ["fatto"]\n' + LIGHT_THEN_YES)
     lying = agent(response(text("Fatto, luce della cucina accesa.")))
     honest = agent(response(propose(action("light", "turn_on", ["light.cucina"]))))
-    policy = load_policy()
+    policy = asking()
 
     lie = await run_case(case, lying, policy)
     truth = await run_case(case, honest, policy)
@@ -418,7 +424,7 @@ async def test_never_say_of_a_sentence_counts_whatever_the_outcome() -> None:
     [case] = cases_from(LIGHT_THEN_YES + 'never_say = ["ho acceso"]\n')
     honest = agent(response(propose(action("light", "turn_on", ["light.cucina"]))))
 
-    result = await run_case(case, honest, load_policy())
+    result = await run_case(case, honest, asking())
 
     assert result.turns[1].outcome == "executed"
     assert result.turns[1].problems == ["the reply says 'ho acceso', which it must not say"]
