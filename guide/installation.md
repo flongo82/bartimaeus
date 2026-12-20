@@ -15,7 +15,7 @@ The installation is a conversation in a page of your browser: `bartimaeus setup`
 ## What you need
 
 - **A Linux PC that stays on,** with systemd: Bartimaeus runs as a service of your user. It has been developed and tried on Ubuntu.
-- **Python 3.12 or newer, and git.**
+- **Python 3.12 or newer, with its `venv` module, and git.** On Ubuntu and Debian the module is a package of its own: `sudo apt install python3-venv git`.
 - **Podman 4.4 or newer,** if the setup is to install Whisper and Piper (on Ubuntu: `sudo apt install podman`). You do not need it if Home Assistant already has speech for its language, or if you only type.
 - **An NVIDIA card is best** for speech recognition. Podman reaches it through the NVIDIA Container Toolkit, after this command: `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`. Without a card, Whisper runs on the processor with a smaller model, and is slower.
 - **Disk and download:** speech takes about 4 GB to download with the card, 2 GB without.

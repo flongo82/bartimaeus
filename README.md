@@ -25,6 +25,8 @@ To install it and look after it, see the **[user guide](guide/README.md)**: the 
 
 ## Installation (development)
 
+On Ubuntu and Debian, Python's `venv` module comes apart: `sudo apt install python3-venv` first.
+
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
