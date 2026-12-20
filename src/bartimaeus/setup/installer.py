@@ -60,6 +60,7 @@ from bartimaeus.setup.fixes import HouseFixes
 from bartimaeus.setup.page import Conversation, Question
 from bartimaeus.setup.texts import available as setup_available
 from bartimaeus.setup.texts import setup_texts
+from bartimaeus.setup.voice import WithVoice
 from bartimaeus.speech_hints import house_hints
 from bartimaeus.verify import BadName
 from bartimaeus.warm_up import Line, choose_names
@@ -105,23 +106,30 @@ async def check_claude_key(key: str, model: str) -> tuple[str, str] | None:
     return None
 
 
-async def warm_up_request(
+async def serve_request(
     method: str, url: str, secret: str, body: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """Start (POST), follow (GET) or stop (DELETE) the warm-up on `bartimaeus serve`."""
+    """A request to `bartimaeus serve`, with its secret; its JSON answer."""
     async with (
         aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session,
         session.request(
-            method,
-            f"{url.rstrip('/')}{WARM_UP_PATH}",
-            json=body,
-            headers={"Authorization": f"Bearer {secret}"},
+            method, url, json=body, headers={"Authorization": f"Bearer {secret}"}
         ) as response,
     ):
         data = await response.json(content_type=None)
         if response.status != 200 or not isinstance(data, dict):
-            raise HAError(f"Bartimaeus answered {response.status} to the warm-up")
+            raise HAError(f"Bartimaeus answered {response.status} to {urlsplit(url).path}")
         return data
+
+
+async def warm_up_request(
+    method: str, url: str, secret: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Start (POST), follow (GET) or stop (DELETE) the warm-up on `bartimaeus serve`."""
+    try:
+        return await serve_request(method, f"{url.rstrip('/')}{WARM_UP_PATH}", secret, body)
+    except HAError as err:
+        raise HAError(str(err).replace(WARM_UP_PATH, "the warm-up")) from None
 
 
 async def bartimaeus_answers(url: str, secret: str) -> bool:
@@ -161,6 +169,7 @@ class Tools:
     warm_up: Callable[..., Awaitable[dict[str, Any]]] = warm_up_request
     propose_aliases: Callable[..., Awaitable[dict[str, str]]] = aliases.propose
     prepare_words: Callable[[str, str, str], Awaitable[None]] = translate.prepare_words
+    ask_aloud: Callable[..., Awaitable[dict[str, Any]]] = serve_request
 
 
 class Installer:
@@ -187,6 +196,8 @@ class Installer:
         self.token: TokenSource | None = None
         self.house: dict[str, Any] = {}
         self.engines: house.Engines | None = None
+        # True once Home Assistant has Bartimaeus's voice pipeline, preferred.
+        self.voice_pipeline = False
 
     @property
     def t(self) -> Callable[..., str]:
@@ -205,6 +216,7 @@ class Installer:
             await self._serve()
             await self._integration()
             await self._pipeline()
+            self._voice_questions()
             await self._roles()
             await self._fixes()
             await self._warm_up()
@@ -215,6 +227,8 @@ class Installer:
             self.talk.say(self.t("failed", reason=str(err) or type(err).__name__))
             return False
         finally:
+            if isinstance(self.talk, WithVoice):
+                await self.talk.stop()
             if self.client is not None:
                 await self.client.close()
         self.talk.say(self.t("finished"))
@@ -769,6 +783,7 @@ class Installer:
             and preferred == ours["id"]
         ):
             self.talk.say(self.t("pipeline_again"))
+            self.voice_pipeline = self._has_voice()
             return
         if not await self._yes(self.t("pipeline_ask")):
             return
@@ -802,6 +817,26 @@ class Installer:
         )
         await house.set_preferred(self.client, pipeline_id)
         self.talk.say(self.t("pipeline_ready"))
+        self.voice_pipeline = self._has_voice()
+
+    def _has_voice(self) -> bool:
+        return bool(self.engines and self.engines.stt and self.engines.tts)
+
+    def _voice_questions(self) -> None:
+        """From here on, the questions answered aloud are asked aloud too."""
+        if not self.voice_pipeline or isinstance(self.talk, WithVoice):
+            return
+        if self.talk.texts.code != language_code(self.language):
+            # The voice speaks the house's language, and the page another one.
+            return
+        self.talk = WithVoice(
+            self.talk,
+            self.tools.ask_aloud,
+            f"http://{self.saved.serve_host}:{self.saved.serve_port}",
+            self.saved.secret or "",
+            sleep=self.tools.sleep,
+        )
+        self.talk.say(self.t("voice_questions"))
 
     # --- 8. Roles ---------------------------------------------------------------------------
 

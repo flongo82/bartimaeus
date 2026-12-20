@@ -80,6 +80,9 @@
 
   "pipeline_ask": "Creo l'assistente vocale «Bartimaeus» in Home Assistant e lo rendo quello predefinito? Quello che usi oggi resta com'è: per tornare indietro basta rimetterlo come predefinito.",
   "pipeline_ready": "Fatto: l'assistente vocale predefinito ora è «Bartimaeus».",
+  "voice_answer_taken": "Ricevuto.",
+  "voice_questions": "Ora che la voce funziona, le prossime domande te le faccio anche a voce: di' «Bartimeus» al telefono o all'altoparlante e te le leggo. Puoi rispondere a voce o qui, come preferisci.",
+  "voice_answered": "Risposta a voce: {answer}.",
   "pipeline_again": "L'assistente vocale «Bartimaeus» c'è, ed è quello predefinito.",
 
   "roles_intro": "Ora le persone di casa. Per ognuna ti propongo cosa può chiedermi: rispondi sì o no.",

@@ -94,6 +94,7 @@ class World:
         self.warm_up_refused = False
         self.alias_requests: list[list[str]] = []
         self.prepared: list[tuple[str, str, str]] = []
+        self.aloud: list[tuple[str, dict[str, Any] | None]] = []
         self.preparation_fails = False
 
     def _serve(self) -> None:
@@ -138,6 +139,13 @@ class World:
             self.alias_requests.append([item.entity.entity_id for item in items])
             return {}
 
+        async def ask_aloud(
+            method: str, url: str, secret: str, body: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
+            """Plays `serve` with the setup's question: nobody answers aloud."""
+            self.aloud.append((method, body))
+            return {"active": method != "DELETE", "answer": None}
+
         async def prepare_words(key: str, model: str, code: str) -> None:
             """Plays Claude: the English pack and the Italian texts, said to be German."""
             self.prepared.append((key, model, code))
@@ -172,6 +180,7 @@ class World:
             warm_up=warm_up,
             propose_aliases=propose_aliases,
             prepare_words=prepare_words,
+            ask_aloud=ask_aloud,
         )
 
     def _copy(self, folder: Path) -> None:
@@ -286,6 +295,17 @@ async def test_a_whole_setup_on_one_computer(
     assert talk.answers == []
     assert "Claude non accetta questa chiave (401)" in " ".join(talk.said)
     assert talk.said[-1].startswith("Finito!")
+    # Once the voice works, the yes/no and choice questions are asked aloud too.
+    said = " ".join(talk.said)
+    assert "le prossime domande te le faccio anche a voce" in said
+    asked_aloud = [body["text"] for method, body in world.aloud if method == "POST" and body]
+    assert any("Ada" in text for text in asked_aloud)
+    assert all(
+        method != "POST" or body["kind"] in ("yes_no", "choice")
+        for method, body in world.aloud
+        if body
+    )
+    assert world.aloud[-1] == ("DELETE", None)
     # The warm-up, on Bartimaeus: names of the house, then yes and no.
     method, address, _, body = world.warm_ups[0]
     assert (method, address) == ("POST", "http://127.0.0.1:8765")

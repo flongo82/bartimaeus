@@ -80,6 +80,9 @@
 
   "pipeline_ask": "Shall I create the \"Bartimaeus\" voice assistant in Home Assistant and make it the preferred one? The one you use today stays as it is: to go back, make it the preferred one again.",
   "pipeline_ready": "Done: the preferred voice assistant is now \"Bartimaeus\".",
+  "voice_answer_taken": "Got it.",
+  "voice_questions": "Now that the voice works, I also ask the next questions aloud: say \"Bartimaeus\" to the phone or the speaker and I read them to you. Answer aloud or here, as you like.",
+  "voice_answered": "Answered aloud: {answer}.",
   "pipeline_again": "The \"Bartimaeus\" voice assistant is there, and it is the preferred one.",
 
   "roles_intro": "Now the people of the house. For each one I suggest what they may ask me: answer yes or no.",

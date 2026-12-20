@@ -67,6 +67,7 @@ from bartimaeus.languages import (
 from bartimaeus.memory import HouseMemory
 from bartimaeus.policy import PolicyConfig
 from bartimaeus.setup.texts import setup_texts
+from bartimaeus.setup_voice import QUESTION_PATH, SetupVoice, VoiceQuestion
 from bartimaeus.warm_up import Prompts, WarmUp, WarmUpError, WarmUps, lines_from_json
 
 _LOGGER = logging.getLogger(__name__)
@@ -178,6 +179,8 @@ class Service:
         self._told_dry_run: set[tuple[str | None, str | None]] = set()
         # What the warm-up teaches goes into the house memory: none, no warm-up.
         self.warm_ups = WarmUps(memory)
+        # The setup's question asked aloud, if any (see `setup_voice`).
+        self.setup_voice = SetupVoice(clock=clock)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -201,6 +204,22 @@ class Service:
                 "continue_conversation": False,
                 "outcome": "error",
                 "expects": "nothing",
+                "conversation_id": conversation_id,
+                "language": language.code,
+            }
+        if self.setup_voice.takes((utterance.user_id, utterance.device_id)):
+            # The setup's question: only its answer is taken, nothing is executed.
+            speech, listen = await self.setup_voice.reply(
+                utterance.text,
+                language,
+                again=language.not_understood,
+                taken=setup_texts(language.code)("voice_answer_taken"),
+            )
+            return {
+                "speech": speech,
+                "continue_conversation": listen,
+                "outcome": "reply",
+                "expects": _expects("reply", listen),
                 "conversation_id": conversation_id,
                 "language": language.code,
             }
@@ -399,12 +418,30 @@ def make_app(service: Service, secret: str) -> web.Application:
             service.warm_ups.current.stop()
         return web.json_response(service.warm_up_progress())
 
+    async def ask_aloud(request: web.Request) -> web.Response:
+        try:
+            question = VoiceQuestion.from_json(await request.json())
+        except ValueError as err:
+            return web.json_response({"error": str(err)}, status=400)
+        service.setup_voice.ask(question)
+        return web.json_response(service.setup_voice.state())
+
+    async def aloud(request: web.Request) -> web.Response:
+        return web.json_response(service.setup_voice.state())
+
+    async def stop_aloud(request: web.Request) -> web.Response:
+        service.setup_voice.clear()
+        return web.json_response(service.setup_voice.state())
+
     app = web.Application(client_max_size=MAX_BODY, middlewares=[authenticate])
     app.router.add_post(CONVERSATION_PATH, conversation)
     app.router.add_get(STATUS_PATH, status)
     app.router.add_post(WARM_UP_PATH, start_warm_up)
     app.router.add_get(WARM_UP_PATH, warm_up)
     app.router.add_delete(WARM_UP_PATH, stop_warm_up)
+    app.router.add_post(QUESTION_PATH, ask_aloud)
+    app.router.add_get(QUESTION_PATH, aloud)
+    app.router.add_delete(QUESTION_PATH, stop_aloud)
     return app
 
 
