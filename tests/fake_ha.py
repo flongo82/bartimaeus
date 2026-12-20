@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 
@@ -88,6 +89,9 @@ class FakeHomeAssistant:
         self.engines: dict[str, list[dict[str, Any]]] = {"stt": [], "tts": []}
         self.voices: dict[str, list[dict[str, str]]] = {}
         self.preferred_pipeline: str | None = None
+        # Hosts its config flows cannot connect to, as from a container with a
+        # network of its own: 127.0.0.1 there is the container itself.
+        self.unreachable: set[str] = set()
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
@@ -127,11 +131,19 @@ class FakeHomeAssistant:
 
     async def _flow_step(self, request: web.Request) -> web.Response:
         self._authorized(request)
-        handler = self.flows.pop(request.match_info["flow_id"], None)
+        flow_id = request.match_info["flow_id"]
+        handler = self.flows.pop(flow_id, None)
         if handler is None:
             return web.json_response({"message": "Flow not found"}, status=404)
         data = await request.json()
         self.received.append({"type": "flow", "handler": handler, "data": data})
+        host = data.get("host") or urlsplit(str(data.get("url", ""))).hostname
+        if host in self.unreachable:
+            # The form again, with the error: the flow stays open for another try.
+            self.flows[flow_id] = handler
+            return web.json_response(
+                {"type": "form", "flow_id": flow_id, "errors": {"base": "cannot_connect"}}
+            )
         if handler == "bartimaeus" and not str(data.get("url", "")).startswith("http"):
             return web.json_response(
                 {"type": "form", "flow_id": "x", "errors": {"url": "invalid_url"}}

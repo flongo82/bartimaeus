@@ -683,3 +683,145 @@ async def test_whisper_gets_the_new_names_of_the_house(
     prompt = (world.places.data / "whisper" / "prompt.txt").read_text()
     assert "Tapparella cucina" in prompt
     assert installation.load(world.config_dir).speech_hints == prompt
+
+
+def voice_starts_here(world: World, fake_ha: FakeHomeAssistant) -> None:
+    """Whisper and Piper answer once started, and Home Assistant then has their voices."""
+
+    def started() -> None:
+        world.voice_here = True
+        voice_in_home_assistant(fake_ha)
+
+    for unit in ("bartimaeus-whisper.service", "bartimaeus-piper.service"):
+        world.shell.hooks[("systemctl", "--user", "restart", unit)] = started
+
+
+@pytest.mark.parametrize(
+    ("unreachable", "reaches"),
+    [
+        # Podman: the container calls the computer host.containers.internal.
+        ({"127.0.0.1"}, "host.containers.internal"),
+        # Docker, with host.docker.internal set.
+        ({"127.0.0.1", "host.containers.internal"}, "host.docker.internal"),
+        # Docker without it: the computer's network address, through the bridge.
+        ({"127.0.0.1", "host.containers.internal", "host.docker.internal"}, "10.0.0.25"),
+    ],
+)
+async def test_home_assistant_in_a_container_with_its_own_network(
+    world: World,
+    fake_ha: FakeHomeAssistant,
+    tmp_path: Path,
+    unreachable: set[str],
+    reaches: str,
+) -> None:
+    fake_ha.unreachable = unreachable
+    ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    voice_starts_here(world, fake_ha)
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "no"),
+            ("copio i suoi file", "yes"),
+            ("Creo l'assistente vocale", "no"),
+            ("Ada", "yes"),
+            ("Bruno", "guest"),
+            ("Presa caldaia", "no"),
+            ("Tapparella soggiorno", "no"),
+            ("prove guidate", "no"),
+        ]
+    )
+
+    assert await world.installer(talk).run() is True
+
+    said = " ".join(talk.said)
+    assert "in un contenitore con una rete sua" in said
+    saved = installation.load(world.config_dir)
+    assert saved.ha_reaches == reaches
+    # The services listen on the computer's network address...
+    for unit in ("bartimaeus-whisper.container", "bartimaeus-piper.container"):
+        assert "PublishPort=10.0.0.25:" in (world.places.quadlet / unit).read_text()
+    assert (world.places.systemd / "bartimaeus.service").read_text() == serve_unit(
+        listen="10.0.0.25", port=8765
+    )
+    assert saved.serve_host == "10.0.0.25"
+    # ...and Home Assistant reaches them by the name that worked.
+    created = [m["data"] for m in fake_ha.received if m["type"] == "flow"]
+    assert {"host": reaches, "port": 10300} in created
+    assert {"host": reaches, "port": 10200} in created
+    assert created[-1] == {"url": f"http://{reaches}:8765", "secret": saved.secret}
+    assert saved.integration_address == f"http://{reaches}:8765"
+    # Every form was closed or used.
+    assert fake_ha.flows == {}
+
+
+async def test_a_container_found_when_connecting_bartimaeus(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    """The voice was already in Home Assistant: the integration finds the container out."""
+    voice_in_home_assistant(fake_ha)
+    fake_ha.unreachable = {"127.0.0.1"}
+    ha_config_folder(fake_ha, tmp_path)
+    restart_loads_the_integration(fake_ha)
+    listening: list[str] = []
+
+    async def serve_answers(url: str, secret: str) -> bool:
+        listening.append(url)
+        return world.serving
+
+    tools = world.tools()
+    tools.serve_answers = serve_answers
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+            ("come servizio", "yes"),
+            ("linger", "no"),
+            ("copio i suoi file", "yes"),
+            ("Creo l'assistente vocale", "no"),
+            ("Ada", "yes"),
+            ("Bruno", "guest"),
+            ("Presa caldaia", "no"),
+            ("Tapparella soggiorno", "no"),
+            ("prove guidate", "no"),
+        ]
+    )
+    installer = Installer(
+        talk, tools, config_dir=world.config_dir, page_origin=ORIGIN,
+        model="claude-haiku-5-5", policy=load_policy(),
+    )  # fmt: skip
+    assert await installer.run() is True
+    saved = installation.load(world.config_dir)
+    assert saved.ha_reaches == "host.containers.internal"
+    assert "--host 10.0.0.25" in (world.places.systemd / "bartimaeus.service").read_text()
+    assert listening[-1] == "http://10.0.0.25:8765"
+    assert saved.integration_address == "http://host.containers.internal:8765"
+
+
+async def test_a_firewall_between_two_computers_is_said(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    voice_in_home_assistant(fake_ha)
+    fake_ha.integrations.add("bartimaeus")
+    fake_ha.unreachable = {"10.0.0.25"}
+    world.serving = True
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("faster_whisper", "yes"),
+        ]
+    )
+    assert await world.installer(talk, this_computer=False).run() is False
+    said = " ".join(talk.said)
+    assert "Home Assistant non raggiunge Bartimaeus all'indirizzo 10.0.0.25:8765" in said
+    assert "porta 8765" in said
+    assert "contenitore" not in said
+    assert installation.load(world.config_dir).ha_reaches is None

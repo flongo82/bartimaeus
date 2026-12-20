@@ -63,6 +63,11 @@ VOICE_START = 900.0
 SERVE_START = 60.0
 HA_RESTART = 300.0
 POLL = 3.0
+# An address outside the house (TEST-NET-1): only to ask which of this
+# computer's addresses leads out; nothing is sent to it.
+OUTSIDE = "192.0.2.1"
+# How a container calls the computer it runs on: Podman's name, then Docker's.
+CONTAINER_HOST_NAMES = ("host.containers.internal", "host.docker.internal")
 
 
 class Stop(Exception):
@@ -323,12 +328,64 @@ class Installer:
     def ha_host(self) -> str:
         return urlsplit(self.saved.ha_url or "").hostname or ""
 
+    def _on_this_computer(self) -> bool:
+        return self.tools.is_this_computer(self.ha_host)
+
     def _listen_address(self) -> str:
-        """Where Home Assistant reaches this computer's services."""
-        host = self.ha_host
-        return (
-            "127.0.0.1" if self.tools.is_this_computer(host) else self.tools.address_towards(host)
-        )
+        """Where this computer's services listen for Home Assistant."""
+        if not self._on_this_computer():
+            return self.tools.address_towards(self.ha_host)
+        if self.saved.ha_reaches is not None:
+            # Home Assistant in a container with a network of its own.
+            return self.tools.address_towards(OUTSIDE)
+        return "127.0.0.1"
+
+    def _reach_address(self) -> str:
+        """The address Home Assistant reaches this computer's services at."""
+        return self.saved.ha_reaches or self._listen_address()
+
+    async def _add_reachable(
+        self,
+        handler: str,
+        answer: Callable[[str], dict[str, Any]],
+        rebind: Callable[[str], Awaitable[bool]],
+    ) -> tuple[house.FlowResult, str | None]:
+        """Set up an integration whose form wants this computer's address, with an
+        address Home Assistant reaches: the result, and that address.
+
+        Home Assistant on this computer, in a container with a network of its
+        own, does not reach 127.0.0.1: there it is the container itself. Then
+        this computer's services listen on its network address instead
+        (`rebind`), and Home Assistant gets the names containers have for the
+        computer they run on, then that address.
+        """
+        url = self.saved.ha_url or ""
+        hosts = [self._reach_address()]
+        result = await house.add_entry(url, self._token(), handler, [answer(h) for h in hosts])
+        lan = self.tools.address_towards(OUTSIDE)
+        if (
+            not result.cannot_connect
+            or not self._on_this_computer()
+            or self.saved.ha_reaches is not None
+            or lan.startswith("127.")
+        ):
+            return result, hosts[0] if result.created else None
+        self.talk.say(self.t("ha_in_container", address=lan))
+        if not await rebind(lan):
+            return result, None
+        hosts = [*CONTAINER_HOST_NAMES, lan]
+        result = await house.add_entry(url, self._token(), handler, [answer(h) for h in hosts])
+        if not result.created or result.used is None:
+            await rebind("127.0.0.1")  # as it was
+            return result, None
+        self._save(ha_reaches=hosts[result.used])
+        return result, hosts[result.used]
+
+    def _cannot_reach(self, result: house.FlowResult, what: str, host: str, port: int) -> bool:
+        """Say that Home Assistant does not reach a service; False if that was not the problem."""
+        if result.cannot_connect:
+            self.talk.say(self.t("ha_cannot_reach", what=what, address=f"{host}:{port}", port=port))
+        return result.cannot_connect
 
     # --- 3. Claude ----------------------------------------------------------------------
 
@@ -366,14 +423,32 @@ class Installer:
         if not use_here and not await self._voice_services(listen):
             self.talk.say(self.t("voice_skipped"))
             return
-        for port in (computer.WHISPER_PORT, computer.PIPER_PORT):
-            result = await house.add_entry(
-                self.saved.ha_url or "", self._token(), "wyoming", {"host": listen, "port": port}
+        for what, port in (("Whisper", computer.WHISPER_PORT), ("Piper", computer.PIPER_PORT)):
+            result, _ = await self._add_reachable(
+                "wyoming", lambda host, port=port: {"host": host, "port": port}, self._rebind_voice
             )
             if result.created:
                 self.talk.say(self.t("voice_added", name=result.title or "Wyoming"))
+            elif self._cannot_reach(result, what, self._reach_address(), port):
+                raise Stop
         self.engines = await house.engines(self.client, self.language)
         await self._speech_hints()
+
+    async def _rebind_voice(self, listen: str) -> bool:
+        """The setup's Whisper and Piper, listening at `listen` from now on;
+        False if they are not the setup's."""
+        places = self.tools.places
+        units = ((computer.WHISPER, computer.WHISPER_PORT), (computer.PIPER, computer.PIPER_PORT))
+        if not all(computer.is_setup_unit(places.quadlet / f"{u}.container") for u, _ in units):
+            return False
+        services = Services(self.tools.shell, places)
+        for unit, port in units:
+            computer.listen_on(places.quadlet / f"{unit}.container", listen)
+            if await services.start(f"{unit}.service") is not None or not await self._wait(
+                lambda port=port: self.tools.wyoming_answers(listen, port), VOICE_START
+            ):
+                return False
+        return True
 
     async def _speech_hints(self) -> None:
         """The house's names for the setup's Whisper, if it is the one in use here."""
@@ -526,7 +601,8 @@ class Installer:
         assert self.client is not None
         if not await house.has_integration(self.client, INTEGRATION):
             await self._install_integration()
-        address = f"http://{self.saved.serve_host}:{self.saved.serve_port}"
+        port = self.saved.serve_port
+        address = f"http://{self._reach_address()}:{port}"
         for entry in await house.entries(self.client, INTEGRATION):
             if entry.get("state") == "loaded" and self.saved.integration_address == address:
                 self.talk.say(self.t("integration_ready"))
@@ -535,18 +611,38 @@ class Installer:
             if not await self._yes(self.t("integration_other")):
                 raise Stop
             await self.client.command("config_entries/delete", entry_id=entry["entry_id"])
-        result = await house.add_entry(
-            self.saved.ha_url or "",
-            self._token(),
+        result, host = await self._add_reachable(
             INTEGRATION,
-            {"url": address, "secret": self.saved.secret},
+            lambda host: {"url": f"http://{host}:{port}", "secret": self.saved.secret},
+            self._rebind_serve,
         )
-        if not result.created:
-            reason = (result.errors or {}).get("base") or result.reason or result.type
-            self.talk.say(self.t("integration_failed", reason=reason))
+        if not result.created or host is None:
+            if not self._cannot_reach(result, "Bartimaeus", self._reach_address(), port or 0):
+                reason = (result.errors or {}).get("base") or result.reason or result.type
+                self.talk.say(self.t("integration_failed", reason=reason))
             raise Stop
-        self._save(integration_address=address)
+        self._save(integration_address=f"http://{host}:{port}")
         self.talk.say(self.t("integration_ready"))
+
+    async def _rebind_serve(self, listen: str) -> bool:
+        """`bartimaeus serve`, listening at `listen` from now on; False if the
+        setup did not install it."""
+        systemd = self.tools.places.systemd
+        if not computer.is_setup_unit(systemd / f"{computer.SERVE}.service"):
+            return False
+        port = self.saved.serve_port or self.serve_port
+        services = Services(self.tools.shell, self.tools.places)
+        services.write_unit(
+            systemd, f"{computer.SERVE}.service", computer.serve_unit(listen=listen, port=port)
+        )
+        secret = self.saved.secret or ""
+        address = f"http://{listen}:{port}"
+        if await services.start(f"{computer.SERVE}.service") is not None or not await self._wait(
+            lambda: self.tools.serve_answers(address, secret), SERVE_START
+        ):
+            return False
+        self._save(serve_host=listen)
+        return True
 
     async def _install_integration(self) -> None:
         assert self.client is not None

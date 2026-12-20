@@ -66,6 +66,9 @@ class Installation:
     declined: tuple[str, ...] = ()
     # The names of the house given to the setup's Whisper (see speech_hints).
     speech_hints: str | None = None
+    # How Home Assistant calls this computer when it runs here in a container
+    # with a network of its own ("host.containers.internal"); None otherwise.
+    ha_reaches: str | None = None
 
     @property
     def signed_in(self) -> bool:
@@ -131,6 +134,7 @@ def _check(installation: Installation, folder: Path) -> None:
         "serve_host",
         "integration_address",
         "speech_hints",
+        "ha_reaches",
     ):
         value = getattr(installation, name)
         if value is not None and not isinstance(value, str):

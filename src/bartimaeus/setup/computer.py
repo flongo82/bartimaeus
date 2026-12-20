@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -38,6 +39,8 @@ CUDA_LIBS = "cuda-libs"
 # The names of the house for Whisper (see bartimaeus.speech_hints), in its data folder.
 PROMPT_FILE = "prompt.txt"
 PROMPT_ENV = "WYO_WHISPER_INITIAL_PROMPT_FILE"
+# How the units the setup writes begin: only those it may change.
+SETUP_MARK = "# Written by `bartimaeus setup`"
 QUADLET = ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet")
 CDI = ("/etc/cdi", "/var/run/cdi")
 # What the voice services download, roughly, for the question to the user.
@@ -166,7 +169,7 @@ def is_this_computer(host: str) -> bool:
 def whisper_unit(places: Places, *, listen: str, language: str, card: bool) -> str:
     folder = places.data / "whisper"
     common = f"""\
-# Written by `bartimaeus setup`: run it again to change it.
+{SETUP_MARK}: run it again to change it.
 [Unit]
 Description=Whisper speech recognition for Home Assistant (Bartimaeus)
 
@@ -198,6 +201,21 @@ Exec=--language {language} --stt-library onnx-asr --onnx-quantization int8
     return common + middle + _SERVICE.format(start=900) + "MemorySwapMax=0\n" + _INSTALL
 
 
+def is_setup_unit(path: Path) -> bool:
+    """Whether the setup wrote this unit (and so may change it)."""
+    try:
+        return path.read_text("utf-8").startswith(SETUP_MARK)
+    except OSError:
+        return False
+
+
+def listen_on(path: Path, listen: str) -> None:
+    """Make a voice service of the setup listen at another address of this computer."""
+    text = path.read_text("utf-8")
+    text = re.sub(r"^PublishPort=[^:\n]+:", f"PublishPort={listen}:", text, flags=re.M)
+    path.write_text(text, encoding="utf-8")
+
+
 def takes_prompt(places: Places) -> bool:
     """Whether the Whisper of this computer is the setup's, reading the names from a file."""
     try:
@@ -226,7 +244,7 @@ def write_prompt(places: Places, text: str) -> bool:
 def piper_unit(places: Places, *, listen: str, voice: str) -> str:
     return (
         f"""\
-# Written by `bartimaeus setup`: run it again to change it.
+{SETUP_MARK}: run it again to change it.
 [Unit]
 Description=Piper speech synthesis for Home Assistant (Bartimaeus)
 
@@ -261,7 +279,7 @@ WantedBy=default.target
 
 def serve_unit(*, listen: str, port: int, python: str = sys.executable) -> str:
     return f"""\
-# Written by `bartimaeus setup`: run it again to change it.
+{SETUP_MARK}: run it again to change it.
 [Unit]
 Description=Bartimaeus, the voice assistant for Home Assistant
 After=network-online.target

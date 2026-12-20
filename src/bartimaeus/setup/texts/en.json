@@ -29,6 +29,8 @@
   "ha_none_of_these": "None of these",
   "ha_ask_address": "Write the address you open in the browser to see Home Assistant, for example http://192.168.1.10:8123",
   "ha_no_answer": "No Home Assistant answers at {url}. Check the address and write it again.",
+  "ha_in_container": "Home Assistant is on this computer, but in a container with a network of its own: there 127.0.0.1 is the container itself. I make Bartimaeus's services listen on the computer's network address ({address}) and try the names a container has for the computer it runs on.",
+  "ha_cannot_reach": "Home Assistant does not reach {what} at {address}. If there is a firewall between Home Assistant and this computer, it must let port {port} through.",
   "ha_again": "Home Assistant: {url}, as last time.",
 
   "sign_in": "Now sign in to Home Assistant with your name and password: its page opens, and when you are done you come back here by yourself. I need an administrator user.",

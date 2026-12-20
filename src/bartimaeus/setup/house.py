@@ -14,6 +14,7 @@ the user would fill in by hand (REST, /api/config/config_entries/flow).
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -57,10 +58,17 @@ class FlowResult:
     title: str | None = None
     reason: str | None = None
     errors: dict[str, str] | None = None
+    # Which of the answers given to the form it took (see `add_entry`).
+    used: int | None = None
 
     @property
     def created(self) -> bool:
         return self.type == "create_entry"
+
+    @property
+    def cannot_connect(self) -> bool:
+        """Home Assistant could not reach the address it was given."""
+        return self.type == "form" and (self.errors or {}).get("base") == "cannot_connect"
 
 
 @dataclass(frozen=True)
@@ -233,21 +241,29 @@ async def restart(client: Commands) -> None:
 
 
 async def add_entry(
-    ha_url: str, token: TokenSource, handler: str, data: dict[str, Any]
+    ha_url: str, token: TokenSource, handler: str, answers: Sequence[dict[str, Any]]
 ) -> FlowResult:
-    """Set up an integration through its config flow, with these answers to its form."""
+    """Set up an integration through its config flow: each answer to its form in
+    turn, while Home Assistant says it cannot connect, as a user would retry."""
     headers = {"Authorization": f"Bearer {await token.access_token()}"}
     base = f"{ha_url.rstrip('/')}{FLOW_PATH}"
+    used = None
     try:
         async with aiohttp.ClientSession(timeout=TIMEOUT, headers=headers) as session:
             result = await _post(
                 session, base, {"handler": handler, "show_advanced_options": False}
             )
+            flow_id = result.get("flow_id")
+            for index, answer in enumerate(answers):
+                if result.get("type") != "form":
+                    break
+                result = await _post(session, f"{base}/{flow_id}", answer)
+                used = index
+                if (result.get("errors") or {}).get("base") != "cannot_connect":
+                    break
             if result.get("type") == "form":
-                result = await _post(session, f"{base}/{result['flow_id']}", data)
-                if result.get("type") == "form" and not result.get("errors"):
-                    # A second form nobody fills in: leave it, it is not one we know.
-                    await session.delete(f"{base}/{result['flow_id']}")
+                # A form left open, with errors or one nobody fills in: close it.
+                await session.delete(f"{base}/{result.get('flow_id') or flow_id}")
     except (aiohttp.ClientError, TimeoutError) as err:
         raise HAConnectionError(f"Cannot reach Home Assistant at {ha_url}: {err}") from err
     return FlowResult(
@@ -255,6 +271,7 @@ async def add_entry(
         title=result.get("title") or (result.get("result") or {}).get("title"),
         reason=result.get("reason"),
         errors=result.get("errors") or None,
+        used=used,
     )
 
 
