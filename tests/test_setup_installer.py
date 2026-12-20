@@ -23,9 +23,12 @@ from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
 from bartimaeus.setup.computer import (
     Places,
+    Services,
+    UnitNotOurs,
     copy_integration,
     integration_differs,
     integration_version,
+    piper_unit,
     serve_unit,
     whisper_unit,
 )
@@ -96,6 +99,8 @@ class World:
         self.config_dir = tmp_path / "config"
         self.serving = False
         self.voice_here = False
+        # (address, port) where some other program already listens.
+        self.busy: set[tuple[str, int]] = set()
         self.copied: list[Path] = []
         # The folders whose integration is not this one's: a copy makes it so.
         self.old_integration: set[Path] = set()
@@ -117,6 +122,9 @@ class World:
 
         async def wyoming(host: str, port: int) -> bool:
             return self.voice_here
+
+        async def port_open(host: str, port: int) -> bool:
+            return (host, port) in self.busy
 
         async def check_key(key: str, model: str) -> tuple[str, str] | None:
             return None if key == "sk-good" else ("rejected", "401")
@@ -180,6 +188,7 @@ class World:
             find_houses=find,
             is_home_assistant=discovery.is_home_assistant,
             wyoming_answers=wyoming,
+            port_open=port_open,
             podman=lambda: "ok",
             gpu=lambda: "ok",
             is_this_computer=lambda host: this_computer,
@@ -596,6 +605,116 @@ async def test_without_podman_it_says_what_is_missing(
     installer.tools = tools
     assert await installer.run() is False
     assert any("manca Podman" in s for s in installer.talk.said)  # type: ignore[attr-defined]
+
+
+THEIRS = "# Written by someone else\n[Container]\nContainerName=theirs\n"
+
+
+def up_to_the_voice(world: World, *after: tuple[str, Answer]) -> Scripted:
+    return Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            *after,
+        ]
+    )
+
+
+async def test_a_whisper_unit_of_someone_else_is_left_alone(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    # The developers' sandbox once had units by the setup's names.
+    world.places.quadlet.mkdir(parents=True)
+    theirs = world.places.quadlet / "bartimaeus-piper.container"
+    theirs.write_text(THEIRS)
+    talk = up_to_the_voice(world, ("come servizio", "no"))
+    assert await world.installer(talk).run() is False
+    said = " ".join(talk.said)
+    assert f"mi servirebbe il servizio {theirs}, ma c'è già e non l'ho scritto io" in said
+    assert "Senza voce Bartimaeus funziona solo per scritto" in said
+    assert theirs.read_text() == THEIRS
+    assert not (world.places.quadlet / "bartimaeus-whisper.container").exists()
+    assert not any(args[:2] == ["podman", "pull"] for args in world.shell.ran)
+
+
+async def test_a_port_another_program_uses_is_left_alone(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    world.busy.add(("127.0.0.1", 10200))
+    talk = up_to_the_voice(world, ("come servizio", "no"))
+    assert await world.installer(talk).run() is False
+    said = " ".join(talk.said)
+    assert "mi servirebbe la porta 10200 su 127.0.0.1, ma la usa già un altro programma" in said
+    assert not world.places.quadlet.exists()
+
+
+async def test_the_setups_own_whisper_and_piper_are_used_without_asking(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    world.places.quadlet.mkdir(parents=True)
+    (world.places.quadlet / "bartimaeus-whisper.container").write_text(
+        whisper_unit(world.places, listen="127.0.0.1", language="it", card=False)
+    )
+    (world.places.quadlet / "bartimaeus-piper.container").write_text(
+        piper_unit(world.places, listen="127.0.0.1", voice="it_IT-paola-medium")
+    )
+    world.voice_here = True
+    talk = up_to_the_voice(world, ("come servizio", "no"))
+    assert await world.installer(talk).run() is False
+    assert talk.answers == []
+    said = " ".join(talk.said)
+    assert "non ho installato io" not in said
+    assert "Ho aggiunto" in said
+
+
+def stop(question: Question) -> str:
+    raise Stop
+
+
+async def test_a_port_another_program_uses_moves_bartimaeus(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    # 8766 is the setup's own page: the next one is 8767.
+    world.busy.add(("127.0.0.1", 8765))
+    talk = up_to_the_voice(
+        world, ("Devo scaricare", "no"), ("come servizio", "yes"), ("linger", stop)
+    )
+    assert await world.installer(talk).run() is False
+    assert "La porta 8765 la usa già un altro programma: Bartimaeus ascolterà sulla 8767" in (
+        " ".join(talk.said)
+    )
+    unit = (world.places.systemd / "bartimaeus.service").read_text()
+    assert "--port 8767" in unit
+    assert installation.load(world.config_dir).serve_port == 8767
+
+
+async def test_a_service_unit_of_someone_else_stops_the_setup(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    world.places.systemd.mkdir(parents=True)
+    theirs = world.places.systemd / "bartimaeus.service"
+    theirs.write_text(THEIRS)
+    talk = up_to_the_voice(world, ("Devo scaricare", "no"))
+    assert await world.installer(talk).run() is False
+    assert f"Il servizio {theirs} c'è già e non l'ho scritto io" in " ".join(talk.said)
+    assert theirs.read_text() == THEIRS
+
+
+def test_a_unit_of_someone_else_is_never_overwritten(world: World) -> None:
+    world.places.systemd.mkdir(parents=True)
+    theirs = world.places.systemd / "bartimaeus.service"
+    theirs.write_text(THEIRS)
+    services = Services(world.shell, world.places)
+    with pytest.raises(UnitNotOurs):
+        services.write_unit(world.places.systemd, "bartimaeus.service", "new")
+    assert theirs.read_text() == THEIRS
+    ours = serve_unit(listen="127.0.0.1", port=8765)
+    theirs.write_text(ours)
+    services.write_unit(
+        world.places.systemd, "bartimaeus.service", "# Written by `bartimaeus setup`: x"
+    )
+    assert theirs.read_text().startswith("# Written by `bartimaeus setup`")
 
 
 async def test_no_house_found_asks_the_address(world: World, fake_ha: FakeHomeAssistant) -> None:

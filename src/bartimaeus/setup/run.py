@@ -15,11 +15,10 @@ from bartimaeus.languages import use_folder
 from bartimaeus.policy import load_policy
 from bartimaeus.server import DEFAULT_PORT
 from bartimaeus.setup.computer import Places, RealShell
-from bartimaeus.setup.installer import Installer, Tools
+from bartimaeus.setup.installer import SETUP_PORT, Installer, Tools
 from bartimaeus.setup.page import PageConversation, make_app
 from bartimaeus.setup.texts import setup_texts
 
-SETUP_PORT = 8766
 # After the last sentence, time for the page to read it before the server stops.
 LAST_WORDS = 3.0
 

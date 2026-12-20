@@ -50,9 +50,11 @@
   "key_unreachable": "Non riesco a raggiungere Claude ({reason}). Controlla la connessione a internet, poi incolla di nuovo la chiave.",
 
   "voice_in_ha": "In Home Assistant ci sono già un riconoscimento della voce ({stt}) e una sintesi della voce ({tts}). Uso questi?",
-  "voice_here": "Su questo computer rispondono già Whisper e Piper. Li aggiungo a Home Assistant?",
+  "voice_here": "Su questo computer rispondono già un Whisper e un Piper che non ho installato io. Li aggiungo a Home Assistant?",
   "voice_create": "Per la voce preparo due servizi su questo computer: Whisper, che capisce quello che dici, e Piper, che legge le risposte. Devo scaricare circa {size}, una volta sola. Procedo?",
   "voice_skipped": "Senza voce Bartimaeus funziona solo per scritto, dall'app di Home Assistant. Va bene: salto questo passo.",
+  "voice_not_ours": "Per la voce mi servirebbe il servizio {path}, ma c'è già e non l'ho scritto io: non lo tocco.",
+  "voice_port_busy": "Per la voce mi servirebbe la porta {port} su {address}, ma la usa già un altro programma: non lo tocco.",
   "voice_downloading": "Scarico {what}: può volerci qualche minuto.",
   "voice_starting": "Avvio {what}: la prima volta scarica il suo modello.",
   "voice_ready": "Whisper e Piper sono pronti.",
@@ -64,6 +66,9 @@
   "serve_linger": "Per restare acceso anche quando nessuno è entrato nel computer, Bartimaeus ha bisogno di un'impostazione del tuo utente («linger»). La attivo?",
   "serve_ready": "Bartimaeus è in ascolto per Home Assistant su {address}.",
   "serve_failed": "Bartimaeus non è partito come servizio: {reason}.",
+  "serve_not_ours": "Il servizio {path} c'è già e non l'ho scritto io: non lo tocco. Senza, Bartimaeus non può partire: chi l'ha scritto lo tolga, poi riprendiamo da qui.",
+  "serve_port_busy": "Le porte da {port} in su, su {address}, sono tutte occupate da altri programmi: Bartimaeus non ha dove ascoltare.",
+  "serve_port_moved": "La porta {port} la usa già un altro programma: Bartimaeus ascolterà sulla {other}.",
 
   "integration_copy": "Ora metto l'integrazione Bartimaeus dentro Home Assistant: copio i suoi file nella cartella di Home Assistant e poi lo riavvio, e ci vuole circa un minuto. Procedo?",
   "integration_restarting": "Riavvio Home Assistant…",

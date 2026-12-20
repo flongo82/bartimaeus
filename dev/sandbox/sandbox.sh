@@ -24,7 +24,7 @@
 #     else does: there are `bartimaeus serve`, Whisper and Piper. The rest of
 #     this computer stays out of reach.
 #   - Whisper (optional) turns speech into text for the Assist pipelines.
-#     It is a second service, bartimaeus-whisper, in its own container,
+#     It is a second service, bartimaeus-sandbox-whisper, in its own container,
 #     listening on localhost:10300 only: the audio never leaves this
 #     computer. There are two ways to install it, one at a time:
 #       install --whisper      Canary-1b-v2 on the processor. The first
@@ -38,14 +38,15 @@
 #                              Toolkit, and downloads the card's libraries
 #                              at install (about 1.3 GB) and the model at
 #                              the first start (about 1.6 GB).
-#     Models and libraries live in ~/.local/share/bartimaeus/whisper. Set
-#     BARTIMAEUS_WHISPER_DATA to use another folder.
+#     Models and libraries live in ~/.local/share/bartimaeus/sandbox-whisper.
+#     Set BARTIMAEUS_WHISPER_DATA to use another folder: "install" then keeps
+#     using it, until it is given another.
 #   - Piper, installed with Whisper, reads the replies aloud for the voice
 #     clients that do not speak them themselves (Home Assistant's app). A
-#     third service, bartimaeus-piper, on localhost:10200 only, on the
+#     third service, bartimaeus-sandbox-piper, on localhost:10200 only, on the
 #     processor. The voice is it_IT-paola-medium unless BARTIMAEUS_PIPER_VOICE
 #     says another; the first start downloads it (about 60 MB) into
-#     ~/.local/share/bartimaeus/piper. In HA it is added as a Wyoming service
+#     ~/.local/share/bartimaeus/sandbox-piper. In HA it is added as a Wyoming service
 #     (127.0.0.1, port 10200) and chosen as a pipeline's voice.
 #   - Right after boot it waits 10 seconds: Podman's first command creates
 #     its pause process (catatonit) and, if systemd reloads its units in the
@@ -74,17 +75,19 @@ URL="http://localhost:8123"
 DATA_DIR="${BARTIMAEUS_SANDBOX_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/sandbox}"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
 UNIT="$UNIT_DIR/$NAME.container"
-WHISPER_NAME="bartimaeus-whisper"
+# Not bartimaeus-whisper and bartimaeus-piper, nor their folders: those are
+# `bartimaeus setup`'s, which may run on this same computer.
+WHISPER_NAME="bartimaeus-sandbox-whisper"
 WHISPER_IMAGE="docker.io/rhasspy/wyoming-whisper:3.11.1"
-WHISPER_DIR="${BARTIMAEUS_WHISPER_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/whisper}"
+WHISPER_DIR="${BARTIMAEUS_WHISPER_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/sandbox-whisper}"
 WHISPER_UNIT="$UNIT_DIR/$WHISPER_NAME.container"
 WHISPER_PORT=10300
 WHISPER_GPU_MODEL="large-v3-turbo"
 # Inside Whisper's data folder: the NVIDIA libraries the image does not carry.
 CUDA_LIBS="cuda-libs"
-PIPER_NAME="bartimaeus-piper"
+PIPER_NAME="bartimaeus-sandbox-piper"
 PIPER_IMAGE="docker.io/rhasspy/wyoming-piper:2.5.7"
-PIPER_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/piper"
+PIPER_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/sandbox-piper"
 PIPER_UNIT="$UNIT_DIR/$PIPER_NAME.container"
 PIPER_PORT=10200
 PIPER_VOICE="${BARTIMAEUS_PIPER_VOICE:-it_IT-paola-medium}"
@@ -255,6 +258,38 @@ install_cuda_libs() {
     --target "/data/$CUDA_LIBS" "nvidia-cublas-cu12==12.*" "nvidia-cudnn-cu12==9.*"
 }
 
+current_whisper_dir() {
+  # The folder of the Whisper this script installed, if any.
+  local unit
+  for unit in "$WHISPER_UNIT" "$UNIT_DIR/bartimaeus-whisper.container"; do
+    if head -n 1 "$unit" 2>/dev/null | grep -q "^# Written by Bartimaeus's dev/sandbox/sandbox.sh"; then
+      sed -n 's|^Volume=\(.*\):/data$|\1|p' "$unit" | head -n 1
+      return
+    fi
+  done
+}
+
+move_old_voice() {
+  # Before, the sandbox used the setup's names: bartimaeus-whisper and
+  # bartimaeus-piper, with their folders. Only what this script wrote moves.
+  local old new old_dir new_dir
+  for pair in "bartimaeus-whisper $WHISPER_NAME whisper $WHISPER_DIR" \
+              "bartimaeus-piper $PIPER_NAME piper $PIPER_DIR"; do
+    read -r old new old_dir new_dir <<<"$pair"
+    old_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/$old_dir"
+    if head -n 1 "$UNIT_DIR/$old.container" 2>/dev/null \
+        | grep -q "^# Written by Bartimaeus's dev/sandbox/sandbox.sh"; then
+      systemctl --user stop "$old.service" 2>/dev/null || true
+      rm -f "$UNIT_DIR/$old.container"
+      echo "Removed the sandbox's old service $old: it is now $new."
+      if [ -d "$old_dir" ] && [ ! -e "$new_dir" ]; then
+        mv "$old_dir" "$new_dir"
+        echo "Moved $old_dir to $new_dir."
+      fi
+    fi
+  done
+}
+
 whisper_installed() {
   [ -f "$WHISPER_UNIT" ]
 }
@@ -336,6 +371,15 @@ case "${1:-}" in
       check_hints "$hints"
     fi
     mkdir -p "$DATA_DIR" "$UNIT_DIR"
+    if [ -z "${BARTIMAEUS_WHISPER_DATA:-}" ]; then
+      # The folder already in use stays, models and libraries with it; the
+      # setup's folder, used before, moves to the sandbox's own.
+      in_use="$(current_whisper_dir)"
+      if [ -n "$in_use" ] && [ "$in_use" != "${XDG_DATA_HOME:-$HOME/.local/share}/bartimaeus/whisper" ]; then
+        WHISPER_DIR="$in_use"
+      fi
+    fi
+    move_old_voice
     if [ ! -f "$DATA_DIR/configuration.yaml" ]; then
       cp "$HERE/configuration.yaml" "$DATA_DIR/configuration.yaml"
       echo "Configuration copied to $DATA_DIR."

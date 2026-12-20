@@ -137,6 +137,18 @@ async def wyoming_answers(host: str, port: int, *, timeout: float = 3.0) -> bool
             await writer.wait_closed()
 
 
+async def port_open(host: str, port: int, *, timeout: float = 1.0) -> bool:
+    """Whether some program already accepts connections at this address and port."""
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except (OSError, TimeoutError):
+        return False
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+    return True
+
+
 def address_towards(host: str) -> str:
     """This computer's address as another one sees it (no packet is sent)."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -201,6 +213,19 @@ Exec=--device cuda --language {language} --stt-library faster-whisper \
 Exec=--language {language} --stt-library onnx-asr --onnx-quantization int8
 """
     return common + middle + _SERVICE.format(start=900) + "MemorySwapMax=0\n" + _INSTALL
+
+
+class UnitNotOurs(Exception):
+    """A unit by one of the setup's names, written by someone else: never overwritten."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} was not written by the setup")
+        self.path = path
+
+
+def not_ours(path: Path) -> bool:
+    """Whether a unit by this name is there, written by someone else."""
+    return path.exists() and not is_setup_unit(path)
 
 
 def is_setup_unit(path: Path) -> bool:
@@ -334,8 +359,11 @@ class Services:
         self.places = places
 
     def write_unit(self, folder: Path, name: str, text: str) -> None:
+        """Write a unit; one by the same name that the setup did not write stays as it is."""
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
+        if path.exists() and not is_setup_unit(path):
+            raise UnitNotOurs(path)
         handle, temporary = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(text)

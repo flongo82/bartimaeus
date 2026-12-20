@@ -73,6 +73,10 @@ INTEGRATION = "bartimaeus"
 # How long to wait for a service to answer, and for Home Assistant to come back.
 VOICE_START = 900.0
 SERVE_START = 60.0
+# The setup's own page.
+SETUP_PORT = 8766
+# How many ports, from the first, are tried for Bartimaeus before giving up.
+SERVE_PORTS = 10
 HA_RESTART = 300.0
 POLL = 3.0
 # An address outside the house (TEST-NET-1): only to ask which of this
@@ -161,6 +165,7 @@ class Tools:
     find_houses: Callable[[], Awaitable[list[Found]]] = discovery.find
     is_home_assistant: Callable[[str], Awaitable[bool]] = discovery.is_home_assistant
     wyoming_answers: Callable[[str, int], Awaitable[bool]] = computer.wyoming_answers
+    port_open: Callable[[str, int], Awaitable[bool]] = computer.port_open
     podman: Callable[[], computer.Podman] = computer.podman
     gpu: Callable[[], computer.Gpu] = computer.gpu
     is_this_computer: Callable[[str], bool] = computer.is_this_computer
@@ -468,10 +473,16 @@ class Installer:
         here = await self.tools.wyoming_answers(
             listen, computer.WHISPER_PORT
         ) and await self.tools.wyoming_answers(listen, computer.PIPER_PORT)
-        use_here = here and await self._yes(self.t("voice_here"))
-        if not use_here and not await self._voice_services(listen):
-            self.talk.say(self.t("voice_skipped"))
-            return
+        # The setup's own, from an earlier run, are used without asking.
+        use_here = here and (self._voice_is_ours() or await self._yes(self.t("voice_here")))
+        if not use_here:
+            if blocked := await self._voice_blocked(listen):
+                self.talk.say(blocked)
+                self.talk.say(self.t("voice_skipped"))
+                return
+            if not await self._voice_services(listen):
+                self.talk.say(self.t("voice_skipped"))
+                return
         for what, port in (("Whisper", computer.WHISPER_PORT), ("Piper", computer.PIPER_PORT)):
             result, _ = await self._add_reachable(
                 "wyoming", lambda host, port=port: {"host": host, "port": port}, self._rebind_voice
@@ -482,6 +493,28 @@ class Installer:
                 raise Stop
         self.engines = await house.engines(self.client, self.language)
         await self._speech_hints()
+
+    def _voice_is_ours(self) -> bool:
+        quadlet = self.tools.places.quadlet
+        return all(
+            computer.is_setup_unit(quadlet / f"{unit}.container")
+            for unit in (computer.WHISPER, computer.PIPER)
+        )
+
+    async def _voice_blocked(self, listen: str) -> str | None:
+        """Why the setup cannot make its Whisper and Piper here, if it cannot: what
+        it would need is someone else's. Nothing of theirs is touched."""
+        quadlet = self.tools.places.quadlet
+        for unit, port in (
+            (computer.WHISPER, computer.WHISPER_PORT),
+            (computer.PIPER, computer.PIPER_PORT),
+        ):
+            path = quadlet / f"{unit}.container"
+            if computer.not_ours(path):
+                return self.t("voice_not_ours", path=str(path))
+            if not computer.is_setup_unit(path) and await self.tools.port_open(listen, port):
+                return self.t("voice_port_busy", port=port, address=listen)
+        return None
 
     async def _rebind_voice(self, listen: str) -> bool:
         """The setup's Whisper and Piper, listening at `listen` from now on;
@@ -629,10 +662,15 @@ class Installer:
             self._save(secret=secrets.token_urlsafe(32), integration_address=None)
         secret = self.saved.secret
         assert secret is not None
-        if (listen, self.serve_port) != (self.saved.serve_host, self.saved.serve_port):
-            self._save(serve_host=listen, serve_port=self.serve_port)
-        address = f"http://{listen}:{self.serve_port}"
-        if await self.tools.serve_answers(address, secret):
+        unit = self.tools.places.systemd / f"{computer.SERVE}.service"
+        if computer.not_ours(unit):
+            self.talk.say(self.t("serve_not_ours", path=str(unit)))
+            raise Stop
+        port, answers = await self._serve_port(listen, secret)
+        if (listen, port) != (self.saved.serve_host, self.saved.serve_port):
+            self._save(serve_host=listen, serve_port=port)
+        address = f"http://{listen}:{port}"
+        if answers:
             self.talk.say(self.t("serve_ready", address=address))
             return
         if not await self._yes(self.t("serve_ask")):
@@ -641,7 +679,7 @@ class Installer:
         services.write_unit(
             self.tools.places.systemd,
             f"{computer.SERVE}.service",
-            computer.serve_unit(listen=listen, port=self.serve_port),
+            computer.serve_unit(listen=listen, port=port),
         )
         problem = await services.start(f"{computer.SERVE}.service", enable=True)
         if problem is None and not await self._wait(
@@ -685,6 +723,31 @@ class Installer:
             raise Stop
         self._save(integration_address=f"http://{host}:{port}")
         self.talk.say(self.t("integration_ready"))
+
+    async def _serve_port(self, listen: str, secret: str) -> tuple[int, bool]:
+        """The port for Bartimaeus, and whether it already answers there.
+
+        The one chosen before, or the one asked for; if another program has it,
+        the next free one, and the user is told.
+        """
+        first = self.saved.serve_port if self.serve_port == DEFAULT_PORT else None
+        first = first or self.serve_port
+        ours = computer.is_setup_unit(self.tools.places.systemd / f"{computer.SERVE}.service")
+        for port in range(first, first + SERVE_PORTS):
+            if port == SETUP_PORT:
+                continue
+            if await self.tools.serve_answers(f"http://{listen}:{port}", secret):
+                return port, True
+            if (ours and port == self.saved.serve_port) or not await self.tools.port_open(
+                listen, port
+            ):
+                break
+        else:
+            self.talk.say(self.t("serve_port_busy", port=first, address=listen))
+            raise Stop
+        if port != first:
+            self.talk.say(self.t("serve_port_moved", port=first, other=port))
+        return port, False
 
     async def _rebind_serve(self, listen: str) -> bool:
         """`bartimaeus serve`, listening at `listen` from now on; False if the

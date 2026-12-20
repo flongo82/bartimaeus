@@ -50,9 +50,11 @@
   "key_unreachable": "I cannot reach Claude ({reason}). Check the internet connection, then paste the key again.",
 
   "voice_in_ha": "Home Assistant already has speech recognition ({stt}) and speech synthesis ({tts}). Shall I use them?",
-  "voice_here": "Whisper and Piper already answer on this computer. Shall I add them to Home Assistant?",
+  "voice_here": "A Whisper and a Piper that I did not install already answer on this computer. Shall I add them to Home Assistant?",
   "voice_create": "For the voice I prepare two services on this computer: Whisper, which understands what you say, and Piper, which reads the replies aloud. I have to download about {size}, only once. Shall I go ahead?",
   "voice_skipped": "Without voice Bartimaeus works only in writing, from Home Assistant's app. All right: I skip this step.",
+  "voice_not_ours": "For speech I would need the service {path}, but it is already there and I did not write it: I leave it alone.",
+  "voice_port_busy": "For speech I would need port {port} on {address}, but another program already uses it: I leave it alone.",
   "voice_downloading": "Downloading {what}: it may take a few minutes.",
   "voice_starting": "Starting {what}: the first start downloads its model.",
   "voice_ready": "Whisper and Piper are ready.",
@@ -64,6 +66,9 @@
   "serve_linger": "To stay on even when nobody is logged in to the computer, Bartimaeus needs a setting of your user (\"linger\"). Shall I turn it on?",
   "serve_ready": "Bartimaeus is listening for Home Assistant at {address}.",
   "serve_failed": "Bartimaeus did not start as a service: {reason}.",
+  "serve_not_ours": "The service {path} is already there and I did not write it: I leave it alone. Without it Bartimaeus cannot start: whoever wrote it should remove it, then we go on from here.",
+  "serve_port_busy": "The ports from {port} up, on {address}, are all taken by other programs: Bartimaeus has nowhere to listen.",
+  "serve_port_moved": "Another program already uses port {port}: Bartimaeus will listen on {other}.",
 
   "integration_copy": "Now I put the Bartimaeus integration into Home Assistant: I copy its files into Home Assistant's folder, then I restart Home Assistant, which takes about a minute. Shall I go ahead?",
   "integration_restarting": "Restarting Home Assistant…",
