@@ -19,10 +19,12 @@ from bartimaeus.fast_lane import (
     interpret,
     misheard_names,
     plain_names,
+    sounding_names,
 )
 from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAError
 from bartimaeus.languages import get_language
+from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Action
 
 IT = get_language("it")
@@ -631,3 +633,109 @@ async def test_a_sensitive_device_said_in_full_still_goes_to_the_agent(catalog: 
     assert client.sent == [said, asked]
     assert result.plan is None
     assert result.reason == "only partly recognized (name='basculante')"
+
+
+# The kitchen's shutter, as Home Assistant understands "abbassa la serranda della cucina".
+KITCHEN_SHUTTER = recognized(
+    "HassTurnOff",
+    ["cover.tapparella_cucina"],
+    device_class="serranda",
+    area="Cucina",
+    domain="cover",
+)
+
+
+def test_names_are_compared_as_they_sound(catalog: Catalog) -> None:
+    def heard(text: str, **among: Any) -> tuple[tuple[str, str], ...]:
+        return sounding_names(text, catalog, IT, **among)
+
+    # The words Whisper wrote on 17/12 for "serranda".
+    assert heard("se renda") == (("se renda", "serranda"),)
+    assert heard("serande") == (("serande", "serranda"),)
+    assert heard("seranda") == (("seranda", "serranda"),)
+    # Too far: the agent understands these, and the house memory keeps them.
+    assert heard("sera in") == ()
+    # Here only one word is close to a name, and to another one: a guess the
+    # user is asked about, as before.
+    assert heard("si renda") == (("renda", "tenda"),)
+    # A word that is already a name is never part of a stretch.
+    assert heard("se renda cucina") == (("se renda", "serranda"),)
+    assert heard("sala") == ()
+    # With the agent's words: only stretches that hold one of them.
+    agent = {"among": IT.agent_words}
+    assert heard("abbassa se renda", **agent) == (("se renda", "serranda"),)
+    assert heard("abbassa serande", **agent) == ()
+    assert heard("se piove abbassa la tapparella", **agent) == ()
+
+
+def test_the_sound_of_a_word() -> None:
+    assert IT.sound("Serranda") == "seranda"
+    assert IT.sound("se renda") == "serenda"
+    assert IT.sound("Chiave cucina") == "kiavekucina"
+    assert IT.sound("Città") == "cita"
+    assert EN.sound("Kitchen ceiling") == "kichenseiling"
+    assert EN.sound("Phone") == "fone"
+
+
+async def test_a_name_heard_in_two_words(catalog: Catalog) -> None:
+    heard = "Abbassa la ser randa della cucina."
+    meant = "Abbassa la serranda della cucina."
+    split = recognized("HassTurnOff", [], match=False, unmatched={"name": "ser randa "})
+    client = BySentence({heard: split, meant: KITCHEN_SHUTTER})
+
+    result = await FastLane(client, IT).propose(heard, catalog)
+
+    assert client.sent == [heard, meant]
+    assert result.plan is not None
+    assert result.plan.assumptions == ("ho inteso «ser randa» come «serranda»",)
+
+
+async def test_a_word_for_the_agent_inside_a_misheard_name(catalog: Catalog) -> None:
+    heard = "Abbassa la se renda della cucina."
+    meant = "Abbassa la serranda della cucina."
+    client = BySentence({meant: KITCHEN_SHUTTER})
+
+    result = await FastLane(client, IT).propose(heard, catalog)
+
+    # "se" was not a condition: the sentence goes to Home Assistant put right.
+    assert client.sent == [meant]
+    assert result.plan is not None
+    assert result.plan.actions == (Action("cover", "close_cover", ("cover.tapparella_cucina",)),)
+    # Still a guess: the policy asks for confirmation.
+    assert result.plan.assumptions == ("ho inteso «se renda» come «serranda»",)
+    assert result.corrections == (("se renda", "serranda"),)
+    assert result.asked_as == meant
+
+
+async def test_a_real_condition_still_goes_to_the_agent(catalog: Catalog) -> None:
+    client = BySentence({})
+    result = await FastLane(client, IT).propose("Se piove abbassa la serranda.", catalog)
+    assert client.sent == []
+    assert result.plan is None
+    assert result.reason == "it contains “se”"
+
+
+async def test_not_recognized_put_right_keeps_the_agent_word_reason(catalog: Catalog) -> None:
+    client = BySentence({})
+    result = await FastLane(client, IT).propose("Abbassa la se renda della cucina.", catalog)
+    assert client.sent == ["Abbassa la serranda della cucina."]
+    assert result.plan is None
+    assert result.reason == "it contains “se”"
+
+
+async def test_what_the_house_taught_comes_before_the_agent_words(catalog: Catalog) -> None:
+    memory = HouseMemory(None)
+    for _ in range(2):
+        memory.confirm("name", "se renda", "serranda")
+    meant = "Abbassa la serranda della cucina."
+    client = BySentence({meant: KITCHEN_SHUTTER})
+
+    result = await FastLane(client, IT, memory=memory).propose(
+        "Abbassa la se renda della cucina.", catalog
+    )
+
+    assert client.sent == [meant]
+    assert result.plan is not None
+    # Confirmed twice already: no longer a guess.
+    assert result.plan.assumptions == ()
+    assert result.learned == (("se renda", "serranda"),)

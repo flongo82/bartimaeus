@@ -72,6 +72,11 @@ Assistant's recognizer in your language would not understand, with \
 - "name_links": the small words that can stand between the words of a \
 device's name when it is said in full ("lampada del comodino" for \
 "Lampada comodino"); empty if your language says names as written.
+- "sound_rules": a few [pattern, replacement] regular expressions, applied \
+in order to words written lowercase, without accents and without spaces, \
+that bring the spelling close to the sound, as the examples do (double \
+letters, letters written differently that sound the same). Only safe ones; \
+[] if your language is written as it sounds.
 """
 
 

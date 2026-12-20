@@ -131,6 +131,36 @@
   "while"
  ],
  "name_links": [],
+ "sound_rules": [
+  [
+   "ph",
+   "f"
+  ],
+  [
+   "tch",
+   "ch"
+  ],
+  [
+   "ck",
+   "k"
+  ],
+  [
+   "c(?=[eiy])",
+   "s"
+  ],
+  [
+   "c(?!h)",
+   "k"
+  ],
+  [
+   "q",
+   "k"
+  ],
+  [
+   "([a-z])\\1+",
+   "\\1"
+  ]
+ ],
  "action_phrases": {
   "turn_on": [
    "I'll turn on {names}",

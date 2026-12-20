@@ -121,6 +121,32 @@
   "dello",
   "di"
  ],
+ "sound_rules": [
+  [
+   "ch",
+   "k"
+  ],
+  [
+   "gh",
+   "g"
+  ],
+  [
+   "h",
+   ""
+  ],
+  [
+   "q",
+   "k"
+  ],
+  [
+   "c(?![ei])",
+   "k"
+  ],
+  [
+   "([a-z])\\1+",
+   "\\1"
+  ]
+ ],
  "action_phrases": {
   "turn_on": [
    "accendo {names}",

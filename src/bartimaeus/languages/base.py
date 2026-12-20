@@ -17,6 +17,8 @@ it may use. A pack that fails is not used.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from string import Formatter
@@ -249,6 +251,8 @@ class Language:
     decimal_separator: str
     number_form_rules: Mapping[str, tuple[tuple[tuple[float, float] | None, str], ...]]
     templates: Mapping[str, Any] = field(repr=False)
+    # How the language's spelling maps to sound (see `sound`).
+    sound_rules: tuple[tuple[re.Pattern[str], str], ...] = ()
 
     def __repr__(self) -> str:
         return f"<Language {self.code}>"
@@ -287,7 +291,21 @@ class Language:
         fields["compound_heads"] = MappingProxyType(_compound_heads(data))
         fields["number_form_rules"] = MappingProxyType(_number_forms(data))
         fields["templates"] = MappingProxyType(_templates(data))
+        fields["sound_rules"] = _sound_rules(data)
         return cls(**fields)
+
+    # --- Sound -----------------------------------------------------------------------
+
+    def sound(self, text: str) -> str:
+        """Words as they sound, roughly: lowercase, without accents, spaces or
+        punctuation, then the pack's `sound_rules` in order. "Se renda" and
+        "serranda" come out close in Italian, where double letters sound
+        almost single: "serenda" and "seranda"."""
+        decomposed = unicodedata.normalize("NFKD", text.lower())
+        sound = "".join(c for c in decomposed if c.isalnum() and not unicodedata.combining(c))
+        for pattern, replacement in self.sound_rules:
+            sound = pattern.sub(replacement, sound)
+        return sound
 
     # --- Grammar ---------------------------------------------------------------------
 
@@ -591,6 +609,30 @@ def _compound_heads(data: Mapping[str, Any]) -> dict[tuple[str, str], str]:
             raise PackError("'compound_heads' must be a list of [first, second, joined]")
         heads[(item[0], item[1])] = item[2]
     return heads
+
+
+def _sound_rules(data: Mapping[str, Any]) -> tuple[tuple[re.Pattern[str], str], ...]:
+    """[[pattern, replacement], ...]: regular expressions on the sound of a
+    word, applied in order. Optional: without them, spelling is the sound."""
+    value = data.get("sound_rules", [])
+    if not isinstance(value, list):
+        raise PackError("'sound_rules' must be a list of [pattern, replacement]")
+    rules = []
+    for rule in value:
+        if not (
+            isinstance(rule, list)
+            and len(rule) == 2
+            and all(isinstance(part, str) for part in rule)
+            and rule[0]
+        ):
+            raise PackError(f"'sound_rules': {rule!r} is not [pattern, replacement]")
+        try:
+            pattern = re.compile(rule[0])
+            pattern.sub(rule[1], "abcdefghijklmnopqrstuvwxyz")
+        except (re.error, IndexError) as err:
+            raise PackError(f"'sound_rules': {rule!r} is not usable ({err})") from None
+        rules.append((pattern, rule[1]))
+    return tuple(rules)
 
 
 def _number_forms(

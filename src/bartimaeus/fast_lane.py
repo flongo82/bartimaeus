@@ -19,11 +19,15 @@ The lane is cautious on purpose. One doubt and the sentence goes to the agent:
 - a slow or unavailable recognizer.
 
 Speech recognition sometimes gets a name wrong ("tappadelle" for
-"tapparelle"). When Home Assistant does not understand part of a sentence, the
-words of that part that are close to a name of the house are put right and
-Home Assistant is asked once more. A plan found that way carries the guess as
-an assumption: the policy then always asks for confirmation, and allows
-nothing red on it.
+"tapparelle"), or splits it ("se renda" for "serranda"). When Home Assistant
+does not understand part of a sentence, the stretches of that part, of one
+word or a few, that sound close to a word of the house's names are put right
+and Home Assistant is asked once more. They are compared without spaces and
+as they sound in the language (its pack's `sound_rules`: Italian double
+letters sound almost single). A plan found that way carries the guess as an
+assumption: the policy then always asks for confirmation, and allows nothing
+red on it. A word that sends a sentence to the agent ("se", "if") can be part
+of such a stretch too: "abbassa se renda" is a command, not a condition.
 
 A name is often said in full: "la lampada del comodino" for the device
 called "Lampada comodino". Home Assistant looks for the name as it is
@@ -55,7 +59,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bartimaeus.execution import is_delicate
@@ -81,6 +85,8 @@ SOURCE = "fast_lane"
 CLOSE_ENOUGH = 0.8
 # Shorter words are too easy to take for one another.
 MIN_MISHEARD = 5
+# A misheard name can come split in up to this many words ("se renda").
+MAX_SPAN = 3
 
 # Intent -> domain -> service, as Home Assistant would run it.
 _SERVICES: dict[str, dict[str, str]] = {
@@ -187,8 +193,33 @@ class FastLane:
 
     async def propose(self, text: str, catalog: Catalog) -> FastLaneResult:
         """The plan for the sentence, if it is a simple command with no doubts."""
-        if reason := agent_only(text, self._language):
+        reason = agent_only(text, self._language)
+        if not reason:
+            return await self._propose(text, catalog)
+        # A word for the agent ("se") may be a piece of a misheard name: put
+        # right by what this house taught, else by sound, and tried again.
+        learned = self._learned(text)
+        known = _put_right(text, learned)
+        if learned and not agent_only(known, self._language):
+            result = await self._propose(known, catalog)
+            if result.plan is not None:
+                return replace(
+                    result, asked_as=result.asked_as or known, learned=(*learned, *result.learned)
+                )
+        heard_as = sounding_names(text, catalog, self._language, among=self._language.agent_words)
+        corrected = _put_right(text, heard_as)
+        if not heard_as or agent_only(corrected, self._language):
             return FastLaneResult(None, reason=reason)
+        result = await self._propose(corrected, catalog)
+        if result.plan is None:
+            return replace(result, reason=reason)
+        corrections = (*heard_as, *result.corrections)
+        plan = replace(result.plan, assumptions=(self._language.misheard_as(corrections),))
+        return replace(
+            result, plan=plan, corrections=corrections, asked_as=result.asked_as or corrected
+        )
+
+    async def _propose(self, text: str, catalog: Catalog) -> FastLaneResult:
         started = self._clock()
         try:
             result = await self._recognize(text)
@@ -276,20 +307,63 @@ class FastLane:
 def misheard_names(
     result: Any, catalog: Catalog, language: Language
 ) -> tuple[tuple[str, str], ...]:
-    """Words of the part Home Assistant did not understand that are close to a
-    word of the house's names: (heard, meant)."""
+    """Stretches of the part Home Assistant did not understand that sound close
+    to a word of the house's names: (heard, meant)."""
     unmatched = result.get("unmatched_slots") if isinstance(result, Mapping) else None
     if not isinstance(unmatched, Mapping):
         return ()
-    vocabulary = house_words(catalog, language)
     found: dict[str, str] = {}
     for part in unmatched.values():
-        for word in _words(str(part)):
-            if len(word) < MIN_MISHEARD or word in vocabulary or word in found:
-                continue
-            if close := get_close_matches(word, vocabulary, n=1, cutoff=CLOSE_ENOUGH):
-                found[word] = close[0]
+        for heard, meant in sounding_names(str(part), catalog, language):
+            found.setdefault(heard, meant)
     return tuple(found.items())
+
+
+def sounding_names(
+    text: str, catalog: Catalog, language: Language, *, among: frozenset[str] = frozenset()
+) -> tuple[tuple[str, str], ...]:
+    """Stretches of one to `MAX_SPAN` words that sound close to a word of the
+    house's names, compared without spaces: (heard, meant), left to right.
+
+    A word that is already a name is never part of one. With `among`, only
+    stretches of two words or more that hold one of those words.
+    """
+    vocabulary = house_words(catalog, language)
+    # Written form or sound -> the house's word.
+    spellings = {word: word for word in vocabulary}
+    sounds: dict[str, str] = {}
+    for word in vocabulary:
+        sounds.setdefault(language.sound(word), word)
+    known = frozenset(vocabulary)
+    words = _words(text)
+    found: list[tuple[str, str]] = []
+    at = 0
+    while at < len(words):
+        best: tuple[float, int, str] | None = None
+        for size in range(1, MAX_SPAN + 1):
+            span = words[at : at + size]
+            if len(span) < size or span[-1] in known:
+                break
+            joined = "".join(span)
+            if len(joined) < MIN_MISHEARD or (among and (size < 2 or not among & set(span))):
+                continue
+            # As written or as it sounds, whichever is closer: collapsing
+            # double letters also shortens the words, and a plural
+            # ("tappadelle") can stay closer as written.
+            for heard, names in ((joined, spellings), (language.sound(joined), sounds)):
+                match = get_close_matches(heard, list(names), n=1, cutoff=CLOSE_ENOUGH)
+                if not match:
+                    continue
+                closeness = SequenceMatcher(None, heard, match[0]).ratio()
+                if best is None or closeness > best[0]:
+                    best = (closeness, size, names[match[0]])
+        if best is None:
+            at += 1
+            continue
+        _, size, meant = best
+        found.append((" ".join(words[at : at + size]), meant))
+        at += size
+    return tuple(dict(found).items())
 
 
 def house_words(catalog: Catalog, language: Language) -> list[str]:
@@ -303,7 +377,11 @@ def house_words(catalog: Catalog, language: Language) -> list[str]:
 
 def _put_right(text: str, corrections: tuple[tuple[str, str], ...]) -> str:
     for heard, meant in corrections:
-        text = re.sub(rf"(?<!\w){re.escape(heard)}(?!\w)", meant, text, flags=re.IGNORECASE)
+        # The words heard, with whatever was between them ("se, renda").
+        pattern = r"\W+".join(re.escape(word) for word in heard.split())
+        text = re.sub(
+            rf"(?<!\w){pattern}(?!\w)", lambda _, meant=meant: meant, text, flags=re.IGNORECASE
+        )
     return text
 
 
