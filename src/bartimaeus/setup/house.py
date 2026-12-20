@@ -111,17 +111,58 @@ async def has_integration(client: Commands, domain: str) -> bool:
     return True
 
 
-async def hacs_downloaded(client: Commands, full_name: str) -> bool | None:
-    """Whether HACS has downloaded this GitHub repository ("owner/name"); None
-    if there is no HACS to ask. It only reads: the setup never changes HACS."""
+async def integration_version(client: Commands, domain: str) -> str | None:
+    """The version of the integration Home Assistant has; None if it has none."""
+    try:
+        manifest = await client.command("manifest/get", integration=domain)
+    except HACommandError as err:
+        if err.code == "not_found":
+            return None
+        raise
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    return str(version) if version else None
+
+
+@dataclass(frozen=True)
+class HacsRepository:
+    """A repository in HACS's list."""
+
+    id: str
+    installed: bool
+    # HACS has a newer version than the one downloaded.
+    pending_upgrade: bool
+
+
+async def hacs_repositories(client: Commands) -> list[dict[str, Any]] | None:
+    """HACS's list of integrations; None if there is no HACS to ask."""
     try:
         found = await client.command("hacs/repositories/list", categories=["integration"])
     except HACommandError:
         return None
-    return any(
-        str(r.get("full_name", "")).lower() == full_name.lower() and bool(r.get("installed"))
-        for r in found
-    )
+    return [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
+
+
+def hacs_repository(listed: Sequence[dict[str, Any]], full_name: str) -> HacsRepository | None:
+    """This GitHub repository ("owner/name") in HACS's list, if it is there."""
+    for repository in listed:
+        if str(repository.get("full_name", "")).lower() == full_name.lower():
+            return HacsRepository(
+                str(repository.get("id", "")),
+                bool(repository.get("installed")),
+                bool(repository.get("pending_upgrade")),
+            )
+    return None
+
+
+async def hacs_add(client: Commands, url: str) -> None:
+    """Add a custom repository of integrations to HACS. HACS answers nothing either
+    way: whether it took it shows in its list."""
+    await client.command("hacs/repositories/add", repository=url, category="integration")
+
+
+async def hacs_download(client: Commands, repository_id: str) -> None:
+    """Have HACS download a repository of its list, its latest version."""
+    await client.command("hacs/repository/download", repository=repository_id)
 
 
 async def engines(client: Commands, language: str) -> Engines:

@@ -26,6 +26,7 @@ Bartimaeus can find out by itself it does not ask.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -40,7 +41,7 @@ from bartimaeus import installation
 from bartimaeus.config import websocket_url
 from bartimaeus.ha.auth import RefreshToken, authorize_url, exchange_code
 from bartimaeus.ha.catalog import Catalog
-from bartimaeus.ha.client import HAAuthError, HAClient, HAError, TokenSource
+from bartimaeus.ha.client import HAAuthError, HAClient, HACommandError, HAError, TokenSource
 from bartimaeus.ha.loader import load_catalog
 from bartimaeus.installation import Installation
 from bartimaeus.languages import (
@@ -66,6 +67,8 @@ from bartimaeus.verify import BadName
 from bartimaeus.warm_up import Line, choose_names
 
 REPOSITORY = "https://github.com/flongo82/bartimaeus"
+# The same, as HACS names it.
+REPOSITORY_NAME = urlsplit(REPOSITORY).path.strip("/")
 INTEGRATION = "bartimaeus"
 # How long to wait for a service to answer, and for Home Assistant to come back.
 VOICE_START = 900.0
@@ -163,6 +166,8 @@ class Tools:
     is_this_computer: Callable[[str], bool] = computer.is_this_computer
     address_towards: Callable[[str], str] = computer.address_towards
     copy_integration: Callable[[Path], None] = computer.copy_integration
+    integration_differs: Callable[[Path], bool] = computer.integration_differs
+    integration_version: Callable[[], str] = computer.integration_version
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     check_key: KeyCheck = check_claude_key
     serve_answers: Callable[[str, str], Awaitable[bool]] = bartimaeus_answers
@@ -656,6 +661,8 @@ class Installer:
         assert self.client is not None
         if not await house.has_integration(self.client, INTEGRATION):
             await self._install_integration()
+        else:
+            await self._update_integration()
         port = self.saved.serve_port
         address = f"http://{self._reach_address()}:{port}"
         for entry in await house.entries(self.client, INTEGRATION):
@@ -699,13 +706,17 @@ class Installer:
         self._save(serve_host=listen)
         return True
 
+    async def _local_folder(self) -> Path | None:
+        """Home Assistant's configuration folder, if it is on this computer and writable."""
+        if not self.tools.is_this_computer(self.ha_host):
+            return None
+        return await computer.ha_folder(
+            self.tools.shell, str(self.house.get("config_dir") or ""), self.house
+        )
+
     async def _install_integration(self) -> None:
         assert self.client is not None
-        folder = None
-        if self.tools.is_this_computer(self.ha_host):
-            folder = await computer.ha_folder(
-                self.tools.shell, str(self.house.get("config_dir") or ""), self.house
-            )
+        folder = await self._local_folder()
         if folder is not None:
             if not await self._yes(self.t("integration_copy")):
                 raise Stop
@@ -719,25 +730,28 @@ class Installer:
         await self._integration_from_user()
 
     async def _integration_from_user(self) -> None:
-        """Home Assistant on another computer: the user brings the files, with
-        HACS or by hand, and the setup restarts Home Assistant to load them.
-
-        HACS is only read, to see whether Bartimaeus is there yet: adding a
-        repository to it would change another integration.
-        """
+        """Home Assistant on another computer. With HACS there, the setup can add
+        Bartimaeus to it and download it, after a yes; otherwise the files come from
+        the user, with HACS or by hand. Then Home Assistant restarts to load them."""
         assert self.client is not None
-        name = urlsplit(REPOSITORY).path.strip("/")
+        offer_hacs = True
         while not await house.has_integration(self.client, INTEGRATION):
-            hacs = await house.hacs_downloaded(self.client, name)
-            if not hacs:
-                key = "integration_hacs" if hacs is False else "integration_by_hand"
+            listed = await house.hacs_repositories(self.client)
+            entry = house.hacs_repository(listed or [], REPOSITORY_NAME)
+            if listed is not None and offer_hacs and not (entry and entry.installed):
+                offer_hacs = False
+                if await self._yes(self.t("integration_hacs_add", repo=REPOSITORY)):
+                    entry = await self._hacs_bring(entry)
+            if not (entry and entry.installed):
+                key = "integration_hacs" if listed is not None else "integration_by_hand"
                 await self.talk.ask(
                     Question(
                         "ok", self.t(key, repo=REPOSITORY), button=self.t("integration_hacs_done")
                     )
                 )
-                hacs = await house.hacs_downloaded(self.client, name)
-                if hacs is False:
+                listed = await house.hacs_repositories(self.client)
+                entry = house.hacs_repository(listed or [], REPOSITORY_NAME)
+                if listed is not None and not (entry and entry.installed):
                     self.talk.say(self.t("integration_hacs_missing"))
                     continue
             if not await self._yes(self.t("integration_load")):
@@ -746,10 +760,82 @@ class Installer:
             if await house.has_integration(self.client, INTEGRATION):
                 return
             self.talk.say(self.t("integration_still_missing"))
-            if hacs:
+            if entry and entry.installed:
                 # HACS has the files and Home Assistant does not load them:
                 # its log says why, and asking again would not help.
                 raise Stop
+
+    async def _hacs_bring(self, entry: house.HacsRepository | None) -> house.HacsRepository | None:
+        """Bartimaeus added to HACS's list, if it is not there, and downloaded; None if
+        HACS did not take it."""
+        assert self.client is not None
+        self.talk.say(self.t("integration_hacs_adding"))
+        if entry is None:
+            with contextlib.suppress(HACommandError):
+                await house.hacs_add(self.client, REPOSITORY)
+            listed = await house.hacs_repositories(self.client)
+            entry = house.hacs_repository(listed or [], REPOSITORY_NAME)
+            if entry is None:
+                self.talk.say(self.t("integration_hacs_add_failed"))
+                return None
+        if not await self._hacs_download(entry):
+            return None
+        return house.hacs_repository(
+            await house.hacs_repositories(self.client) or [], REPOSITORY_NAME
+        )
+
+    async def _hacs_download(self, entry: house.HacsRepository) -> bool:
+        assert self.client is not None
+        try:
+            await house.hacs_download(self.client, entry.id)
+        except HACommandError as err:
+            self.talk.say(self.t("integration_hacs_download_failed", reason=err.message))
+            return False
+        return True
+
+    async def _update_integration(self) -> None:
+        """An integration in Home Assistant older than this Bartimaeus: brought up to
+        date after a yes, the way it came: by HACS, copied here, or by the user."""
+        assert self.client is not None
+        entry = house.hacs_repository(
+            await house.hacs_repositories(self.client) or [], REPOSITORY_NAME
+        )
+        if entry is not None and entry.installed:
+            # HACS's own files: a copy over them would leave HACS believing the wrong version.
+            if not entry.pending_upgrade or not await self._yes(self.t("integration_update_hacs")):
+                return
+            if await self._hacs_download(entry):
+                await self._restart_home_assistant()
+                self.talk.say(self.t("integration_updated"))
+            return
+        folder = await self._local_folder()
+        if folder is not None:
+            if not self.tools.integration_differs(folder) or not await self._yes(
+                self.t("integration_update_copy")
+            ):
+                return
+            self.tools.copy_integration(folder)
+            await self._restart_home_assistant()
+            self.talk.say(self.t("integration_updated"))
+            return
+        old = await house.integration_version(self.client, INTEGRATION)
+        new = self.tools.integration_version()
+        if old is None or old == new:
+            return
+        await self.talk.ask(
+            Question(
+                "ok",
+                self.t("integration_update_by_hand", old=old, new=new, repo=REPOSITORY),
+                button=self.t("integration_hacs_done"),
+            )
+        )
+        if not await self._yes(self.t("integration_load")):
+            return
+        await self._restart_home_assistant()
+        if await house.integration_version(self.client, INTEGRATION) == new:
+            self.talk.say(self.t("integration_updated"))
+        else:
+            self.talk.say(self.t("integration_still_old", old=old))
 
     async def _restart_home_assistant(self) -> None:
         assert self.client is not None

@@ -57,7 +57,7 @@ Home Assistant stays where it is, often on a small computer without a graphics c
 - **Across the home network.** Home Assistant calls the PC on three ports: 8765 for Bartimaeus, 10300 for Whisper and 10200 for Piper. Bartimaeus calls Home Assistant on 8123. If the PC has a firewall, let Home Assistant's computer through on those three ports. The setup tells you when Home Assistant cannot reach them.
 - **Unencrypted.** On the home network the sentences, the secret that protects Bartimaeus and the audio travel unencrypted. Keep those three ports closed to the internet.
 - **When the PC is off,** Home Assistant works as usual: automations, the app, the dashboards. Only the Bartimaeus assistant does not answer, and Home Assistant says so. When Home Assistant restarts, or the network drops, Bartimaeus reconnects by itself.
-- **The integration** has to reach Home Assistant's own computer. You install it with HACS or by copying a folder, and the setup does the rest (see [Installation](installation.md#the-integration-on-another-computer)).
+- **The integration** has to reach Home Assistant's own computer. With HACS, the setup adds and downloads it after your yes; without HACS, you copy a folder, and the setup does the rest (see [Installation](installation.md#the-integration-on-another-computer)).
 
 With text only (configuration 6) there is no speech, so the PC needs no graphics card. Any Linux computer that stays on will do.
 

@@ -413,6 +413,29 @@ def integration_source() -> Path:
     return Path(__file__).resolve().parents[3] / "custom_components" / "bartimaeus"
 
 
+def integration_version(source: Path | None = None) -> str:
+    """The version in this integration's manifest."""
+    manifest = json.loads(((source or integration_source()) / "manifest.json").read_text("utf-8"))
+    return str(manifest["version"])
+
+
+def integration_differs(ha_config: Path, source: Path | None = None) -> bool:
+    """Whether the integration in Home Assistant's folder is not this one, file by file."""
+    source = source or integration_source()
+    target = ha_config / "custom_components" / "bartimaeus"
+    if not target.is_dir():
+        return True
+
+    def files(root: Path) -> dict[Path, bytes]:
+        return {
+            path.relative_to(root): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
+        }
+
+    return files(source) != files(target)
+
+
 async def ha_folder(shell: Shell, config_dir: str, house: dict[str, object]) -> Path | None:
     """Home Assistant's configuration folder, if this computer can write in it.
 

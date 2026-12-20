@@ -68,7 +68,7 @@ You can stop at any question and run it again later: it starts again from where 
 3. **The Claude key.** You paste it in a hidden field, and the setup checks it with a request that costs nothing. If your house speaks a language Bartimaeus does not have yet, it prepares it now, with Claude, once: its words, and the setup's own sentences. From then on the page speaks your house's language.
 4. **Speech.** If Home Assistant already has speech to text and text to speech for its language, they are used. Otherwise, after your yes, the setup installs Whisper and Piper on this computer, as Podman containers that start by themselves, and adds them to Home Assistant. With a graphics card, Whisper is also told the names of your rooms and devices, so it writes them better. Piper gets a voice for your language.
 5. **The service.** The setup makes a new secret and installs `bartimaeus serve` as a service of your user, started at once. After your yes, it also starts when the computer does, before anyone signs in.
-6. **The integration.** If Home Assistant runs on this computer, the setup copies the integration into its configuration and restarts it. Otherwise the files have to come from you, with HACS or by hand (see [below](#the-integration-on-another-computer)). The setup sees when they arrive and restarts Home Assistant, after your yes. Then it adds the integration, with Bartimaeus's address and the secret.
+6. **The integration.** If Home Assistant runs on this computer, the setup copies the integration into its configuration and restarts it. Otherwise, if Home Assistant has HACS, the setup offers to add Bartimaeus to it and download it; without HACS, the files come from you (see [below](#the-integration-on-another-computer)). Then it restarts Home Assistant, after your yes. Then it adds the integration, with Bartimaeus's address and the secret.
 7. **The pipeline.** The setup creates an Assist pipeline called "Bartimaeus", with the speech of step 4, and makes it the preferred one. It leaves "Prefer handling commands locally" off: with it on, Home Assistant would run simple commands itself, without Bartimaeus's policy and confirmations. **From here on, the questions are asked aloud too.** Say anything to Bartimaeus and it reads you the setup's question; answer aloud or on the page, as you like.
 8. **Roles.** For each person in Home Assistant with a user, you choose a role: adult, teen or guest. When you run the setup again, it asks whether you want to change anyone's role. See [Roles and permissions](configuration.md#roles-and-permissions).
 9. **Fixes.** The setup checks how your house is described in Home Assistant and proposes fixes, one at a time. Each one is applied only after your yes, and a no is remembered and never asked again.
@@ -85,12 +85,13 @@ You can stop at any question and run it again later: it starts again from where 
 The setup changes Home Assistant only where Bartimaeus needs it, and only after a yes:
 
 - the speech services (Whisper and Piper) and their Wyoming entries;
-- the Bartimaeus integration;
+- the Bartimaeus integration, and its files when Home Assistant is on the same computer;
+- in HACS, after your yes: Bartimaeus's repository, added and downloaded;
 - the "Bartimaeus" pipeline, and which pipeline is preferred;
 - "Prefer handling commands locally" in pipelines that use Bartimaeus;
 - device aliases, and which devices are exposed to Assist.
 
-It never touches automations, scripts, users and people, the network, updates, or any other integration. Rooms, names and "Show as" stay as you set them. Bartimaeus's own choices, such as roles and the colors from step 9, are saved in Bartimaeus's settings, not in Home Assistant.
+It never touches automations, scripts, users and people, the network, updates, or any other integration: in HACS it adds and downloads Bartimaeus alone. Rooms, names and "Show as" stay as you set them. Bartimaeus's own choices, such as roles and the colors from step 9, are saved in Bartimaeus's settings, not in Home Assistant.
 
 ## Notes for your architecture
 
@@ -100,10 +101,10 @@ Nothing to do: the setup copies the integration and restarts Home Assistant itse
 
 ### The integration on another computer
 
-The integration must be copied into Home Assistant's configuration. The setup waits for it, and tells you when it has arrived.
+The integration must reach Home Assistant's configuration.
 
-- **With HACS:** in HACS, add `https://github.com/flongo82/bartimaeus` as a custom repository of type "Integration", then download Bartimaeus. The setup reads HACS's list, sees the download and restarts Home Assistant after your yes. It does not add the repository itself, because that would change another integration.
-- **Without HACS:** copy the `custom_components/bartimaeus` folder of this repository into the `custom_components` folder of Home Assistant's configuration. For example, use the Samba or SSH add-on on Home Assistant OS. Then tell the setup, and it restarts Home Assistant.
+- **With HACS:** the setup asks whether it may add Bartimaeus (`https://github.com/flongo82/bartimaeus`) to HACS's custom repositories and download it. After your yes it does both, then restarts Home Assistant after a second yes. In HACS nothing else changes. If you say no, or HACS fails, the setup tells you how to do it in HACS yourself, and waits until it sees the download.
+- **Without HACS:** copy the `custom_components/bartimaeus` folder of this repository into the `custom_components` folder of Home Assistant's configuration. For example, use the Samba or SSH add-on on Home Assistant OS. Then tell the setup, and it restarts Home Assistant. Or install HACS (see hacs.xyz), and the setup offers to do the rest.
 
 The services on the PC listen on its network address towards Home Assistant. If a firewall stops Home Assistant, the setup says which port to let through: 8765, 10300 or 10200.
 
@@ -137,14 +138,19 @@ git pull
 systemctl --user restart bartimaeus
 ```
 
-The setup installs the integration only when it is missing. If you installed it with HACS, HACS offers its updates. If you copied it, copy the new folder again and restart Home Assistant.
+Then run `bartimaeus setup` again: it also brings the integration in Home Assistant up to date, after your yes, the way it came.
+
+- **Copied by the setup, on the same computer:** it copies the new files and restarts Home Assistant.
+- **With HACS:** when HACS has a new version, it downloads it and restarts Home Assistant.
+- **Copied by you:** when the version in Home Assistant is older, it asks you to copy the folder again, then restarts Home Assistant and checks the version.
 
 ## What has been tried
 
 The setup is new. Each step is covered by automated tests, with a fake Home Assistant and a fake computer. On a real Home Assistant it has been tried as far as the service: sign-in, the Claude key, reusing the house's own speech, and the saved settings. Still to be tried on a real house:
 
 - installing the speech services and the service on a clean computer;
-- the integration through HACS;
+- the integration through HACS, added and downloaded by the setup (possible once this version is on the main branch, which HACS downloads);
+- updating the integration;
 - the questions asked aloud, and the warm-up by voice;
 - discovery on the network (mDNS).
 

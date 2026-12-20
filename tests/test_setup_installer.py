@@ -1,6 +1,7 @@
 """The whole setup conversation, against a fake Home Assistant and a fake computer."""
 
 import asyncio
+import hashlib
 import inspect
 import json
 import socket
@@ -20,7 +21,14 @@ from bartimaeus.languages import prepared_folder, use_folder
 from bartimaeus.languages.prepare import LanguagePreparationError
 from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
-from bartimaeus.setup.computer import Places, copy_integration, serve_unit, whisper_unit
+from bartimaeus.setup.computer import (
+    Places,
+    copy_integration,
+    integration_differs,
+    integration_version,
+    serve_unit,
+    whisper_unit,
+)
 from bartimaeus.setup.discovery import Found
 from bartimaeus.setup.installer import KEEP_ROLES, Installer, Stop, Tools
 from bartimaeus.setup.page import Question
@@ -89,6 +97,9 @@ class World:
         self.serving = False
         self.voice_here = False
         self.copied: list[Path] = []
+        # The folders whose integration is not this one's: a copy makes it so.
+        self.old_integration: set[Path] = set()
+        self.integration_version = "0.2.0"
         self.shell.hooks[("systemctl", "--user", "restart", "bartimaeus.service")] = self._serve
         self.warm_ups: list[tuple[str, str, str, Any]] = []
         self.warm_up_refused = False
@@ -174,6 +185,10 @@ class World:
             is_this_computer=lambda host: this_computer,
             address_towards=lambda host: "10.0.0.25",
             copy_integration=self._copy,
+            integration_differs=lambda folder: (
+                folder in self.old_integration or folder not in self.copied
+            ),
+            integration_version=lambda: self.integration_version,
             sleep=no_sleep,
             check_key=check_key,
             serve_answers=serve_answers,
@@ -185,6 +200,7 @@ class World:
 
     def _copy(self, folder: Path) -> None:
         self.copied.append(folder)
+        self.old_integration.discard(folder)
 
     def installer(self, talk: Scripted, **tools: Any) -> Installer:
         return Installer(
@@ -476,13 +492,8 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
         voice_in_home_assistant(fake_ha)
     )
 
-    fake_ha.hacs = [{"full_name": "someone/else", "installed": True}]
+    fake_ha.hacs = [{"id": "1", "full_name": "someone/else", "installed": True}]
     restart_loads_the_integration(fake_ha)
-
-    def downloaded_with_hacs(question: Question) -> str:
-        assert fake_ha.hacs is not None
-        fake_ha.hacs.append({"full_name": "flongo82/bartimaeus", "installed": True})
-        return "ok"
 
     talk = Scripted(
         [
@@ -492,7 +503,7 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
             ("Devo scaricare circa 4 GB", "yes"),
             ("come servizio", "yes"),
             ("linger", "no"),
-            ("con HACS, che c'è già", downloaded_with_hacs),
+            ("posso aggiungere io Bartimaeus", "yes"),
             ("carichi l'integrazione", "yes"),
             ("Creo l'assistente vocale", "no"),
             ("Ada", "yes"),
@@ -505,8 +516,14 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
 
     assert await world.installer(talk, this_computer=False).run() is True
 
-    assert talk.asked[6].kind == "ok"
+    assert talk.asked[6].kind == "yes_no"
     assert "github.com/flongo82/bartimaeus" in talk.asked[6].text
+    assert fake_ha.hacs[-1] == {
+        "id": "1001",
+        "full_name": "flongo82/bartimaeus",
+        "installed": True,
+        "pending_upgrade": False,
+    }
     whisper = (world.places.quadlet / "bartimaeus-whisper.container").read_text()
     assert "PublishPort=10.0.0.25:10300:10300" in whisper
     assert "AddDevice=nvidia.com/gpu=all" in whisper
@@ -650,6 +667,46 @@ def test_the_integration_is_copied_whole(tmp_path: Path) -> None:
 
     assert sorted(p.name for p in target.iterdir()) == ["manifest.json"]
     assert [p.name for p in target.parent.iterdir()] == ["bartimaeus"]
+
+
+def test_the_integration_is_compared_file_by_file(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    (source / "translations").mkdir(parents=True)
+    (source / "manifest.json").write_text('{"version": "1.2.3"}')
+    (source / "translations" / "it.json").write_text("{}")
+    ha = tmp_path / "ha"
+
+    assert integration_differs(ha, source)
+    copy_integration(ha, source)
+    assert not integration_differs(ha, source)
+    (ha / "custom_components" / "bartimaeus" / "__pycache__").mkdir()
+    assert not integration_differs(ha, source)
+    (source / "translations" / "it.json").write_text('{"x": 1}')
+    assert integration_differs(ha, source)
+    assert integration_version(source) == "1.2.3"
+
+
+# The integration's files, for each version of its manifest. Home Assistant on
+# another computer is told to copy them again when its version is not this one's:
+# a change to the files needs a new version. A test that fails here asks for one.
+INTEGRATION_FINGERPRINTS = {
+    "0.2.0": "fb0a65d75ef01c00cae1bebe982fb46f8e677890a4b7f6aac1e9982696c48fe3",
+}
+
+
+def test_a_change_to_the_integration_changes_its_version() -> None:
+    from bartimaeus.setup.computer import integration_source
+
+    source = integration_source()
+    digest = hashlib.sha256()
+    for path in sorted(source.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            digest.update(str(path.relative_to(source)).encode() + b"\0" + path.read_bytes())
+    version = integration_version(source)
+    assert INTEGRATION_FINGERPRINTS.get(version) == digest.hexdigest(), (
+        f"The integration changed: give it a version after {version} in manifest.json, "
+        f"and add it here with {digest.hexdigest()!r}."
+    )
 
 
 def test_the_integration_shipped_is_the_repository_one() -> None:
@@ -937,9 +994,8 @@ async def test_without_hacs_the_files_come_by_hand(
     assert "L'integrazione Bartimaeus è collegata." in said
 
 
-async def test_hacs_is_read_until_bartimaeus_is_downloaded(
-    world: World, fake_ha: FakeHomeAssistant
-) -> None:
+async def test_without_a_yes_hacs_is_only_read(world: World, fake_ha: FakeHomeAssistant) -> None:
+    """The user would rather add Bartimaeus to HACS themselves: the setup waits for it."""
     fake_ha.hacs = []
     restart_loads_the_integration(fake_ha)
 
@@ -951,6 +1007,7 @@ async def test_hacs_is_read_until_bartimaeus_is_downloaded(
     talk = Scripted(
         [
             *to_the_integration(world, fake_ha),
+            ("posso aggiungere io Bartimaeus", "no"),
             ("con HACS, che c'è già", "ok"),
             ("con HACS, che c'è già", downloaded),
             ("carichi l'integrazione", "yes"),
@@ -963,6 +1020,190 @@ async def test_hacs_is_read_until_bartimaeus_is_downloaded(
     # HACS was only read.
     hacs = [m for m in fake_ha.received if str(m.get("type", "")).startswith("hacs/")]
     assert {m["type"] for m in hacs} == {"hacs/repositories/list"}
+
+
+def hacs_messages(fake_ha: FakeHomeAssistant) -> list[dict[str, Any]]:
+    return [m for m in fake_ha.received if str(m.get("type", "")).startswith("hacs/")]
+
+
+async def test_hacs_gets_bartimaeus_after_a_yes(world: World, fake_ha: FakeHomeAssistant) -> None:
+    fake_ha.hacs = []
+    restart_loads_the_integration(fake_ha)
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("posso aggiungere io Bartimaeus", "yes"),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    assert "Aggiungo Bartimaeus a HACS e lo scarico…" in talk.said
+    assert "L'integrazione Bartimaeus è collegata." in talk.said
+    changes = [m for m in hacs_messages(fake_ha) if m["type"] != "hacs/repositories/list"]
+    assert [{k: v for k, v in m.items() if k != "id"} for m in changes] == [
+        {
+            "type": "hacs/repositories/add",
+            "repository": "https://github.com/flongo82/bartimaeus",
+            "category": "integration",
+        },
+        {"type": "hacs/repository/download", "repository": "1000"},
+    ]
+
+
+async def test_bartimaeus_already_in_hacs_is_only_downloaded(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    fake_ha.hacs = [{"id": "42", "full_name": "flongo82/Bartimaeus", "installed": False}]
+    restart_loads_the_integration(fake_ha)
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("posso aggiungere io Bartimaeus", "yes"),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    changes = [m["type"] for m in hacs_messages(fake_ha) if m["type"] != "hacs/repositories/list"]
+    assert changes == ["hacs/repository/download"]
+
+
+@pytest.mark.parametrize(
+    ("trouble", "said"),
+    [
+        ("refuses", "HACS non ha preso il repository"),
+        ("download", "HACS non è riuscito a scaricare Bartimaeus (rate limit di GitHub)."),
+    ],
+)
+async def test_when_hacs_fails_the_user_does_it(
+    world: World, fake_ha: FakeHomeAssistant, trouble: str, said: str
+) -> None:
+    fake_ha.hacs = []
+    fake_ha.hacs_refuses = trouble == "refuses"
+    if trouble == "download":
+        fake_ha.hacs_download_error = "rate limit di GitHub"
+    restart_loads_the_integration(fake_ha)
+
+    def downloaded(question: Question) -> str:
+        assert fake_ha.hacs is not None
+        fake_ha.hacs[:] = [{"id": "9", "full_name": "flongo82/bartimaeus", "installed": True}]
+        return "ok"
+
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("posso aggiungere io Bartimaeus", "yes"),
+            ("con HACS, che c'è già", downloaded),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    assert any(text.startswith(said) for text in talk.said)
+    # Asked once: after a failure, HACS is not offered again.
+    assert sum("posso aggiungere io" in q.text for q in talk.asked) == 1
+
+
+def integration_there(fake_ha: FakeHomeAssistant) -> None:
+    """Home Assistant has the integration from an earlier Bartimaeus, not connected."""
+    fake_ha.integrations.add("bartimaeus")
+
+
+async def test_an_integration_copied_here_is_updated_after_a_yes(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    folder = ha_config_folder(fake_ha, tmp_path)
+    integration_there(fake_ha)
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("non è quella di questo Bartimaeus", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk).run() is True
+    assert world.copied == [folder]
+    assert "L'integrazione Bartimaeus è aggiornata." in talk.said
+    assert ("homeassistant", "restart") in [
+        (m["domain"], m["service"]) for m in fake_ha.received if m["type"] == "call_service"
+    ]
+
+    # The same files: nothing to ask about them.
+    again = Scripted(
+        [
+            ("faster_whisper", "yes"),
+            ("Creo l'assistente vocale", "no"),
+            ("cambiare il ruolo", KEEP_ROLES),
+        ]
+    )
+    assert await world.installer(again).run() is True
+    assert not any("aggiorn" in text for text in again.said)
+
+
+async def test_an_old_integration_can_stay(
+    world: World, fake_ha: FakeHomeAssistant, tmp_path: Path
+) -> None:
+    ha_config_folder(fake_ha, tmp_path)
+    integration_there(fake_ha)
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("non è quella di questo Bartimaeus", "no"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk).run() is True
+    assert world.copied == []
+    assert "L'integrazione Bartimaeus è collegata." in talk.said
+
+
+async def test_hacs_updates_the_integration_after_a_yes(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    integration_there(fake_ha)
+    fake_ha.hacs = [
+        {"id": "7", "full_name": "flongo82/bartimaeus", "installed": True, "pending_upgrade": True}
+    ]
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("HACS ha una versione nuova", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    assert [m["repository"] for m in hacs_messages(fake_ha) if "download" in m["type"]] == ["7"]
+    assert "L'integrazione Bartimaeus è aggiornata." in talk.said
+
+
+async def test_an_integration_copied_by_hand_is_copied_again(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    integration_there(fake_ha)
+    fake_ha.integration_version = "0.1.0"
+
+    def copied_again(question: Question) -> str:
+        fake_ha.integration_version = "0.2.0"
+        return "ok"
+
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("alla versione 0.1.0, questo Bartimaeus è alla 0.2.0", copied_again),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    assert "L'integrazione Bartimaeus è aggiornata." in talk.said
 
 
 async def test_files_that_home_assistant_does_not_load_stop_the_setup(

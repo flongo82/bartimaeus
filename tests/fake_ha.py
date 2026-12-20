@@ -94,6 +94,12 @@ class FakeHomeAssistant:
         self.unreachable: set[str] = set()
         # HACS's repositories ("full_name", "installed"); None: no HACS.
         self.hacs: list[dict[str, Any]] | None = None
+        # HACS refuses the repositories added to it, saying why only in its notifications.
+        self.hacs_refuses = False
+        # HACS fails to download, with this reason.
+        self.hacs_download_error: str | None = None
+        # The integration's version, as `manifest/get` says it.
+        self.integration_version = "0.2.0"
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
@@ -314,10 +320,28 @@ class FakeHomeAssistant:
                 if self.hacs is None:
                     raise CommandError("unknown_command", "Unknown command.")
                 return self.hacs
+            case "hacs/repositories/add":
+                if self.hacs is None:
+                    raise CommandError("unknown_command", "Unknown command.")
+                name = message["repository"].removeprefix("https://github.com/")
+                if not self.hacs_refuses and message["category"] == "integration":
+                    self.hacs.append(
+                        {"id": str(1000 + len(self.hacs)), "full_name": name, "installed": False}
+                    )
+                return {}
+            case "hacs/repository/download":
+                if self.hacs is None:
+                    raise CommandError("unknown_command", "Unknown command.")
+                if self.hacs_download_error is not None:
+                    raise CommandError("error", self.hacs_download_error)
+                repository = next(r for r in self.hacs if r.get("id") == message["repository"])
+                repository["installed"] = True
+                repository["pending_upgrade"] = False
+                return {}
             case "manifest/get":
                 if message["integration"] not in self.integrations:
                     raise CommandError("not_found", "Integration not found")
-                return {"domain": message["integration"]}
+                return {"domain": message["integration"], "version": self.integration_version}
             case "config_entries/get":
                 return [e for e in self.config_entries if e["domain"] == message.get("domain")]
             case "config_entries/delete":
