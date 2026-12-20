@@ -54,7 +54,7 @@
   "voice_failed": "{what} non è partito: {reason}.",
   "voice_added": "Ho aggiunto {name} a Home Assistant.",
 
-  "serve_ask": "Ora faccio partire Bartimaeus come servizio di questo computer, così riparte da solo a ogni accensione. Procedo?",
+  "serve_ask": "Ora faccio partire Bartimaeus come servizio di questo computer: riparte da solo ogni volta che entri nel computer. Procedo?",
   "serve_linger": "Per restare acceso anche quando nessuno è entrato nel computer, Bartimaeus ha bisogno di un'impostazione del tuo utente («linger»). La attivo?",
   "serve_ready": "Bartimaeus è in ascolto per Home Assistant su {address}.",
   "serve_failed": "Bartimaeus non è partito come servizio: {reason}.",

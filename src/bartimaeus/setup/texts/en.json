@@ -54,7 +54,7 @@
   "voice_failed": "{what} did not start: {reason}.",
   "voice_added": "I added {name} to Home Assistant.",
 
-  "serve_ask": "Now I start Bartimaeus as a service of this computer, so it starts again by itself every time the computer does. Shall I go ahead?",
+  "serve_ask": "Now I start Bartimaeus as a service of this computer: it starts again by itself whenever you sign in here. Shall I go ahead?",
   "serve_linger": "To stay on even when nobody is logged in to the computer, Bartimaeus needs a setting of your user (\"linger\"). Shall I turn it on?",
   "serve_ready": "Bartimaeus is listening for Home Assistant at {address}.",
   "serve_failed": "Bartimaeus did not start as a service: {reason}.",

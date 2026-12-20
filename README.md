@@ -37,7 +37,7 @@ For the chat, `ANTHROPIC_API_KEY` is enough. To connect to a real Home Assistant
 .venv/bin/bartimaeus setup
 ```
 
-It opens a page on this computer and goes through the installation as a conversation, in the browser's language. Nobody writes or edits a file. The page listens only on `127.0.0.1` (port 8766, `--port` to change it) and opens only through the link `setup` prints, which carries a one-time key; `--no-browser` prints the link without opening it. The steps:
+It opens a page on this computer and goes through the installation as a conversation, in the browser's language. Nobody writes or edits a file. The page listens only on `127.0.0.1` (port 8766, `--port` to change it) and opens only through the link `setup` prints, which carries a random key made for this run; `--no-browser` prints the link without opening it. The steps:
 
 1. **Home Assistant.** It looks for Home Assistant on the network (mDNS) and at the usual addresses, and asks which one is the house; if it finds none, it asks the address.
 2. **Sign in.** "Sign in with Home Assistant" opens Home Assistant's own sign-in page: the user signs in there, with an administrator user. Bartimaeus never sees the password; it keeps the refresh token Home Assistant gives it, and from then on asks for a new access token when the old one expires.
