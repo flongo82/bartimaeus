@@ -582,8 +582,13 @@ def _speech_after(plan: Plan, catalog: Catalog, report: ExecutionReport, lang: L
         if changed:
             parts.append(lang.rest_done(report.names(CHANGED)))
     elif changed:
-        done_part = _only(plan, changed)
-        parts.append(lang.done(describe_plan(done_part, catalog, lang, done=True)))
+        # A blind that is still closing is not closed yet: "I'm closing it", not "done".
+        moving = [r.entity_id for r in report.results if r.status is Status.MOVING]
+        if done := [e for e in changed if e not in moving]:
+            parts.append(lang.done(describe_plan(_only(plan, done), catalog, lang, done=True)))
+        if moving:
+            underway = describe_plan(_only(plan, moving), catalog, lang)
+            parts.append(f"{upper_first(underway)}.")
     if unverified := report.names([Status.UNVERIFIED]):
         parts.append(lang.unverified(unverified))
     if already := report.names([Status.ALREADY]):

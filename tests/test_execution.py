@@ -364,7 +364,8 @@ async def test_a_timed_out_command_that_worked_anyway_is_done(catalog: Catalog) 
 
 async def test_unpredictable_services_are_not_verified(catalog: Catalog) -> None:
     services = FakeServices(catalog, lambda entity_id, action: None)
-    plan = Plan((Action("cover", "stop_cover", ("cover.tapparella_cucina",)),))
+    # The slats' angle: the state does not show it.
+    plan = Plan((Action("cover", "stop_cover_tilt", ("cover.tapparella_cucina",)),))
 
     report = await executor_for(catalog, services, verify_timeout=5).execute(plan)
 
@@ -517,6 +518,40 @@ def test_opening_a_lock_may_end_unlocked() -> None:
 def test_toggling_a_moving_cover_is_not_predicted(catalog: Catalog) -> None:
     moving = replace(catalog.entities["cover.tapparella_cucina"], state="closing")
     assert expectation(moving, [Action("cover", "toggle", (moving.entity_id,))]) is None
+
+
+STOP = Plan((Action("cover", "stop_cover", ("cover.tapparella_cucina",)),))
+
+
+async def test_stopping_a_still_blind_finds_it_already_still(catalog: Catalog) -> None:
+    services = FakeServices(catalog, lambda entity_id, action: None)
+
+    report = await executor_for(catalog, services).execute(STOP)
+
+    assert statuses(report) == {"cover.tapparella_cucina": Status.ALREADY}
+
+
+async def test_stopping_a_moving_blind_is_seen(catalog: Catalog) -> None:
+    blind = catalog.entities["cover.tapparella_cucina"]
+    catalog.entities[blind.entity_id] = replace(blind, state="closing")
+
+    def stops(entity_id: str, action: Action) -> Mapping[str, Any]:
+        return {"state": "open", "attributes": dict(blind.attributes)}
+
+    report = await executor_for(catalog, FakeServices(catalog, stops)).execute(STOP)
+
+    assert statuses(report) == {"cover.tapparella_cucina": Status.DONE}
+
+
+async def test_stopping_a_blind_with_an_assumed_state_is_unverified(catalog: Catalog) -> None:
+    # A blind on radio remote control: "open" is only the last command.
+    assumed(catalog, "cover.tapparella_cucina")
+    services = FakeServices(catalog, lambda entity_id, action: None)
+
+    report = await executor_for(catalog, services).execute(STOP)
+
+    assert services.calls
+    assert statuses(report) == {"cover.tapparella_cucina": Status.UNVERIFIED}
 
 
 def test_any_on_state_satisfies_turn_on(catalog: Catalog) -> None:

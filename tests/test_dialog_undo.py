@@ -337,7 +337,7 @@ async def test_a_garage_still_moving_is_mentioned(catalog: Catalog, clock: Clock
     turn = await brain.handle(session, "sì")
 
     assert turn.speech == (
-        "Fatto: ho chiuso Basculante garage. "
+        "Chiudo Basculante garage. "
         "Basculante garage non ha ancora finito: controlla che arrivi in fondo."
     )
 

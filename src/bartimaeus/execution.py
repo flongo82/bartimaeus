@@ -377,6 +377,15 @@ _MOVING = {"closed": "closing", "open": "opening", "locked": "locking", "unlocke
 
 _NOT_ON = OFF_STATES | {"unavailable", "unknown"}
 
+# A stop takes a device out of these states: in none of them, it is already still.
+_STOPS: Mapping[tuple[str, str], frozenset[str]] = {
+    ("cover", "stop_cover"): frozenset({"opening", "closing"}),
+    ("vacuum", "stop"): frozenset({"cleaning", "returning"}),
+    ("vacuum", "pause"): frozenset({"cleaning", "returning"}),
+    ("media_player", "media_stop"): frozenset({"playing", "paused", "buffering"}),
+    ("media_player", "media_pause"): frozenset({"playing", "buffering"}),
+}
+
 
 @dataclass(frozen=True)
 class Expectation:
@@ -392,6 +401,8 @@ class Expectation:
     changed_from: str | None = None
     # Other states that count as success (e.g. "unlocked" after opening a lock).
     accepted: frozenset[str] = frozenset()
+    # For stops: it is enough that the state is none of these ("opening", "closing").
+    leaves: frozenset[str] = frozenset()
 
 
 def expectation(entity: Entity, actions: Sequence[Action]) -> Expectation | None:
@@ -402,6 +413,8 @@ def expectation(entity: Entity, actions: Sequence[Action]) -> Expectation | None
         return Expectation(entity.state, changed_from=entity.state)
     if entity.domain in ("script", "automation"):
         return None  # a quick script's state is back to "off" before anyone looks
+    if len(actions) == 1 and (stops := _STOPS.get((entity.domain, actions[0].service))):
+        return Expectation(entity.state, leaves=stops)
     for action in actions:
         if action.service not in PREDICTABLE:
             return None
@@ -451,6 +464,9 @@ def check(entity: Entity | None, exp: Expectation) -> Status | None:
         return None
     if exp.changed_from is not None:
         return Status.DONE if entity.state != exp.changed_from else None
+    if exp.leaves:
+        still = entity.state not in exp.leaves | {"unavailable", "unknown"}
+        return Status.DONE if still else None
     if exp.any_on:
         state_ok = entity.state not in _NOT_ON
     elif exp.state in OFF_STATES:
