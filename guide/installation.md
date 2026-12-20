@@ -146,9 +146,11 @@ Then run `bartimaeus setup` again: it also brings the integration in Home Assist
 
 ## What has been tried
 
-The setup is new. Each step is covered by automated tests, with a fake Home Assistant and a fake computer. On a real Home Assistant it has been tried as far as the service: sign-in, the Claude key, reusing the house's own speech, and the saved settings. Still to be tried on a real house:
+The setup is new. Each step is covered by automated tests, with a fake Home Assistant and a fake computer. On a real Home Assistant it has been tried as far as the service: sign-in, the Claude key, reusing the house's own speech, and the saved settings.
 
-- installing the speech services and the service on a clean computer;
+On a clean computer (a new Ubuntu 26.04 virtual machine, without a graphics card, with Home Assistant in a container) it has been tried as far as the roles. It installed Whisper on the processor, Piper and the service. It copied the integration, reached Home Assistant from its container, and made the "Bartimaeus" pipeline. Then a command ran through all of them. Still to be tried:
+
+- installing speech with a graphics card;
 - the integration through HACS, added and downloaded by the setup (possible once this version is on the main branch, which HACS downloads);
 - updating the integration;
 - the questions asked aloud, and the warm-up by voice;

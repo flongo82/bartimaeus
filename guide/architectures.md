@@ -81,7 +81,7 @@ Ogion is the default way to talk to Bartimaeus, but it is still a personal app. 
 
 ### The Home Assistant app, by voice
 
-In the official Home Assistant app, open Assist and choose the "Bartimaeus" assistant. Then tap the microphone and speak. The app sends the audio to Home Assistant, Whisper on the PC writes it down, and the reply comes back spoken if the pipeline has a voice. The setup gives it Piper's voice for the house's language.
+In the official Home Assistant app, open Assist and choose the "Bartimaeus" assistant. Then tap the microphone and speak. The app sends the audio to Home Assistant, Whisper on the PC writes it down, and the reply comes back spoken if the pipeline has a voice. The setup gives it Piper's voice for the house's language. When Bartimaeus asks for a confirmation, tap the microphone again to answer: the app does not reopen it by itself.
 
 - **The app's wake word.** Recent versions of the app have an experimental wake word of their own ("Hey Nabu", "Hey Jarvis", "Hey Mycroft"). It works with the phone locked, uses more battery, and needs Home Assistant as the phone's default assistant.
 - **It remembers the last assistant.** The app, like Home Assistant's web page, opens the last assistant used, not the preferred one. Choose "Bartimaeus" once, and it stays.
@@ -116,7 +116,7 @@ Each configuration can also work with the phone away from home, if your Home Ass
 | | Configuration | Tried |
 |---|---|---|
 | 1 | One computer, Ogion | Used a lot by voice, with a development build of Ogion connected to the PC by USB. Not yet over Wi-Fi. |
-| 2 | One computer, the Home Assistant app | Commands by voice work, and the reply is read aloud. Answering a confirmation by voice failed in the first test. The changes made for it since (the reply's format, a question tied to who asked it) have not been tried with the app yet. |
+| 2 | One computer, the Home Assistant app | Commands by voice work, and the reply is read aloud. A confirmation is answered by voice, in the same conversation, but the app does not reopen the microphone after the question: tap it to say yes. |
 | 3 | One computer, text | Tried, commands and confirmations, from the browser. |
 | 4 | Two machines, Ogion | Not yet. |
 | 5 | Two machines, the Home Assistant app | Not yet. |
