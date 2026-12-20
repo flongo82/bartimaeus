@@ -147,6 +147,12 @@
    "\\1"
   ]
  ],
+ "command_phrases": {
+  "turn_on": "accendi {name}",
+  "turn_off": "spegni {name}",
+  "open": "apri {name}",
+  "close": "chiudi {name}"
+ },
  "action_phrases": {
   "turn_on": [
    "accendo {names}",

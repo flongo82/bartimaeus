@@ -77,6 +77,8 @@ in order to words written lowercase, without accents and without spaces, \
 that bring the spelling close to the sound, as the examples do (double \
 letters, letters written differently that sound the same). Only safe ones; \
 [] if your language is written as it sounds.
+- "command_phrases": how people give the four commands, with {name} for \
+the device's name, as the examples do.
 """
 
 

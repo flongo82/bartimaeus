@@ -57,6 +57,7 @@ from bartimaeus.ha.loader import (
     load_catalog,
     sample_house,
 )
+from bartimaeus.lane_check import format_results, house_commands, try_commands
 from bartimaeus.languages import (
     Language,
     UnsupportedLanguage,
@@ -211,6 +212,16 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="only the last N days (default: the whole log)",
     )
+    lane = commands.add_parser(
+        "lane",
+        help="try the fast lane on commands made from this house's names "
+        "(free: Home Assistant only recognizes them, nothing runs)",
+    )
+    lane.add_argument(
+        "--no-misheard",
+        action="store_true",
+        help="only the names as they are written, not as speech recognition gets them wrong",
+    )
     evals = commands.add_parser(
         "evals",
         help="measure agent and policy on the eval set (uses the Claude API, so it costs)",
@@ -258,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         "serve": _serve,
         "log": _log,
         "report": _report,
+        "lane": _lane,
         "evals": _evals,
     }
     try:
@@ -1053,6 +1065,27 @@ def _turn_details(turn: Turn, model: str) -> str:
             + (f"; tools: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
         )
     return "\n".join(lines)
+
+
+async def _lane(settings: Settings, args: argparse.Namespace) -> int:
+    args.sample_house = False
+    async with _catalog_source(settings, args) as source:
+        assert source.ha is not None
+        catalog = source.catalog()
+        language = _language(settings, source.language)
+        if not language.command_phrases:
+            print(f"The {language.name} pack has no command phrases to make commands with.")
+            return 1
+        commands, sensitive = house_commands(catalog, language, misheard=not args.no_misheard)
+        lane = FastLane(source.ha, language)
+        await lane.warm_up()
+        print(
+            f"{source.origin}: {len(commands)} commands made from the names of the house "
+            f"({sensitive} sensitive devices left out: the fast lane never takes them)."
+        )
+        print()
+        print(format_results(await try_commands(lane, catalog, commands)))
+    return 0
 
 
 async def _report(settings: Settings, args: argparse.Namespace) -> int:

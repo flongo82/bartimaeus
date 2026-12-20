@@ -253,6 +253,9 @@ class Language:
     templates: Mapping[str, Any] = field(repr=False)
     # How the language's spelling maps to sound (see `sound`).
     sound_rules: tuple[tuple[re.Pattern[str], str], ...] = ()
+    # Commands as people give them, with {name}: "turn_on", "turn_off", "open",
+    # "close". Only to measure the fast lane on a house (`bartimaeus lane`).
+    command_phrases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     def __repr__(self) -> str:
         return f"<Language {self.code}>"
@@ -292,6 +295,7 @@ class Language:
         fields["number_form_rules"] = MappingProxyType(_number_forms(data))
         fields["templates"] = MappingProxyType(_templates(data))
         fields["sound_rules"] = _sound_rules(data)
+        fields["command_phrases"] = MappingProxyType(_command_phrases(data))
         return cls(**fields)
 
     # --- Sound -----------------------------------------------------------------------
@@ -609,6 +613,22 @@ def _compound_heads(data: Mapping[str, Any]) -> dict[tuple[str, str], str]:
             raise PackError("'compound_heads' must be a list of [first, second, joined]")
         heads[(item[0], item[1])] = item[2]
     return heads
+
+
+COMMANDS = ("turn_on", "turn_off", "open", "close")
+
+
+def _command_phrases(data: Mapping[str, Any]) -> dict[str, str]:
+    """Optional: a pack prepared before had none."""
+    value = data.get("command_phrases", {})
+    if not isinstance(value, Mapping):
+        raise PackError("'command_phrases' must be an object")
+    for key, phrase in value.items():
+        if key not in COMMANDS:
+            raise PackError(f"'command_phrases': unknown {key!r} (one of {', '.join(COMMANDS)})")
+        if not isinstance(phrase, str) or placeholders(phrase) != {"name"}:
+            raise PackError(f"'command_phrases': {key!r} must say {{name}}, only that")
+    return dict(value)
 
 
 def _sound_rules(data: Mapping[str, Any]) -> tuple[tuple[re.Pattern[str], str], ...]:

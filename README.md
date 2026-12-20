@@ -74,6 +74,7 @@ What `setup` saves goes in `~/.config/bartimaeus/` (`XDG_CONFIG_HOME`): `setting
 .venv/bin/bartimaeus chat --execute --details                    # really runs on HA (asks for confirmation at start)
 .venv/bin/bartimaeus log -n 20                                   # the last 20 sentences of the audit log
 .venv/bin/bartimaeus report --days 7                             # the last week, summed up
+.venv/bin/bartimaeus lane                                        # the fast lane on commands made from the house's names (free)
 .venv/bin/bartimaeus serve                                       # answer Home Assistant's Assist (dry run)
 ```
 
@@ -118,7 +119,7 @@ It is cautious on purpose: any doubt and the agent decides. These go to the agen
 - a name shared by several devices;
 - custom sentences and HA automations.
 
-Then, at the next sentence, the agent is told what was done without it. In a measurement on the sandbox HA (Home Assistant 2026.11.1, the sample house in Italian), the lane took 27 of 103 sentences of the eval set and got none of them wrong. The script for that measurement is not in the repository yet, and `bartimaeus evals` runs without the lane, because the sample house has no HA to recognize sentences: take the number as an indication, not as a result anyone can repeat. HA recognizes a device by name only if it is exposed to Assist and its aliases include the name too. `--no-fast-lane` sends everything to the agent, for comparison.
+Then, at the next sentence, the agent is told what was done without it. In a measurement on the sandbox HA (Home Assistant 2026.11.1, the sample house in Italian), the lane took 27 of 103 sentences of the eval set and got none of them wrong. The script for that measurement is not in the repository yet, and `bartimaeus evals` runs without the lane, because the sample house has no HA to recognize sentences: take the number as an indication, not as a result anyone can repeat. What can be repeated on any house is `bartimaeus lane`: it makes, from the house's own names, the commands to turn each light, switch and fan on and off and to open and close each cover, by name and by alias, and with the name heard wrong (a double letter lost, a word split in two, a hard sound softened), and tries them on the lane. Only Home Assistant's recognizer sees them: nothing runs and Claude is not called. It says, for each kind of sentence, how many the lane took right, took wrong and left to the agent, and why. On the sandbox HA with the sample house: 52 of 60 taken right, none wrong; the 8 left were all for a device whose name was missing from its aliases, which `verify` and the setup point out. HA recognizes a device by name only if it is exposed to Assist and its aliases include the name too. `--no-fast-lane` sends everything to the agent, for comparison.
 
 ### Audit log
 
@@ -305,6 +306,7 @@ server.py (serve, for HA) ─► dialog.py (Brain)
 | [`undo.py`](src/bartimaeus/undo.py) | The state before each command, and the plan that puts it back. |
 | [`audit.py`](src/bartimaeus/audit.py) | The audit log. |
 | [`report.py`](src/bartimaeus/report.py) | `bartimaeus report`: the audit log summed up. |
+| [`lane_check.py`](src/bartimaeus/lane_check.py) | `bartimaeus lane`: commands made from the house's names, tried on the fast lane. |
 | [`verify.py`](src/bartimaeus/verify.py) | `bartimaeus verify`. |
 | [`evals.py`](src/bartimaeus/evals.py) | The eval set, with the cases in [`data/evals.toml`](src/bartimaeus/data/evals.toml). |
 | [`languages/`](src/bartimaeus/languages) | The language packs. |

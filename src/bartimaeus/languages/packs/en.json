@@ -161,6 +161,12 @@
    "\\1"
   ]
  ],
+ "command_phrases": {
+  "turn_on": "turn on {name}",
+  "turn_off": "turn off {name}",
+  "open": "open {name}",
+  "close": "close {name}"
+ },
  "action_phrases": {
   "turn_on": [
    "I'll turn on {names}",
