@@ -95,6 +95,10 @@
   "role_guest": "guest",
   "role_guest_meaning": "only the harmless things",
   "roles_saved": "Roles saved. Whoever is not in the list, a guest or a voice satellite, can ask only for the harmless things.",
+  "roles_change": "Do you want to change anyone's role?",
+  "roles_change_none": "Nobody: they are fine",
+  "roles_change_person": "{name}: now {role}",
+  "role_changed": "Done: {name} is now {role}.",
 
   "fix_local_commands": "In the \"{name}\" voice assistant \"Prefer handling commands locally\" is on: Home Assistant runs the simple commands by itself, without Bartimaeus's confirmations. Shall I turn it off?",
   "fix_done": "Done.",

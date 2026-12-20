@@ -47,7 +47,7 @@ On top of the colors:
 
 The setup can also raise the color of a device whose name says more than its type, such as a heater's plug registered as a switch (step 9 of the setup).
 
-To change a role you have already given, the setup has no question yet. Until it does, a custom policy's `[users]` table wins over the role saved by the setup (see [Advanced](#advanced-settings-of-the-service)).
+To change a role you have already given, run `bartimaeus setup` again: it asks whether you want to change anyone's role, one person at a time. A custom policy's `[users]` table, if you have one, wins over the roles saved by the setup (see [Advanced](#advanced-settings-of-the-service)).
 
 ## What Bartimaeus sees
 

@@ -22,7 +22,7 @@ from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
 from bartimaeus.setup.computer import Places, copy_integration, serve_unit, whisper_unit
 from bartimaeus.setup.discovery import Found
-from bartimaeus.setup.installer import Installer, Stop, Tools
+from bartimaeus.setup.installer import KEEP_ROLES, Installer, Stop, Tools
 from bartimaeus.setup.page import Question
 from bartimaeus.setup.texts import setup_texts
 from tests.fake_ha import FakeHomeAssistant
@@ -402,13 +402,33 @@ async def test_a_second_run_asks_nothing(
         "name:cover.tapparella_soggiorno",
     )
 
-    again = Scripted([("faster_whisper", "yes")])
+    again = Scripted([("faster_whisper", "yes"), ("cambiare il ruolo", KEEP_ROLES)])
     assert await world.installer(again).run() is True
     assert again.answers == []
     said = " ".join(again.said)
     for already in ("come l'altra volta", "Sono già entrato", "c'è già e funziona", "in ascolto"):
         assert already in said
     assert "Ruoli salvati" not in said
+    # The roles given the first time can be changed, but nobody has to.
+    change = next(q for q in again.asked if "cambiare il ruolo" in q.text)
+    assert change.options == (
+        (KEEP_ROLES, "Nessuno: vanno bene così"),
+        ("u-ada", "Ada: ora è adulto"),
+        ("u-bruno", "Bruno: ora è ospite"),
+    )
+
+    later = Scripted(
+        [
+            ("faster_whisper", "yes"),
+            ("cambiare il ruolo", "u-bruno"),
+            ("Che ruolo do a Bruno?", "teen"),
+            ("cambiare il ruolo", KEEP_ROLES),
+        ]
+    )
+    assert await world.installer(later).run() is True
+    assert later.answers == []
+    assert "Fatto: Bruno ora è adolescente." in later.said
+    assert installation.load(world.config_dir).roles == {"u-ada": "adult", "u-bruno": "teen"}
 
 
 async def test_a_warm_up_that_does_not_start_leaves_the_rest_done(

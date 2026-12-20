@@ -172,6 +172,10 @@ class Tools:
     ask_aloud: Callable[..., Awaitable[dict[str, Any]]] = serve_request
 
 
+# The answer to "change anyone's role?" that changes nobody's: not a user ID.
+KEEP_ROLES = "-"
+
+
 class Installer:
     def __init__(
         self,
@@ -842,9 +846,14 @@ class Installer:
 
     async def _roles(self) -> None:
         assert self.client is not None
-        people = [p for p in await house.people(self.client) if p.user_id not in self.saved.roles]
-        if not people:
-            return
+        everyone = await house.people(self.client)
+        known = [p for p in everyone if p.user_id in self.saved.roles]
+        people = [p for p in everyone if p.user_id not in self.saved.roles]
+        if people:
+            await self._new_roles(people)
+        await self._change_roles(known)
+
+    async def _new_roles(self, people: list[house.Person]) -> None:
         self.talk.say(self.t("roles_intro"))
         roles = dict(self.saved.roles)
         top = self._top_role()
@@ -860,16 +869,46 @@ class Installer:
             ):
                 role = top
             if role is None:
-                options = tuple(
-                    (name, f"{self._role_label(name)}: {self._role_meaning(name)}")
-                    for name in self._roles_by_power()
-                )
                 role = await self.talk.ask(
-                    Question("choice", self.t("role_choose", name=person.name), options=options)
+                    Question(
+                        "choice",
+                        self.t("role_choose", name=person.name),
+                        options=self._role_options(),
+                    )
                 )
             roles[person.user_id] = role
             self._save(roles=roles)
         self.talk.say(self.t("roles_saved"))
+
+    async def _change_roles(self, people: list[house.Person]) -> None:
+        """The roles given in an earlier run, changed one at a time if the user wants."""
+        while people:
+            options = [(KEEP_ROLES, self.t("roles_change_none"))]
+            for person in people:
+                role = self._role_label(self.saved.roles[person.user_id])
+                label = self.t("roles_change_person", name=person.name, role=role)
+                options.append((person.user_id, label))
+            chosen = await self.talk.ask(
+                Question("choice", self.t("roles_change"), options=tuple(options))
+            )
+            person = next((p for p in people if p.user_id == chosen), None)
+            if person is None:
+                return
+            role = await self.talk.ask(
+                Question(
+                    "choice",
+                    self.t("role_choose", name=person.name),
+                    options=self._role_options(),
+                )
+            )
+            self._save(roles={**self.saved.roles, person.user_id: role})
+            self.talk.say(self.t("role_changed", name=person.name, role=self._role_label(role)))
+
+    def _role_options(self) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            (name, f"{self._role_label(name)}: {self._role_meaning(name)}")
+            for name in self._roles_by_power()
+        )
 
     def _roles_by_power(self) -> list[str]:
         return sorted(self.policy.roles, key=lambda n: -int(self.policy.roles[n].max_risk))

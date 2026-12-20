@@ -95,6 +95,10 @@
   "role_guest": "ospite",
   "role_guest_meaning": "solo le cose innocue",
   "roles_saved": "Ruoli salvati. Chi non è in elenco, un ospite o un satellite vocale, può chiedere solo le cose innocue.",
+  "roles_change": "Vuoi cambiare il ruolo di qualcuno?",
+  "roles_change_none": "Nessuno: vanno bene così",
+  "roles_change_person": "{name}: ora è {role}",
+  "role_changed": "Fatto: {name} ora è {role}.",
 
   "fix_local_commands": "Nell'assistente vocale «{name}» è acceso «Preferisci gestire i comandi in locale»: Home Assistant esegue da solo i comandi semplici, senza le conferme di Bartimaeus. Lo spengo?",
   "fix_done": "Fatto.",
