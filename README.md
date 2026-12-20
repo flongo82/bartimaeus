@@ -73,6 +73,7 @@ What `setup` saves goes in `~/.config/bartimaeus/` (`XDG_CONFIG_HOME`): `setting
 .venv/bin/bartimaeus verify                                      # what to fix in HA: names, areas, types
 .venv/bin/bartimaeus chat --execute --details                    # really runs on HA (asks for confirmation at start)
 .venv/bin/bartimaeus log -n 20                                   # the last 20 sentences of the audit log
+.venv/bin/bartimaeus report --days 7                             # the last week, summed up
 .venv/bin/bartimaeus serve                                       # answer Home Assistant's Assist (dry run)
 ```
 
@@ -121,7 +122,7 @@ Then, at the next sentence, the agent is told what was done without it. In a mea
 
 ### Audit log
 
-Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used, the reason if not, the words it put right, and the sentence as it asked it again when a name was said in full. `bartimaeus log` shows the last lines. To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
+Every sentence adds a line to `~/.local/state/bartimaeus/audit.jsonl`, a file only you can read. The line holds time, session, role, area, language, sentence, reply, plan, policy decision with its reasons, second factor and outcome, with the state of every device before and after. For the agent it also records timings, tokens and cost; for the fast lane, the recognized intent if it was used, the reason if not, the words it put right, and the sentence as it asked it again when a name was said in full. `bartimaeus log` shows the last lines. `bartimaeus report` (`--days N` for the last days only) sums the log up for the house: how many commands the fast lane took and how fast, the agent's times and cost, why the lane left a command to the agent, how many confirmations were refused, by where the plan came from, and which names were put right (guessed by the lane, taken from the house memory, read by the agent). To move it: `BARTIMAEUS_AUDIT_LOG=path`; to turn it off: `BARTIMAEUS_AUDIT_LOG=no`.
 
 Codes are never written: a parameter named `code`, `pin`, `password` or `passcode` is masked, in the plan and wherever its value appears in the sentence or the reply.
 
@@ -303,6 +304,7 @@ server.py (serve, for HA) ─► dialog.py (Brain)
 | [`simulation.py`](src/bartimaeus/simulation.py) | The expected state of an entity after an action. |
 | [`undo.py`](src/bartimaeus/undo.py) | The state before each command, and the plan that puts it back. |
 | [`audit.py`](src/bartimaeus/audit.py) | The audit log. |
+| [`report.py`](src/bartimaeus/report.py) | `bartimaeus report`: the audit log summed up. |
 | [`verify.py`](src/bartimaeus/verify.py) | `bartimaeus verify`. |
 | [`evals.py`](src/bartimaeus/evals.py) | The eval set, with the cases in [`data/evals.toml`](src/bartimaeus/data/evals.toml). |
 | [`languages/`](src/bartimaeus/languages) | The language packs. |

@@ -17,6 +17,7 @@ from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -75,6 +76,7 @@ from bartimaeus.policy import (
     with_risks,
     with_users,
 )
+from bartimaeus.report import build_report, format_report
 from bartimaeus.server import DEFAULT_PORT, Service
 from bartimaeus.server import start as start_server
 from bartimaeus.setup.run import SETUP_PORT, run_setup
@@ -199,6 +201,16 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="how many sentences to show (default: 10)",
     )
+    report = commands.add_parser(
+        "report",
+        help="what the audit log says: fast lane, times, names put right, refused confirmations",
+    )
+    report.add_argument(
+        "--days",
+        type=_positive_int,
+        metavar="N",
+        help="only the last N days (default: the whole log)",
+    )
     evals = commands.add_parser(
         "evals",
         help="measure agent and policy on the eval set (uses the Claude API, so it costs)",
@@ -245,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         "chat": _chat,
         "serve": _serve,
         "log": _log,
+        "report": _report,
         "evals": _evals,
     }
     try:
@@ -1040,6 +1053,18 @@ def _turn_details(turn: Turn, model: str) -> str:
             + (f"; tools: {', '.join(turn.agent.tools)}" if turn.agent.tools else "")
         )
     return "\n".join(lines)
+
+
+async def _report(settings: Settings, args: argparse.Namespace) -> int:
+    if settings.audit_path is None:
+        print("The audit log is turned off (BARTIMAEUS_AUDIT_LOG=no): nothing to report.")
+        return 0
+    since = None
+    if args.days:
+        since = datetime.now().astimezone() - timedelta(days=args.days)
+    print(f"Audit log: {settings.audit_path}")
+    print(format_report(build_report(AuditLog(settings.audit_path).read(), since)))
+    return 0
 
 
 async def _log(settings: Settings, args: argparse.Namespace) -> int:
