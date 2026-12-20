@@ -21,6 +21,8 @@ SIGNED_IN = Installation(
     roles={"user-1": "adult", "user-2": "teen"},
     serve_host="0.0.0.0",
     serve_port=8765,
+    risks={"switch.relay_gate": "red"},
+    declined=("alias:light.lamp_23", "local:pipeline-1"),
 )
 
 
@@ -57,6 +59,16 @@ def test_a_damaged_file_says_to_run_setup_again(tmp_path: Path) -> None:
     )
     with pytest.raises(InstallationError, match="roles"):
         installation.load(tmp_path)
+    (tmp_path / installation.SETTINGS_FILE).write_text(
+        json.dumps({"format": 1, "risks": {"switch.x": "purple"}})
+    )
+    with pytest.raises(InstallationError, match="risks"):
+        installation.load(tmp_path)
+    (tmp_path / installation.SETTINGS_FILE).write_text(
+        json.dumps({"format": 1, "declined": [1, 2]})
+    )
+    with pytest.raises(InstallationError, match="declined"):
+        installation.load(tmp_path)
 
 
 async def test_the_settings_use_the_sign_in() -> None:
@@ -68,6 +80,16 @@ async def test_the_settings_use_the_sign_in() -> None:
     assert settings.claude_key == "sk-ant-test"
     assert settings.secret == "s" * 32
     assert settings.roles == {"user-1": "adult", "user-2": "teen"}
+    assert settings.risks == {"switch.relay_gate": "red"}
+
+
+def test_the_policy_bartimaeus_uses_has_the_agreed_risks_and_roles() -> None:
+    from bartimaeus.cli import _policy
+    from bartimaeus.policy import Risk
+
+    policy = _policy(load_settings({}, saved=SIGNED_IN))
+    assert policy.entity_risk["switch.relay_gate"] is Risk.RED
+    assert policy.user_role("user-2").name == "teen"
 
 
 def test_the_environment_wins() -> None:

@@ -303,6 +303,18 @@ def with_users(policy: PolicyConfig, users: Mapping[str, str]) -> PolicyConfig:
     return replace(policy, users={**users, **policy.users})
 
 
+def with_risks(policy: PolicyConfig, risks: Mapping[str, str]) -> PolicyConfig:
+    """The policy with these devices' risk too: what the user told `bartimaeus setup`
+    a device really is ("green", "yellow" or "red" by entity ID).
+
+    The policy's own [risk.entities] wins: a developer's hand-written risk stays.
+    """
+    saved = {
+        entity_id: _risk(label, f"saved risk of {entity_id}") for entity_id, label in risks.items()
+    }
+    return replace(policy, entity_risk={**saved, **policy.entity_risk})
+
+
 def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:
     risk_section = data.get("risk", {})
     roles = {

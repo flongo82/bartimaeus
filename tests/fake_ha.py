@@ -263,6 +263,25 @@ class FakeHomeAssistant:
                 return data["entity_registry"]
             case "config/entity_registry/get_entries":
                 return {eid: entity_details(data, eid) for eid in message["entity_ids"]}
+            case "config/entity_registry/get":
+                if (details := entity_details(data, message["entity_id"])) is None:
+                    raise CommandError("not_found", "Entity not found")
+                return details
+            case "config/entity_registry/update":
+                if entity_details(data, message["entity_id"]) is None:
+                    raise CommandError("not_found", "Entity not found")
+                changes = {k: v for k, v in message.items() if k not in ("id", "type", "entity_id")}
+                data["entity_details"].setdefault(message["entity_id"], {}).update(changes)
+                return {"entity_entry": entity_details(data, message["entity_id"])}
+            case "homeassistant/expose_entity":
+                if not self.admin:
+                    raise CommandError("unauthorized", "Unauthorized")
+                for entity_id in message["entity_ids"]:
+                    for assistant in message["assistants"]:
+                        data["exposed"].setdefault(entity_id, {})[assistant] = message[
+                            "should_expose"
+                        ]
+                return None
             case "get_config":
                 return {
                     "language": data.get("language", "en"),

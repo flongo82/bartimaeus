@@ -89,6 +89,7 @@ class World:
         self.shell.hooks[("systemctl", "--user", "restart", "bartimaeus.service")] = self._serve
         self.warm_ups: list[tuple[str, str, str, Any]] = []
         self.warm_up_refused = False
+        self.alias_requests: list[list[str]] = []
 
     def _serve(self) -> None:
         self.serving = True
@@ -126,6 +127,12 @@ class World:
             ][:looks]  # fmt: skip
             return {"active": looks < 2, "lines": lines, "heard": heard}
 
+        async def propose_aliases(
+            key: str, model: str, items: list[Any], catalog: Any, language: Any
+        ) -> dict[str, str]:
+            self.alias_requests.append([item.entity.entity_id for item in items])
+            return {}
+
         return Tools(
             shell=self.shell,
             places=self.places,
@@ -141,6 +148,7 @@ class World:
             check_key=check_key,
             serve_answers=serve_answers,
             warm_up=warm_up,
+            propose_aliases=propose_aliases,
         )
 
     def _copy(self, folder: Path) -> None:
@@ -243,6 +251,8 @@ async def test_a_whole_setup_on_one_computer(
             ("Ada amministra Home Assistant", "yes"),
             ("Che ruolo do a Bruno?", "teen"),
             ("«Vecchia»", "yes"),
+            ("«Presa caldaia» sembra più delicato", "yes"),
+            ("«Tapparella soggiorno»", "yes"),
             ("prove guidate", "yes"),
             ("Ferma le prove", until_cancelled),
         ]
@@ -312,6 +322,12 @@ async def test_a_whole_setup_on_one_computer(
     old = next(p for p in fake_ha.data["pipelines"] if p["id"] == "old")
     assert old["prefer_local_intents"] is False
     assert old["name"] == "Vecchia"
+    # The fixes: a plug that heats is yellow for Bartimaeus, and Assist
+    # recognizes the living room blind by name again.
+    assert saved.risks == {"switch.presa_caldaia": "yellow"}
+    aliases = fake_ha.data["entity_details"]["cover.tapparella_soggiorno"]["aliases"]
+    assert aliases == ["persiana del salotto", None]
+    assert world.alias_requests == []
 
 
 async def test_a_second_run_asks_nothing(
@@ -332,10 +348,16 @@ async def test_a_second_run_asks_nothing(
             ("Creo l'assistente vocale", "yes"),
             ("Ada", "yes"),
             ("Bruno", "guest"),
+            ("Presa caldaia", "no"),
+            ("Tapparella soggiorno", "no"),
             ("prove guidate", "no"),
         ]
     )
     assert await world.installer(first).run() is True
+    assert installation.load(world.config_dir).declined == (
+        "risk:switch.presa_caldaia",
+        "name:cover.tapparella_soggiorno",
+    )
 
     again = Scripted([("faster_whisper", "yes")])
     assert await world.installer(again).run() is True
@@ -365,6 +387,8 @@ async def test_a_warm_up_that_does_not_start_leaves_the_rest_done(
             ("Creo l'assistente vocale", "yes"),
             ("Ada", "yes"),
             ("Bruno", "guest"),
+            ("Presa caldaia", "no"),
+            ("Tapparella soggiorno", "no"),
             ("prove guidate", "yes"),
         ]
     )
@@ -405,6 +429,8 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
             ("Creo l'assistente vocale", "no"),
             ("Ada", "yes"),
             ("Bruno", "adult"),
+            ("Presa caldaia", "no"),
+            ("Tapparella soggiorno", "no"),
             ("prove guidate", "no"),
         ]
     )

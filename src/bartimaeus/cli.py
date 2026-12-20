@@ -67,7 +67,14 @@ from bartimaeus.languages import (
 from bartimaeus.languages.prepare import LanguagePreparationError, prepare_language
 from bartimaeus.memory import HouseMemory
 from bartimaeus.plan import Plan
-from bartimaeus.policy import PolicyConfig, PolicyConfigError, Risk, load_policy, with_users
+from bartimaeus.policy import (
+    PolicyConfig,
+    PolicyConfigError,
+    Risk,
+    load_policy,
+    with_risks,
+    with_users,
+)
 from bartimaeus.server import DEFAULT_PORT, Service
 from bartimaeus.server import start as start_server
 from bartimaeus.setup.run import SETUP_PORT, run_setup
@@ -935,8 +942,8 @@ async def _language_or_prepared(settings: Settings, house: str | None, client: A
 
 
 def _policy(settings: Settings) -> PolicyConfig:
-    """The policy, with the roles `bartimaeus setup` agreed with the user."""
-    return with_users(load_policy(settings.policy_path), settings.roles)
+    """The policy, with the roles and the risks `bartimaeus setup` agreed with the user."""
+    return with_risks(with_users(load_policy(settings.policy_path), settings.roles), settings.risks)
 
 
 def _claude_client(settings: Settings) -> anthropic.AsyncAnthropic:

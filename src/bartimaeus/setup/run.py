@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from aiohttp import web
 
 from bartimaeus.config import ConfigError, Settings
+from bartimaeus.languages import use_folder
 from bartimaeus.policy import load_policy
 from bartimaeus.server import DEFAULT_PORT
 from bartimaeus.setup.computer import Places, RealShell
@@ -36,6 +37,8 @@ async def run_setup(
 
     `opened` is for the tests: it gets the printed link, and plays the browser.
     """
+    # The words of a language Bartimaeus prepared for this house, if any.
+    use_folder(settings.state_dir / "languages")
     key = secrets.token_urlsafe(24)
     origin = f"http://127.0.0.1:{port}"
     talk = PageConversation()

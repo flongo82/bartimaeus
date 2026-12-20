@@ -60,6 +60,8 @@ class Settings:
     claude_key: str | None = None
     # Home Assistant user ID -> role, as `bartimaeus setup` agreed it with the user.
     roles: Mapping[str, str] = field(default_factory=dict)
+    # Entity ID -> risk label, as the user told `bartimaeus setup`.
+    risks: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def memory_path(self) -> Path | None:
@@ -214,4 +216,5 @@ def load_settings(
         config_dir=installation.config_dir(env),
         claude_key=None if env.get("ANTHROPIC_API_KEY", "").strip() else saved.claude_key,
         roles=dict(saved.roles),
+        risks=dict(saved.risks),
     )

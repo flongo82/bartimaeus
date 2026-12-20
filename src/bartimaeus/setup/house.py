@@ -3,7 +3,8 @@
 Only what the user agreed to, and always after their yes in the conversation:
 the voice services (Wyoming), the Bartimaeus integration, the "Bartimaeus"
 Assist pipeline and which pipeline is preferred, "Prefer handling commands
-locally". Never automations, scripts, users, people, network, updates or
+locally", the aliases of a device, and whether a device is exposed to
+Assist. Never automations, scripts, users, people, network, updates or
 other integrations: there is no function here that could.
 
 Adding an integration goes through Home Assistant's config flows, the same
@@ -19,6 +20,7 @@ from typing import Any, Protocol
 import aiohttp
 
 from bartimaeus.ha.client import HACommandError, HAConnectionError, HAError, TokenSource
+from bartimaeus.ha.loader import ASSIST
 
 PIPELINE_NAME = "Bartimaeus"
 FLOW_PATH = "/api/config/config_entries/flow"
@@ -180,6 +182,27 @@ async def turn_off_local_commands(client: Commands, pipeline: dict[str, Any]) ->
     """Turn off "Prefer handling commands locally" in a pipeline, changing nothing else."""
     await save_pipeline(
         client, {**pipeline, "prefer_local_intents": False}, existing=pipeline["id"]
+    )
+
+
+async def add_alias(client: Commands, entity_id: str, alias: str | None) -> None:
+    """Add an alias to a device, keeping the others; None stands for its own name."""
+    entry = await client.command("config/entity_registry/get", entity_id=entity_id)
+    aliases = list(entry.get("aliases") or [])
+    if alias in aliases:
+        return
+    await client.command(
+        "config/entity_registry/update", entity_id=entity_id, aliases=[*aliases, alias]
+    )
+
+
+async def hide_from_assist(client: Commands, entity_ids: list[str]) -> None:
+    """Stop exposing these devices to Assist (and so to Bartimaeus)."""
+    await client.command(
+        "homeassistant/expose_entity",
+        assistants=[ASSIST],
+        entity_ids=entity_ids,
+        should_expose=False,
     )
 
 

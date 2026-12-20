@@ -69,7 +69,22 @@ _RISKY_COVER_FIX = (
 )
 
 
-def _risky_names(catalog: Catalog, policy: PolicyConfig, language: Language) -> Iterator[Finding]:
+@dataclass(frozen=True)
+class RiskyName:
+    """A device whose name suggests more than the policy thinks."""
+
+    entity: Entity
+    # What the name suggests, in English ("a gate", "an appliance that heats (oven)").
+    what: str
+    risk: Risk
+    rule: str
+    # The least the policy should say.
+    needed: Risk
+
+
+def risky_names(catalog: Catalog, policy: PolicyConfig, language: Language) -> list[RiskyName]:
+    """Devices whose name (or an alias) suggests something more delicate than their risk."""
+    found = []
     for entity in _sorted(catalog.entities.values()):
         if entity.domain not in _ACTING or entity.entity_id in policy.entity_risk:
             continue  # the exceptions in the policy were decided by the user
@@ -78,16 +93,21 @@ def _risky_names(catalog: Catalog, policy: PolicyConfig, language: Language) -> 
             continue
         what, needed = suggested
         risk, rule = entity_risk(entity, catalog, policy)
-        if risk >= needed:
-            continue
-        cover = entity.domain == "cover" and needed is Risk.RED
+        if risk < needed:
+            found.append(RiskyName(entity, what, risk, rule, needed))
+    return found
+
+
+def _risky_names(catalog: Catalog, policy: PolicyConfig, language: Language) -> Iterator[Finding]:
+    for item in risky_names(catalog, policy, language):
+        cover = item.entity.domain == "cover" and item.needed is Risk.RED
         yield Finding(
             Group.SAFETY,
             _RISKY_NAME,
             _RISKY_COVER_FIX if cover else _RISKY_FIX,
-            _subject(entity),
-            f"{what}, but for the policy it is {risk.label} ({_ENGLISH.rule(rule)})",
-            f'"{entity.entity_id}" = "{needed.label}"',
+            _subject(item.entity),
+            f"{item.what}, but for the policy it is {item.risk.label} ({_ENGLISH.rule(item.rule)})",
+            f'"{item.entity.entity_id}" = "{item.needed.label}"',
         )
 
 
@@ -120,14 +140,23 @@ def _head(phrase: str, language: Language) -> str:
     return words[0]
 
 
+def covers_without_type(catalog: Catalog, policy: PolicyConfig, language: Language) -> list[Entity]:
+    """Covers with no type: a garage, a gate or a door among them would be taken for a blind."""
+    return [
+        entity
+        for entity in _sorted(catalog.entities.values())
+        if entity.domain == "cover"
+        and not entity.device_class
+        # Decided in the policy, or already reported for its name.
+        and entity.entity_id not in policy.entity_risk
+        and _suggests(entity, language) is None
+    ]
+
+
 def _covers_without_type(
     catalog: Catalog, policy: PolicyConfig, language: Language
 ) -> Iterator[Finding]:
-    for entity in _sorted(catalog.entities.values()):
-        if entity.domain != "cover" or entity.device_class:
-            continue
-        if entity.entity_id in policy.entity_risk or _suggests(entity, language) is not None:
-            continue  # decided in the policy, or already reported for its name
+    for entity in covers_without_type(catalog, policy, language):
         yield Finding(
             Group.SAFETY,
             "Covers without a type: if one is a garage, a gate or a door, the policy "
@@ -168,42 +197,93 @@ def _without_area(catalog: Catalog) -> Iterator[Finding]:
             )
 
 
-def _names(catalog: Catalog, language: Language) -> Iterator[Finding]:
+class NameProblem(StrEnum):
+    """Why a name does not suit the voice."""
+
+    IDENTIFIER = "identifier"
+    CODE = "code"
+    BRAND = "brand"
+    GENERIC = "generic"
+    FOREIGN = "foreign"
+
+
+@dataclass(frozen=True)
+class BadName:
+    entity: Entity
+    problem: NameProblem
+    # The words at fault: the brand, or the words in another language.
+    words: tuple[str, ...] = ()
+
+
+def bad_names(catalog: Catalog, language: Language) -> list[BadName]:
     """Names not suited to the voice, unless an alias already gives a good one."""
+    found = []
     for entity in _sorted(catalog.entities.values()):
-        problem = _name_problem(entity.name, entity.entity_id, language)
+        problem = name_problem(entity.name, entity.entity_id, language)
         if problem is None or any(
-            _name_problem(a, entity.entity_id, language) is None for a in entity.aliases
+            name_problem(a, entity.entity_id, language) is None for a in entity.aliases
         ):
             continue
+        found.append(BadName(entity, *problem))
+    return found
+
+
+def _names(catalog: Catalog, language: Language) -> Iterator[Finding]:
+    for item in bad_names(catalog, language):
         yield Finding(
             Group.UNDERSTANDING,
             "Names not suited to the voice",
             "Give it a name you would say out loud, or add an alias in "
             f'{language.name} (e.g. "{language.alias_example}")',
-            _subject(entity),
-            problem,
+            _subject(item.entity),
+            _name_problem_text(item, language),
         )
 
 
-def _name_problem(name: str, entity_id: str, language: Language) -> str | None:
+def _name_problem_text(item: BadName, language: Language) -> str:
+    match item.problem:
+        case NameProblem.IDENTIFIER:
+            return "looks like an identifier"
+        case NameProblem.CODE:
+            return "contains a code"
+        case NameProblem.BRAND:
+            return f"contains the brand ({item.words[0]})"
+        case NameProblem.GENERIC:
+            return "generic: it says what it is, not which one"
+        case NameProblem.FOREIGN:
+            quoted = ", ".join(f'"{w}"' for w in item.words)
+            return f"in {language.foreign_language} ({quoted})"
+
+
+def name_problem(
+    name: str, entity_id: str, language: Language
+) -> tuple[NameProblem, tuple[str, ...]] | None:
+    """Why a name does not suit the voice, and the words at fault; None if it does."""
     words = _words(name)
     if not words or name == entity_id or "_" in name or _ENTITY_ID.fullmatch(name.strip()):
-        return "looks like an identifier"
+        return NameProblem.IDENTIFIER, ()
     if any(_HEX.fullmatch(w) and re.search(r"\d", w) and re.search(r"[a-f]", w) for w in words):
-        return "contains a code"
+        return NameProblem.CODE, ()
     if brands := [w for w in words if w in _BRANDS]:
-        return f"contains the brand ({brands[0]})"
+        return NameProblem.BRAND, (brands[0],)
     numbered = any(_NUMBERED.fullmatch(w) for w in words)
     if numbered and all(w in language.generic_words or _NUMBERED.fullmatch(w) for w in words):
-        return "generic: it says what it is, not which one"
-    if foreign := list(dict.fromkeys(w for w in words if w in language.foreign_words)):
-        quoted = ", ".join(f'"{w}"' for w in foreign)
-        return f"in {language.foreign_language} ({quoted})"
+        return NameProblem.GENERIC, ()
+    if foreign := tuple(dict.fromkeys(w for w in words if w in language.foreign_words)):
+        return NameProblem.FOREIGN, foreign
     return None
 
 
-def _duplicates(catalog: Catalog) -> Iterator[Finding]:
+@dataclass(frozen=True)
+class SameName:
+    """One name (or alias) for more than one device in the same room."""
+
+    text: str
+    area: str | None  # the room's name; None without a room
+    entities: tuple[Entity, ...]
+
+
+def same_names(catalog: Catalog) -> list[SameName]:
     """The same name (or alias) for more than one device in the same room."""
     # Room -> normalized name -> (the name as written, the entities that use it).
     by_place: dict[str | None, dict[str, tuple[str, list[Entity]]]] = {}
@@ -211,27 +291,34 @@ def _duplicates(catalog: Catalog) -> Iterator[Finding]:
         area = catalog.area_of(entity)
         names = by_place.setdefault(area.area_id if area else None, {})
         for text in (entity.name, *entity.aliases):
-            if phrase := _normalize(text):
+            if phrase := normalize(text):
                 _, users = names.setdefault(phrase, (text, []))
                 if entity not in users:
                     users.append(entity)
+    found = []
     for area_id, names in by_place.items():
         area = catalog.areas.get(area_id) if area_id else None
-        where = f"in {area.name}" if area else "without a room"
         reported: set[tuple[str, ...]] = set()
         for text, entities in names.values():
             ids = tuple(e.entity_id for e in entities)
             if len(entities) < 2 or ids in reported:
                 continue
             reported.add(ids)
-            yield Finding(
-                Group.UNDERSTANDING,
-                "The same name for more than one device in the same room",
-                "Tell them apart by name or with an alias; if they are the same thing seen by "
-                "two integrations, expose to Assist only the one you need",
-                f'"{text}" {where}',
-                ", ".join(ids),
-            )
+            found.append(SameName(text, area.name if area else None, tuple(entities)))
+    return found
+
+
+def _duplicates(catalog: Catalog) -> Iterator[Finding]:
+    for item in same_names(catalog):
+        where = f"in {item.area}" if item.area else "without a room"
+        yield Finding(
+            Group.UNDERSTANDING,
+            "The same name for more than one device in the same room",
+            "Tell them apart by name or with an alias; if they are the same thing seen by "
+            "two integrations, expose to Assist only the one you need",
+            f'"{item.text}" {where}',
+            ", ".join(e.entity_id for e in item.entities),
+        )
 
 
 def _place_duplicates(catalog: Catalog) -> Iterator[Finding]:
@@ -241,7 +328,7 @@ def _place_duplicates(catalog: Catalog) -> Iterator[Finding]:
     named += [(f"the floor {f.name}", (f.name, *f.aliases)) for f in catalog.floors.values()]
     for owner, texts in named:
         for text in texts:
-            if phrase := _normalize(text):
+            if phrase := normalize(text):
                 _, owners = places.setdefault(phrase, (text, []))
                 if owner not in owners:
                     owners.append(owner)
@@ -259,10 +346,13 @@ def _place_duplicates(catalog: Catalog) -> Iterator[Finding]:
 # --- Fast lane -------------------------------------------------------------------
 
 
+def without_assist_name(catalog: Catalog) -> list[Entity]:
+    """Devices Assist does not recognize by name: their aliases leave the name out."""
+    return [e for e in _sorted(catalog.entities.values()) if e.assist_name is False]
+
+
 def _assist_names(catalog: Catalog) -> Iterator[Finding]:
-    for entity in _sorted(catalog.entities.values()):
-        if entity.assist_name is not False:
-            continue
+    for entity in without_assist_name(catalog):
         aliases = ", ".join(f'"{a}"' for a in entity.aliases)
         yield Finding(
             Group.FAST_LANE,
@@ -377,7 +467,8 @@ def _sorted(entities: Iterable[Entity]) -> list[Entity]:
     return sorted(entities, key=lambda e: e.entity_id)
 
 
-def _normalize(text: str) -> str:
+def normalize(text: str) -> str:
+    """A name as compared: lowercase, no accents, single spaces."""
     return " ".join(_words(text))
 
 

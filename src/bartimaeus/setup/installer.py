@@ -12,8 +12,10 @@ interrupted setup starts again from the first step not finished:
  6. the Bartimaeus integration in Home Assistant, connected to it;
  7. the "Bartimaeus" Assist pipeline, made the preferred one;
  8. the role of each person of the house;
- 9. what to fix: "Prefer handling commands locally" in the pipelines with
-    Bartimaeus;
+ 9. what to fix, one thing at a time (see `fixes`): "Prefer handling
+    commands locally", devices more delicate than the policy thinks, one
+    name for more devices, names Assist does not recognize or that are hard
+    to say;
 10. the guided warm-up: a few sentences said to Assist, to learn how speech
     recognition hears the house's names and the user's yes and no.
 
@@ -37,16 +39,20 @@ import anthropic
 from bartimaeus import installation
 from bartimaeus.config import websocket_url
 from bartimaeus.ha.auth import RefreshToken, authorize_url, exchange_code
+from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAAuthError, HAClient, HAError, TokenSource
 from bartimaeus.ha.loader import load_catalog
 from bartimaeus.installation import Installation
-from bartimaeus.policy import PolicyConfig
+from bartimaeus.languages import Language, UnsupportedLanguage, get_language
+from bartimaeus.policy import PolicyConfig, Risk, with_risks
 from bartimaeus.server import DEFAULT_PORT, STATUS_PATH, WARM_UP_PATH
-from bartimaeus.setup import computer, discovery, house
+from bartimaeus.setup import aliases, computer, discovery, house
 from bartimaeus.setup.computer import Places, Services, Shell
 from bartimaeus.setup.discovery import Found
+from bartimaeus.setup.fixes import HouseFixes
 from bartimaeus.setup.page import Conversation, Question
 from bartimaeus.setup.texts import setup_texts
+from bartimaeus.verify import BadName
 from bartimaeus.warm_up import Line, choose_names
 
 REPOSITORY = "https://github.com/flongo82/bartimaeus"
@@ -139,6 +145,7 @@ class Tools:
     check_key: KeyCheck = check_claude_key
     serve_answers: Callable[[str, str], Awaitable[bool]] = bartimaeus_answers
     warm_up: Callable[..., Awaitable[dict[str, Any]]] = warm_up_request
+    propose_aliases: Callable[..., Awaitable[dict[str, str]]] = aliases.propose
 
 
 class Installer:
@@ -658,16 +665,36 @@ class Installer:
 
     async def _fixes(self) -> None:
         assert self.client is not None
-        agent = await house.agent_entity(self.client)
-        found, _ = await house.pipelines(self.client)
-        for pipeline in found:
-            if pipeline.get("conversation_engine") != agent or not pipeline.get(
-                "prefer_local_intents"
-            ):
-                continue
-            if await self._yes(self.t("fix_local_commands", name=pipeline.get("name", "?"))):
-                await house.turn_off_local_commands(self.client, pipeline)
-                self.talk.say(self.t("fix_done"))
+        try:
+            language: Language | None = get_language(self.language)
+        except UnsupportedLanguage:
+            language = None  # only the checks that need no words of the language
+        fixes = HouseFixes(
+            self.talk,
+            self.client,
+            catalog=await load_catalog(self.client, "assist"),
+            policy=with_risks(self.policy, self.saved.risks),
+            language=language,
+            declined=self.saved.declined,
+            decline=self._decline,
+            set_risk=self._set_risk,
+            propose=self._propose_aliases,
+        )
+        await fixes.run()
+
+    def _decline(self, key: str) -> None:
+        if key not in self.saved.declined:
+            self._save(declined=(*self.saved.declined, key))
+
+    def _set_risk(self, entity_id: str, risk: Risk) -> None:
+        self._save(risks={**self.saved.risks, entity_id: risk.label})
+
+    async def _propose_aliases(
+        self, items: list[BadName], catalog: Catalog, language: Language
+    ) -> dict[str, str]:
+        return await self.tools.propose_aliases(
+            self.saved.claude_key or "", self.model, items, catalog, language
+        )
 
     # --- 10. The warm-up ------------------------------------------------------------------
 

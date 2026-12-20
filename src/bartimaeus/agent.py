@@ -30,9 +30,23 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Models that accept the server-side fallback in case of a refusal.
 _FALLBACK_MODELS = frozenset(
-    {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5"}
+    {
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-fable-5-2",
+        "claude-fable-5-1",
+        "claude-sonnet-5-5",
+    }
 )
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def fallback_options(model: str) -> dict[str, Any]:
+    """What a request to `model` adds so that a refusal falls back to another model."""
+    if model in _FALLBACK_MODELS:
+        return {"betas": [_FALLBACK_BETA], "fallbacks": "default"}
+    return {}
+
 
 PROPOSE_PLAN = "propose_plan"
 
@@ -461,9 +475,7 @@ class Agent:
             # covers the conversation that grows during the tool rounds.
             "cache_control": {"type": "ephemeral"},
         }
-        if self.model in _FALLBACK_MODELS:
-            kwargs["betas"] = [_FALLBACK_BETA]
-            kwargs["fallbacks"] = "default"
+        kwargs |= fallback_options(self.model)
         try:
             return await self._client.beta.messages.create(**kwargs)
         except anthropic.AuthenticationError as err:

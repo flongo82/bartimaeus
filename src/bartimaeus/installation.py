@@ -2,8 +2,9 @@
 
 Two files in the configuration folder (XDG_CONFIG_HOME/bartimaeus):
 - settings.json, with what is not secret: Home Assistant's address, the
-  sign-in's client ID, the role of each of the house's users, where `serve`
-  listens;
+  sign-in's client ID, the role of each of the house's users, the devices the
+  user said are more delicate than the policy thought, the fixes the user
+  said no to, where `serve` listens;
 - secrets.json, readable only by the user: Home Assistant's refresh token,
   the Claude key and the secret shared with the integration.
 
@@ -30,6 +31,7 @@ FORMAT = 1
 
 # Which fields go into the secrets file.
 SECRET_FIELDS = frozenset({"ha_refresh_token", "claude_key", "secret"})
+RISK_LABELS = frozenset({"green", "yellow", "red"})
 
 
 class InstallationError(Exception):
@@ -57,6 +59,11 @@ class Installation:
     integration_address: str | None = None
     # The guided warm-up was done, or the user did not want it.
     warm_up_done: bool = False
+    # Entity ID -> "green", "yellow" or "red": what the user said a device
+    # really is, where its name suggested more than the policy thought.
+    risks: Mapping[str, str] = field(default_factory=dict)
+    # The fixes the user said no to: never proposed again (see setup.fixes).
+    declined: tuple[str, ...] = ()
 
     @property
     def signed_in(self) -> bool:
@@ -87,6 +94,8 @@ def load(folder: Path) -> Installation:
                 "run `bartimaeus setup` again"
             )
         values.update({k: v for k, v in data.items() if k != "format"})
+    if isinstance(values.get("declined"), list):
+        values["declined"] = tuple(values["declined"])
     known = {f.name for f in fields(Installation)}
     try:
         installation = Installation(**{k: v for k, v in values.items() if k in known})
@@ -101,7 +110,10 @@ def save(folder: Path, installation: Installation) -> None:
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = asdict(installation)
     data["roles"] = dict(installation.roles)
-    settings = {k: v for k, v in data.items() if k not in SECRET_FIELDS and v not in (None, {})}
+    data["risks"] = dict(installation.risks)
+    data["declined"] = list(installation.declined)
+    empty = (None, {}, [])
+    settings = {k: v for k, v in data.items() if k not in SECRET_FIELDS and v not in empty}
     secrets = {k: v for k, v in data.items() if k in SECRET_FIELDS and v is not None}
     _write(folder / SETTINGS_FILE, {"format": FORMAT, **settings}, mode=0o644)
     _write(folder / SECRETS_FILE, {"format": FORMAT, **secrets}, mode=0o600)
@@ -125,6 +137,14 @@ def _check(installation: Installation, folder: Path) -> None:
         isinstance(k, str) and isinstance(v, str) for k, v in roles.items()
     ):
         raise InstallationError(f"roles in {folder} are not valid: run `bartimaeus setup` again")
+    risks = installation.risks
+    if not isinstance(risks, Mapping) or not all(
+        isinstance(k, str) and v in RISK_LABELS for k, v in risks.items()
+    ):
+        raise InstallationError(f"risks in {folder} are not valid: run `bartimaeus setup` again")
+    declined = installation.declined
+    if not isinstance(declined, tuple) or not all(isinstance(item, str) for item in declined):
+        raise InstallationError(f"declined in {folder} is not a list of text")
     if not isinstance(installation.warm_up_done, bool):
         raise InstallationError(f"warm_up_done in {folder} is not true or false")
     port = installation.serve_port
