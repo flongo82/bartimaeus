@@ -413,8 +413,12 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
         voice_in_home_assistant(fake_ha)
     )
 
-    def installed_with_hacs(question: Question) -> str:
-        fake_ha.integrations.add("bartimaeus")
+    fake_ha.hacs = [{"full_name": "someone/else", "installed": True}]
+    restart_loads_the_integration(fake_ha)
+
+    def downloaded_with_hacs(question: Question) -> str:
+        assert fake_ha.hacs is not None
+        fake_ha.hacs.append({"full_name": "flongo82/bartimaeus", "installed": True})
         return "ok"
 
     talk = Scripted(
@@ -425,7 +429,8 @@ async def test_another_computer_gets_whisper_and_piper_and_hacs(
             ("Devo scaricare circa 4 GB", "yes"),
             ("come servizio", "yes"),
             ("linger", "no"),
-            ("HACS", installed_with_hacs),
+            ("con HACS, che c'è già", downloaded_with_hacs),
+            ("carichi l'integrazione", "yes"),
             ("Creo l'assistente vocale", "no"),
             ("Ada", "yes"),
             ("Bruno", "adult"),
@@ -825,3 +830,85 @@ async def test_a_firewall_between_two_computers_is_said(
     assert "porta 8765" in said
     assert "contenitore" not in said
     assert installation.load(world.config_dir).ha_reaches is None
+
+
+# The answers after the pipeline, in the sample house.
+THE_REST: list[tuple[str, Answer]] = [
+    ("Ada", "yes"),
+    ("Bruno", "guest"),
+    ("Presa caldaia", "no"),
+    ("Tapparella soggiorno", "no"),
+    ("prove guidate", "no"),
+]
+
+
+def to_the_integration(world: World, fake_ha: FakeHomeAssistant) -> list[tuple[str, Answer]]:
+    """The answers up to the integration, with the voice already in Home Assistant."""
+    voice_in_home_assistant(fake_ha)
+    world.serving = True
+    return [
+        ("Ho trovato", "yes"),
+        ("entra in Home Assistant", world.sign_in),
+        ("chiave di Claude", "sk-good"),
+        ("faster_whisper", "yes"),
+    ]
+
+
+async def test_without_hacs_the_files_come_by_hand(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    restart_loads_the_integration(fake_ha)
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("senza HACS", "ok"),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    said = " ".join(talk.said)
+    assert "custom_components/bartimaeus di https://github.com/flongo82/bartimaeus" in said
+    assert "Home Assistant è ripartito." in said
+    assert "L'integrazione Bartimaeus è collegata." in said
+
+
+async def test_hacs_is_read_until_bartimaeus_is_downloaded(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    fake_ha.hacs = []
+    restart_loads_the_integration(fake_ha)
+
+    def downloaded(question: Question) -> str:
+        assert fake_ha.hacs is not None
+        fake_ha.hacs.append({"full_name": "flongo82/Bartimaeus", "installed": True})
+        return "ok"
+
+    talk = Scripted(
+        [
+            *to_the_integration(world, fake_ha),
+            ("con HACS, che c'è già", "ok"),
+            ("con HACS, che c'è già", downloaded),
+            ("carichi l'integrazione", "yes"),
+            ("Creo l'assistente vocale", "no"),
+        ]
+    )
+    talk.answers += THE_REST
+    assert await world.installer(talk, this_computer=False).run() is True
+    assert "In HACS non vedo ancora Bartimaeus tra quelli scaricati." in talk.said
+    # HACS was only read.
+    hacs = [m for m in fake_ha.received if str(m.get("type", "")).startswith("hacs/")]
+    assert {m["type"] for m in hacs} == {"hacs/repositories/list"}
+
+
+async def test_files_that_home_assistant_does_not_load_stop_the_setup(
+    world: World, fake_ha: FakeHomeAssistant
+) -> None:
+    fake_ha.hacs = [{"full_name": "flongo82/bartimaeus", "installed": True}]
+    talk = Scripted([*to_the_integration(world, fake_ha), ("carichi l'integrazione", "yes")])
+    assert await world.installer(talk, this_computer=False).run() is False
+    assert "Home Assistant non ha ancora l'integrazione Bartimaeus." in talk.said
+    assert ("homeassistant", "restart") in [
+        (m["domain"], m["service"]) for m in fake_ha.received if m["type"] == "call_service"
+    ]

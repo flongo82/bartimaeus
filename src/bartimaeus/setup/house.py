@@ -111,6 +111,19 @@ async def has_integration(client: Commands, domain: str) -> bool:
     return True
 
 
+async def hacs_downloaded(client: Commands, full_name: str) -> bool | None:
+    """Whether HACS has downloaded this GitHub repository ("owner/name"); None
+    if there is no HACS to ask. It only reads: the setup never changes HACS."""
+    try:
+        found = await client.command("hacs/repositories/list", categories=["integration"])
+    except HACommandError:
+        return None
+    return any(
+        str(r.get("full_name", "")).lower() == full_name.lower() and bool(r.get("installed"))
+        for r in found
+    )
+
+
 async def engines(client: Commands, language: str) -> Engines:
     """The first speech recognition and synthesis for the language; Wyoming ones first."""
     registry = await client.command("config/entity_registry/list")

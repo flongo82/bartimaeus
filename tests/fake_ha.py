@@ -92,6 +92,8 @@ class FakeHomeAssistant:
         # Hosts its config flows cannot connect to, as from a container with a
         # network of its own: 127.0.0.1 there is the container itself.
         self.unreachable: set[str] = set()
+        # HACS's repositories ("full_name", "installed"); None: no HACS.
+        self.hacs: list[dict[str, Any]] | None = None
         self._sockets: list[web.WebSocketResponse] = []
 
     def app(self) -> web.Application:
@@ -308,6 +310,10 @@ class FakeHomeAssistant:
                 return self.users
             case "person/list":
                 return {"storage": self.persons, "config": []}
+            case "hacs/repositories/list":
+                if self.hacs is None:
+                    raise CommandError("unknown_command", "Unknown command.")
+                return self.hacs
             case "manifest/get":
                 if message["integration"] not in self.integrations:
                     raise CommandError("not_found", "Integration not found")

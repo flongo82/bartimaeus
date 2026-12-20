@@ -656,19 +656,45 @@ class Installer:
                 raise Stop
             self.tools.copy_integration(folder)
             await self._restart_home_assistant()
-        while not await house.has_integration(self.client, INTEGRATION):
-            if folder is not None:
-                self.talk.say(self.t("integration_still_missing"))
-                raise Stop
-            await self.talk.ask(
-                Question(
-                    "ok",
-                    self.t("integration_hacs", repo=REPOSITORY),
-                    button=self.t("integration_hacs_done"),
-                )
-            )
+        if folder is not None:
             if not await house.has_integration(self.client, INTEGRATION):
                 self.talk.say(self.t("integration_still_missing"))
+                raise Stop
+            return
+        await self._integration_from_user()
+
+    async def _integration_from_user(self) -> None:
+        """Home Assistant on another computer: the user brings the files, with
+        HACS or by hand, and the setup restarts Home Assistant to load them.
+
+        HACS is only read, to see whether Bartimaeus is there yet: adding a
+        repository to it would change another integration.
+        """
+        assert self.client is not None
+        name = urlsplit(REPOSITORY).path.strip("/")
+        while not await house.has_integration(self.client, INTEGRATION):
+            hacs = await house.hacs_downloaded(self.client, name)
+            if not hacs:
+                key = "integration_hacs" if hacs is False else "integration_by_hand"
+                await self.talk.ask(
+                    Question(
+                        "ok", self.t(key, repo=REPOSITORY), button=self.t("integration_hacs_done")
+                    )
+                )
+                hacs = await house.hacs_downloaded(self.client, name)
+                if hacs is False:
+                    self.talk.say(self.t("integration_hacs_missing"))
+                    continue
+            if not await self._yes(self.t("integration_load")):
+                raise Stop
+            await self._restart_home_assistant()
+            if await house.has_integration(self.client, INTEGRATION):
+                return
+            self.talk.say(self.t("integration_still_missing"))
+            if hacs:
+                # HACS has the files and Home Assistant does not load them:
+                # its log says why, and asking again would not help.
+                raise Stop
 
     async def _restart_home_assistant(self) -> None:
         assert self.client is not None
