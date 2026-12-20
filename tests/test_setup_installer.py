@@ -4,7 +4,8 @@ import asyncio
 import inspect
 import json
 import socket
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from importlib import resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +16,8 @@ import pytest
 from bartimaeus import installation
 from bartimaeus.config import Settings
 from bartimaeus.ha.client import HAError
+from bartimaeus.languages import prepared_folder, use_folder
+from bartimaeus.languages.prepare import LanguagePreparationError
 from bartimaeus.policy import load_policy
 from bartimaeus.setup import discovery, run
 from bartimaeus.setup.computer import Places, copy_integration, serve_unit, whisper_unit
@@ -90,6 +93,8 @@ class World:
         self.warm_ups: list[tuple[str, str, str, Any]] = []
         self.warm_up_refused = False
         self.alias_requests: list[list[str]] = []
+        self.prepared: list[tuple[str, str, str]] = []
+        self.preparation_fails = False
 
     def _serve(self) -> None:
         self.serving = True
@@ -133,6 +138,23 @@ class World:
             self.alias_requests.append([item.entity.entity_id for item in items])
             return {}
 
+        async def prepare_words(key: str, model: str, code: str) -> None:
+            """Plays Claude: the English pack and the Italian texts, said to be German."""
+            self.prepared.append((key, model, code))
+            if self.preparation_fails:
+                raise LanguagePreparationError("Claude API error: overloaded")
+            folder = prepared_folder()
+            assert folder is not None
+            (folder / "setup").mkdir(parents=True, exist_ok=True)
+            pack = resources.files("bartimaeus.languages") / "packs" / "en.json"
+            (folder / f"{code}.json").write_text(
+                json.dumps({**json.loads(pack.read_text("utf-8")), "code": code, "name": "German"})
+            )
+            texts = resources.files("bartimaeus.setup") / "texts" / "it.json"
+            data = json.loads(texts.read_text("utf-8"))
+            data |= {"language": code, "piper_voice": "", "words_ready": "Fertig."}
+            (folder / "setup" / f"{code}.json").write_text(json.dumps(data))
+
         return Tools(
             shell=self.shell,
             places=self.places,
@@ -149,6 +171,7 @@ class World:
             serve_answers=serve_answers,
             warm_up=warm_up,
             propose_aliases=propose_aliases,
+            prepare_words=prepare_words,
         )
 
     def _copy(self, folder: Path) -> None:
@@ -912,3 +935,86 @@ async def test_files_that_home_assistant_does_not_load_stop_the_setup(
     assert ("homeassistant", "restart") in [
         (m["domain"], m["service"]) for m in fake_ha.received if m["type"] == "call_service"
     ]
+
+
+GERMAN_VOICES = {
+    "de_DE-thorsten-high": {"language": {"family": "de", "region": "DE"}, "quality": "high"},
+    "de_DE-thorsten-medium": {"language": {"family": "de", "region": "DE"}, "quality": "medium"},
+}
+
+
+@pytest.fixture
+def german_house(world: World, fake_ha: FakeHomeAssistant, tmp_path: Path) -> Iterator[None]:
+    """A house that speaks German, which the setup does not have; Piper does."""
+    fake_ha.data["language"] = "de"
+    use_folder(tmp_path / "languages")
+    world.shell.answers[("podman", "run", "--rm", "--entrypoint", "cat")] = (
+        0,
+        json.dumps(GERMAN_VOICES),
+    )
+    voice_starts_here(world, fake_ha)
+    yield
+    use_folder(None)
+
+
+@pytest.mark.usefixtures("german_house")
+async def test_the_words_of_the_house_language_are_prepared_after_the_key(world: World) -> None:
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            # Nothing better than English until the words are there.
+            ("the Claude key", "sk-good"),
+            ("Devo scaricare", "yes"),
+            ("come servizio", "no"),
+        ]
+    )
+    talk.browser_language = None  # type: ignore[assignment]
+
+    assert await world.installer(talk).run() is False
+
+    assert world.prepared == [("sk-good", "claude-haiku-5-5", "de")]
+    said = " ".join(talk.said)
+    assert 'Home Assistant speaks "de"' in said
+    assert "Fertig." in said
+    assert talk.texts.code == "de"
+    piper = (world.places.quadlet / "bartimaeus-piper.container").read_text()
+    assert "Exec=--voice de_DE-thorsten-medium" in piper
+
+
+@pytest.mark.usefixtures("german_house")
+async def test_the_page_keeps_the_browser_language(world: World) -> None:
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare", "yes"),
+            ("come servizio", "no"),
+        ]
+    )
+    assert await world.installer(talk).run() is False
+    assert talk.texts.code == "it"
+    # The voice is the house's, not the page's.
+    piper = (world.places.quadlet / "bartimaeus-piper.container").read_text()
+    assert "Exec=--voice de_DE-thorsten-medium" in piper
+
+
+@pytest.mark.usefixtures("german_house")
+async def test_words_that_cannot_be_prepared_do_not_stop_the_setup(world: World) -> None:
+    world.preparation_fails = True
+    talk = Scripted(
+        [
+            ("Ho trovato", "yes"),
+            ("entra in Home Assistant", world.sign_in),
+            ("chiave di Claude", "sk-good"),
+            ("Devo scaricare", "yes"),
+            ("come servizio", "no"),
+        ]
+    )
+    assert await world.installer(talk).run() is False
+    said = " ".join(talk.said)
+    assert "Non sono riuscito a preparare le parole di questa lingua (Claude API error" in said
+    # Piper has its own list: the voice does not need the prepared words.
+    piper = (world.places.quadlet / "bartimaeus-piper.container").read_text()
+    assert "Exec=--voice de_DE-thorsten-medium" in piper

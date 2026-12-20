@@ -43,14 +43,22 @@ from bartimaeus.ha.catalog import Catalog
 from bartimaeus.ha.client import HAAuthError, HAClient, HAError, TokenSource
 from bartimaeus.ha.loader import load_catalog
 from bartimaeus.installation import Installation
-from bartimaeus.languages import Language, UnsupportedLanguage, get_language
+from bartimaeus.languages import (
+    Language,
+    UnsupportedLanguage,
+    available_languages,
+    get_language,
+    language_code,
+)
+from bartimaeus.languages.prepare import LanguagePreparationError
 from bartimaeus.policy import PolicyConfig, Risk, with_risks
 from bartimaeus.server import DEFAULT_PORT, STATUS_PATH, WARM_UP_PATH
-from bartimaeus.setup import aliases, computer, discovery, house
+from bartimaeus.setup import aliases, computer, discovery, house, translate
 from bartimaeus.setup.computer import Places, Services, Shell
 from bartimaeus.setup.discovery import Found
 from bartimaeus.setup.fixes import HouseFixes
 from bartimaeus.setup.page import Conversation, Question
+from bartimaeus.setup.texts import available as setup_available
 from bartimaeus.setup.texts import setup_texts
 from bartimaeus.speech_hints import house_hints
 from bartimaeus.verify import BadName
@@ -152,6 +160,7 @@ class Tools:
     serve_answers: Callable[[str, str], Awaitable[bool]] = bartimaeus_answers
     warm_up: Callable[..., Awaitable[dict[str, Any]]] = warm_up_request
     propose_aliases: Callable[..., Awaitable[dict[str, str]]] = aliases.propose
+    prepare_words: Callable[[str, str, str], Awaitable[None]] = translate.prepare_words
 
 
 class Installer:
@@ -191,6 +200,7 @@ class Installer:
             await self._find_home_assistant()
             await self._sign_in()
             await self._claude_key()
+            await self._words()
             await self._voice()
             await self._serve()
             await self._integration()
@@ -404,6 +414,22 @@ class Installer:
             kind, reason = problem
             self.talk.say(self.t(f"key_{kind}", reason=reason))
 
+    async def _words(self) -> None:
+        """A house language Bartimaeus does not speak yet: its words and the
+        setup's sentences, prepared once with Claude now that there is a key."""
+        code = language_code(self.language)
+        if code in available_languages() and code in setup_available():
+            return
+        self.talk.say(self.t("words_preparing", language=code))
+        try:
+            await self.tools.prepare_words(self.saved.claude_key or "", self.model, code)
+        except LanguagePreparationError as err:
+            self.talk.say(self.t("words_failed", reason=str(err)))
+            return
+        if getattr(self.talk, "browser_language", None) is None:
+            self.talk.texts = setup_texts(code)
+        self.talk.say(self.t("words_ready"))
+
     # --- 4. The voice -------------------------------------------------------------------
 
     async def _voice(self) -> None:
@@ -474,7 +500,7 @@ class Installer:
         catalog = await load_catalog(self.client, "assist")
         spoken = setup_texts(self.language)
         answers: list[str] = []
-        if spoken.code == self.language.replace("_", "-").split("-")[0].lower():
+        if spoken.code == language_code(self.language):
             answers = [spoken("warm_up_yes"), spoken("warm_up_no"), spoken("warm_up_cancel")]
         return house_hints(catalog, answers)
 
@@ -507,7 +533,7 @@ class Installer:
         places = self.tools.places
         for folder in (places.data / "whisper", places.data / "piper"):
             folder.mkdir(parents=True, exist_ok=True)
-        code = self.language.replace("_", "-").split("-")[0].lower()
+        code = language_code(self.language)
         if card == "ok":
             # Before its first start: Whisper does not start without the file.
             computer.write_prompt(places, await self._house_hints())
@@ -516,10 +542,13 @@ class Installer:
             f"{computer.WHISPER}.container",
             computer.whisper_unit(places, listen=listen, language=code, card=card == "ok"),
         )
+        voice = await self._piper_voice()
+        if voice is None:
+            self._failed("Piper", f"no voice for {self.language}")
         services.write_unit(
             places.quadlet,
             f"{computer.PIPER}.container",
-            computer.piper_unit(places, listen=listen, voice=self.talk.texts.piper_voice),
+            computer.piper_unit(places, listen=listen, voice=voice),
         )
         for what, unit, port in (
             ("Whisper", computer.WHISPER, computer.WHISPER_PORT),
@@ -534,6 +563,14 @@ class Installer:
                 self._failed(what, "no answer")
         self.talk.say(self.t("voice_ready"))
         return True
+
+    async def _piper_voice(self) -> str | None:
+        """The voice of the house's language: the one its texts name, else
+        one from Piper's own list."""
+        spoken = setup_texts(self.language)
+        if spoken.code == language_code(self.language) and spoken.piper_voice:
+            return spoken.piper_voice
+        return await computer.piper_voice(self.tools.shell, self.language)
 
     def _failed(self, what: str, reason: str) -> None:
         self.talk.say(self.t("voice_failed", what=what, reason=reason))
@@ -742,7 +779,7 @@ class Installer:
                 self.client,
                 engines.tts,
                 engines.tts_language,
-                self.talk.texts.piper_voice,
+                setup_texts(self.language).piper_voice,
             )
         pipeline_id = await house.save_pipeline(
             self.client,
@@ -864,7 +901,7 @@ class Installer:
         catalog = await load_catalog(self.client, "assist")
         lines = [Line(name, "name") for name in choose_names(catalog)]
         spoken = setup_texts(self.language)
-        if spoken.code == self.language.replace("_", "-").split("-")[0].lower():
+        if spoken.code == language_code(self.language):
             # The yes and no to say, in the house's language, whatever the page's.
             lines += [
                 Line(spoken("warm_up_yes"), "yes"),

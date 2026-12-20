@@ -42,6 +42,9 @@
 
   "key_ask": "Now I need the Claude key: Claude is the brain that understands the hard sentences. Paste it here: it stays on this computer and I never show it.",
   "key_ok": "The key works.",
+  "words_preparing": "Home Assistant speaks \"{language}\", and Bartimaeus does not have its words yet: I prepare them with Claude, once. It takes a minute or two.",
+  "words_failed": "I could not prepare the words of this language ({reason}). I go on: I try again at the next setup, and Bartimaeus prepares them by itself when it starts.",
+  "words_ready": "Ready: Bartimaeus has the words of this language.",
   "key_again": "The Claude key is already here and it works.",
   "key_rejected": "Claude does not accept this key ({reason}). Check that you copied all of it and paste it again.",
   "key_unreachable": "I cannot reach Claude ({reason}). Check the internet connection, then paste the key again.",

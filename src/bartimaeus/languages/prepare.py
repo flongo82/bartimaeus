@@ -99,7 +99,7 @@ async def prepare_language(
     for attempt in range(1, ATTEMPTS + 1):
         reply = await _ask(client, model, effort, messages)
         try:
-            data = _json_in(reply)
+            data = json_in(reply)
             # Only what was really heard wrong, and that the house memory learns.
             data["misheard"] = {}
             language = Language.from_pack(data, code=code)
@@ -115,7 +115,7 @@ async def prepare_language(
                 },
             ]
             continue
-        _save(folder / f"{code}.json", data)
+        save_json(folder / f"{code}.json", data)
         return language
     raise LanguagePreparationError(f"Claude could not prepare the words for {code!r} ({error})")
 
@@ -170,7 +170,8 @@ async def _ask(client: Any, model: str, effort: str, messages: list[dict[str, An
     return "".join(block.text for block in response.content if block.type == "text")
 
 
-def _json_in(reply: str) -> Any:
+def json_in(reply: str) -> Any:
+    """The JSON object in Claude's answer; `PackError` if there is none."""
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end < start:
         raise PackError("the answer has no JSON object")
@@ -185,7 +186,8 @@ def _shipped(code: str) -> dict[str, Any]:
     return dict(json.loads(text))
 
 
-def _save(path: Path, data: Mapping[str, Any]) -> None:
+def save_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Write a JSON file whole or not at all."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     try:

@@ -25,13 +25,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 WHISPER = "bartimaeus-whisper"
 PIPER = "bartimaeus-piper"
 SERVE = "bartimaeus"
 WHISPER_IMAGE = "docker.io/rhasspy/wyoming-whisper:3.11.1"
 PIPER_IMAGE = "docker.io/rhasspy/wyoming-piper:2.5.7"
+# Piper's list of voices, inside that image.
+PIPER_VOICES = "/usr/src/wyoming_piper/voices.json"
 WHISPER_PORT = 10300
 PIPER_PORT = 10200
 GPU_MODEL = "large-v3-turbo"
@@ -239,6 +241,35 @@ def write_prompt(places: Places, text: str) -> bool:
     os.chmod(temporary, 0o644)
     os.replace(temporary, path)
     return True
+
+
+async def piper_voice(shell: Shell, language: str) -> str | None:
+    """A voice of Piper's own list for a language ("de", "pt-BR"): of medium
+    quality and of the language's region first. None if Piper has none."""
+    command = ["podman", "run", "--rm", "--entrypoint", "cat", PIPER_IMAGE, PIPER_VOICES]
+    code, output = await shell.run(command)
+    if code != 0 or "{" not in output:
+        return None
+    try:
+        voices = json.loads(output[output.index("{") :])
+    except ValueError:
+        return None
+    parts = language.replace("_", "-").split("-")
+    family, region = parts[0].lower(), (parts[1].upper() if len(parts) > 1 else "")
+    found = [
+        (key, voice)
+        for key, voice in voices.items()
+        if isinstance(voice, dict) and (voice.get("language") or {}).get("family") == family
+    ]
+    if not found:
+        return None
+
+    def rank(item: tuple[str, dict[str, Any]]) -> tuple[bool, bool, str]:
+        key, voice = item
+        other_region = bool(region) and voice["language"].get("region") != region
+        return voice.get("quality") != "medium", other_region, key
+
+    return min(found, key=rank)[0]
 
 
 def piper_unit(places: Places, *, listen: str, voice: str) -> str:

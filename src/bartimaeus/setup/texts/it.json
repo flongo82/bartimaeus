@@ -42,6 +42,9 @@
 
   "key_ask": "Ora mi serve la chiave di Claude: Claude è il cervello che capisce le frasi difficili. Incollala qui: resta su questo computer e non la mostro mai.",
   "key_ok": "La chiave funziona.",
+  "words_preparing": "Home Assistant parla «{language}», e Bartimaeus non ne ha ancora le parole: le preparo con Claude, una volta sola. Ci vuole un minuto o due.",
+  "words_failed": "Non sono riuscito a preparare le parole di questa lingua ({reason}). Vado avanti: le riprovo alla prossima installazione, e Bartimaeus le prepara da sé quando parte.",
+  "words_ready": "Pronto: Bartimaeus ha le parole di questa lingua.",
   "key_again": "La chiave di Claude c'è già e funziona.",
   "key_rejected": "Claude non accetta questa chiave ({reason}). Controlla di averla copiata tutta e incollala di nuovo.",
   "key_unreachable": "Non riesco a raggiungere Claude ({reason}). Controlla la connessione a internet, poi incolla di nuovo la chiave.",

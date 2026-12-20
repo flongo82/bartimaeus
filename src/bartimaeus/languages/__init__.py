@@ -22,6 +22,7 @@ __all__ = [
     "available_languages",
     "get_language",
     "language_code",
+    "prepared_folder",
     "resolve_language",
     "use_folder",
 ]
@@ -56,6 +57,11 @@ def use_folder(folder: Path | None) -> None:
     _folder = folder
     for code in [c for c in _INSTANCES if c not in LANGUAGES]:
         del _INSTANCES[code]
+
+
+def prepared_folder() -> Path | None:
+    """Where the words prepared for this house are kept (see `use_folder`)."""
+    return _folder
 
 
 def available_languages() -> tuple[str, ...]:
