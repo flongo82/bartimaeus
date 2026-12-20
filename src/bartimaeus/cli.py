@@ -16,7 +16,7 @@ import sys
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 import anthropic
 
-from bartimaeus import verify
+from bartimaeus import installation, verify
 from bartimaeus.agent import EFFORTS, Agent, AgentError, Usage
 from bartimaeus.audit import AuditLog
 from bartimaeus.config import ConfigError, Settings, load_settings
@@ -72,6 +72,7 @@ from bartimaeus.plan import Plan
 from bartimaeus.policy import (
     PolicyConfig,
     PolicyConfigError,
+    PolicySource,
     Risk,
     load_policy,
     with_risks,
@@ -515,7 +516,8 @@ async def _serve(
     returns, the service stops.
     """
     secret = settings.require_secret()
-    policy = _policy(settings)
+    policies = _policy_source(settings)
+    policy = policies()
     if args.execute and args.sample_house:
         raise ConfigError(
             "--execute is for Home Assistant: with the sample house, confirmed actions "
@@ -566,6 +568,7 @@ async def _serve(
                 dry_run=executor.dry_run,
                 house_reachable=(lambda: ha.connected) if ha is not None else None,
                 memory=memory,
+                policy_source=policies,
             )
             # The house's language; another one asked by Assist loads at its first sentence.
             lane = FastLane(ha, language) if fast_lane and ha is not None else None
@@ -969,6 +972,19 @@ async def _language_or_prepared(settings: Settings, house: str | None, client: A
 def _policy(settings: Settings) -> PolicyConfig:
     """The policy, with the roles and the risks `bartimaeus setup` agreed with the user."""
     return with_risks(with_users(load_policy(settings.policy_path), settings.roles), settings.risks)
+
+
+def _policy_source(settings: Settings) -> PolicySource:
+    """The policy for the service: the setup may save roles and risks while it runs."""
+
+    def read() -> PolicyConfig:
+        saved = installation.load(settings.config_dir)
+        return _policy(replace(settings, roles=dict(saved.roles), risks=dict(saved.risks)))
+
+    files = [settings.config_dir / installation.SETTINGS_FILE]
+    if settings.policy_path is not None:
+        files.append(settings.policy_path)
+    return PolicySource(_policy(settings), read, files)
 
 
 def _claude_client(settings: Settings) -> anthropic.AsyncAnthropic:

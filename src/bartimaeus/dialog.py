@@ -193,6 +193,10 @@ class Brain:
         self._write_audit(session, text, turn)
         return turn
 
+    def use_policy(self, policy: PolicyConfig) -> None:
+        """Decide with this policy from now on: the setup saved new roles or risks."""
+        self._policy = policy
+
     def _write_audit(
         self, session: Session, text: str, turn: Turn | None, error: str | None = None
     ) -> None:

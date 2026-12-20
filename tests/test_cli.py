@@ -20,10 +20,11 @@ from urllib.parse import urlsplit
 import aiohttp
 import pytest
 
-from bartimaeus import cli
+from bartimaeus import cli, installation
 from bartimaeus.config import ConfigError, Settings
 from bartimaeus.fast_lane import WARM_UP_SENTENCE, FastLane
 from bartimaeus.ha.client import HAAuthError
+from bartimaeus.installation import Installation
 from bartimaeus.languages import get_language, use_folder
 from bartimaeus.policy import default_policy_text
 from tests.fake_claude import FakeClaude, action, propose, response, text
@@ -647,6 +648,28 @@ async def test_serve_answers_home_assistant(
     assert "Listening on http://127.0.0.1:" in out
     [line] = (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(line)["role"] == "guest"
+
+
+async def test_serve_follows_the_roles_the_setup_saves(tmp_path: Path) -> None:
+    # The setup saves roles after the service started, and changes them on a
+    # later run: the service follows, in the conversation already going too.
+    claude = FakeClaude(*(response(text("Ciao.")) for _ in range(3)))
+    folder = tmp_path / "config"
+    settings = Settings(secret=SECRET, audit_path=tmp_path / "audit.jsonl", config_dir=folder)
+    sentence = {"text": "ciao", "user_id": "u1", "conversation_id": "c1"}
+
+    async def until(address: str) -> None:
+        await post(address, sentence)
+        installation.save(folder, Installation(roles={"u1": "adult"}))
+        await post(address, sentence)
+        (folder / installation.SETTINGS_FILE).write_text("not json", encoding="utf-8")
+        await post(address, sentence)
+
+    assert await cli._serve(settings, serve_args(), client=claude, until=until) == 0
+
+    lines = (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    # A file that cannot be read leaves the roles read last.
+    assert [json.loads(line)["role"] for line in lines] == ["guest", "adult", "adult"]
 
 
 async def test_serve_with_home_assistant(

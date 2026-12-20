@@ -14,6 +14,7 @@ from bartimaeus.policy import (
     Outcome,
     PolicyConfig,
     PolicyConfigError,
+    PolicySource,
     QuietHours,
     Risk,
     Rule,
@@ -522,3 +523,32 @@ def test_a_user_with_an_undefined_role_is_an_error() -> None:
     data["users"] = {"0123abcd": "owner"}
     with pytest.raises(PolicyConfigError, match=r"users\.0123abcd: the role 'owner'"):
         parse_policy(data)
+
+
+def test_the_policy_is_read_again_when_its_file_changes(tmp_path: Path) -> None:
+    path = tmp_path / "policy.toml"
+    path.write_text(default_policy_text(), encoding="utf-8")
+    reads: list[int] = []
+
+    def read() -> PolicyConfig:
+        reads.append(1)
+        return load_policy(path)
+
+    first = load_policy(path)
+    source = PolicySource(first, read, [path, tmp_path / "not-there.json"])
+    assert source() is first
+    assert reads == []
+
+    text = default_policy_text()
+    assert "always_confirm = false" in text
+    path.write_text(text.replace("always_confirm = false", "always_confirm = true"), "utf-8")
+    changed = source()
+    assert changed.always_confirm
+    assert source() is changed
+    assert len(reads) == 1
+
+    # A policy that cannot be read leaves the one read last, and is not read at every call.
+    path.write_text("[[[", encoding="utf-8")
+    assert source() is changed
+    assert source() is changed
+    assert len(reads) == 2

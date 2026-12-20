@@ -8,8 +8,9 @@ a denial. On sensitive things Bartimaeus does not go by guesswork.
 
 from __future__ import annotations
 
+import logging
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import time
 from enum import IntEnum, StrEnum
@@ -22,6 +23,8 @@ from bartimaeus.plan import Action, Plan
 
 if TYPE_CHECKING:
     from bartimaeus.languages import Language
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class Risk(IntEnum):
@@ -329,6 +332,47 @@ def with_risks(policy: PolicyConfig, risks: Mapping[str, str]) -> PolicyConfig:
         entity_id: _risk(label, f"saved risk of {entity_id}") for entity_id, label in risks.items()
     }
     return replace(policy, entity_risk={**saved, **policy.entity_risk})
+
+
+class PolicySource:
+    """The policy, read again when one of the files it comes from changes.
+
+    `bartimaeus setup` saves roles and risks while the service runs, and may
+    change a role on a later run: the service follows, without a restart.
+    """
+
+    def __init__(
+        self, policy: PolicyConfig, read: Callable[[], PolicyConfig], files: Iterable[Path]
+    ) -> None:
+        self._policy = policy
+        self._read = read
+        self._files = tuple(files)
+        self._stamp = self._stamps()
+
+    def __call__(self) -> PolicyConfig:
+        stamp = self._stamps()
+        if stamp != self._stamp:
+            # Taken before reading: a change made meanwhile is seen next time.
+            self._stamp = stamp
+            try:
+                self._policy = self._read()
+            except Exception as err:
+                # Running on is safer than stopping: the policy read last stays.
+                _LOGGER.error("The policy did not change, it cannot be read again: %s", err)
+            else:
+                _LOGGER.info("Policy read again: roles or risks changed")
+        return self._policy
+
+    def _stamps(self) -> tuple[tuple[int, int, int] | None, ...]:
+        return tuple(_stamp(path) for path in self._files)
+
+
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size, info.st_ino)
 
 
 def parse_policy(data: Mapping[str, Any]) -> PolicyConfig:

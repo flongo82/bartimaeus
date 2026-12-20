@@ -159,11 +159,14 @@ class Service:
         max_conversations: int = MAX_CONVERSATIONS,
         house_reachable: Callable[[], bool] | None = None,
         memory: HouseMemory | None = None,
+        policy_source: Callable[[], PolicyConfig] | None = None,
     ) -> None:
         # Builds the Brain for a language; each is built once, the first time it is needed.
         self._brain_for = brain_for
         self._brains: dict[str, Brain] = {}
         self._policy = policy
+        # The policy as it is now, if it can change while the service runs.
+        self._policy_source = policy_source
         # Spoken when the pipeline's language is missing or not one Bartimaeus speaks.
         self.language = language
         self.dry_run = dry_run
@@ -192,6 +195,7 @@ class Service:
         }
 
     async def reply(self, utterance: Utterance) -> dict[str, Any]:
+        self._follow_policy()
         language = self._language(utterance.language)
         conversation_id = utterance.conversation_id or uuid.uuid4().hex
         if self._house_reachable is not None and not self._house_reachable():
@@ -352,6 +356,19 @@ class Service:
             for key, _ in remaining[:excess]:
                 del self._conversations[key]
 
+    def _follow_policy(self) -> None:
+        """Roles and risks as the setup saved them last, for every conversation."""
+        if self._policy_source is None:
+            return
+        policy = self._policy_source()
+        if policy is self._policy:
+            return
+        self._policy = policy
+        for brain in self._brains.values():
+            brain.use_policy(policy)
+        for (_, user_id, _, _), conversation in self._conversations.items():
+            conversation.session.role = self._role(user_id)
+
     def _role(self, user_id: str | None) -> str:
         role = self._policy.user_role(user_id).name
         if user_id and user_id not in self._policy.users and user_id not in self._reported:
@@ -366,7 +383,10 @@ class Service:
 
     def _brain(self, language: Language) -> Brain:
         if language.code not in self._brains:
-            self._brains[language.code] = self._brain_for(language)
+            brain = self._brain_for(language)
+            if self._policy_source is not None:
+                brain.use_policy(self._policy)
+            self._brains[language.code] = brain
         return self._brains[language.code]
 
 
