@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 452" width="1004" height="452" role="img" aria-labelledby="title desc">
+<title id="title">The steps of bartimaeus setup</title>
+<desc id="desc">Ten steps: find Home Assistant, sign in, the Claude key, speech, the service, the integration, the pipeline, roles, fixes and the warm-up. Each step that changes something asks first.</desc>
+<style>
+.bg{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+Helvetica,Arial,sans-serif}
+.m{fill:#59636e}
+.title{font-size:20px;font-weight:600}
+.h{font-size:14px;font-weight:600}
+.h13{font-size:13px;font-weight:600}
+.s{font-size:12px}
+.xs{font-size:11px}
+.b{font-weight:600}
+.ha{fill:#ddf4ff;stroke:#0969da}
+.ha2{fill:#ffffff;stroke:#0969da}
+.bt{fill:#fbefff;stroke:#8250df}
+.bt2{fill:#ffffff;stroke:#8250df}
+.sp{fill:#dafbe1;stroke:#1a7f37}
+.cl{fill:#fff8c5;stroke:#9a6700}
+.nt{fill:#f6f8fa;stroke:#8c959f}
+.cloud{fill:#f6f8fa;stroke:#59636e;stroke-dasharray:5 4}
+.zone{fill:#f6f8fa;stroke:#8c959f;stroke-dasharray:6 5}
+.def{stroke-width:2.5}
+.line{stroke:#59636e;fill:none;stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:#8c959f;fill:none;stroke-dasharray:4 5}
+.head{fill:#59636e}
+.ha-k{fill:#0969da}.bt-k{fill:#8250df}.sp-k{fill:#1a7f37}.cl-k{fill:#9a6700}.nt-k{fill:#59636e}
+.num{fill:#1f2328}
+.numt{fill:#ffffff;font-size:12px;font-weight:600}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117;stroke:#30363d}
+.t{fill:#e6edf3}
+.m{fill:#9198a1}
+.ha{fill:#0c2d4f;stroke:#4493f8}
+.ha2{fill:#0d1117;stroke:#4493f8}
+.bt{fill:#2b1d47;stroke:#ab7df8}
+.bt2{fill:#0d1117;stroke:#ab7df8}
+.sp{fill:#0f3320;stroke:#3fb950}
+.cl{fill:#3a2d05;stroke:#d29922}
+.nt{fill:#151b23;stroke:#656c76}
+.cloud{fill:#151b23;stroke:#9198a1}
+.zone{fill:#151b23;stroke:#656c76}
+.line{stroke:#9198a1}
+.life{stroke:#656c76}
+.head{fill:#9198a1}
+.ha-k{fill:#4493f8}.bt-k{fill:#ab7df8}.sp-k{fill:#3fb950}.cl-k{fill:#d29922}.nt-k{fill:#9198a1}
+.num{fill:#e6edf3}
+.numt{fill:#0d1117}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker></defs>
+<rect x="0.5" y="0.5" width="1003" height="451" rx="12" class="bg"/>
+<text x="20" y="38" class="t title" text-anchor="start">The steps of bartimaeus setup</text>
+<text x="20" y="60" class="t s m" text-anchor="start">A conversation in a page on the PC. Each step that changes something asks first.</text>
+<rect x="12" y="92" width="180" height="118" rx="10" class="nt"/>
+<rect x="12" y="92" width="180" height="8" rx="4" class="ha-k"/>
+<circle cx="34" cy="124" r="10" class="num"/>
+<text x="34" y="128.2" class="t numt" text-anchor="middle">1</text>
+<text x="52" y="129" class="t h" text-anchor="start">Home Assistant</text>
+<text x="26" y="156" class="t s" text-anchor="start">found on the network or</text>
+<text x="26" y="173" class="t s" text-anchor="start">at the usual addresses;</text>
+<text x="26" y="190" class="t s" text-anchor="start">you pick the house</text>
+<polyline points="192,151 212,151" class="line" marker-end="url(#a)"/>
+<rect x="212" y="92" width="180" height="118" rx="10" class="nt"/>
+<rect x="212" y="92" width="180" height="8" rx="4" class="ha-k"/>
+<circle cx="234" cy="124" r="10" class="num"/>
+<text x="234" y="128.2" class="t numt" text-anchor="middle">2</text>
+<text x="252" y="129" class="t h" text-anchor="start">Sign in</text>
+<text x="226" y="156" class="t s" text-anchor="start">on Home Assistant's own</text>
+<text x="226" y="173" class="t s" text-anchor="start">page, as an administrator;</text>
+<text x="226" y="190" class="t s" text-anchor="start">the password stays there</text>
+<polyline points="392,151 412,151" class="line" marker-end="url(#a)"/>
+<rect x="412" y="92" width="180" height="118" rx="10" class="nt"/>
+<rect x="412" y="92" width="180" height="8" rx="4" class="nt-k"/>
+<circle cx="434" cy="124" r="10" class="num"/>
+<text x="434" y="128.2" class="t numt" text-anchor="middle">3</text>
+<text x="452" y="129" class="t h" text-anchor="start">Claude key</text>
+<text x="426" y="156" class="t s" text-anchor="start">in a hidden field, checked</text>
+<text x="426" y="173" class="t s" text-anchor="start">for free; a new language</text>
+<text x="426" y="190" class="t s" text-anchor="start">is prepared once</text>
+<polyline points="592,151 612,151" class="line" marker-end="url(#a)"/>
+<rect x="612" y="92" width="180" height="118" rx="10" class="nt"/>
+<rect x="612" y="92" width="180" height="8" rx="4" class="sp-k"/>
+<circle cx="634" cy="124" r="10" class="num"/>
+<text x="634" y="128.2" class="t numt" text-anchor="middle">4</text>
+<text x="652" y="129" class="t h" text-anchor="start">Speech</text>
+<text x="626" y="156" class="t s" text-anchor="start">HA's own, if it has it;</text>
+<text x="626" y="173" class="t s" text-anchor="start">else Whisper and Piper</text>
+<text x="626" y="190" class="t s" text-anchor="start">in Podman, after a yes</text>
+<polyline points="792,151 812,151" class="line" marker-end="url(#a)"/>
+<rect x="812" y="92" width="180" height="118" rx="10" class="nt"/>
+<rect x="812" y="92" width="180" height="8" rx="4" class="sp-k"/>
+<circle cx="834" cy="124" r="10" class="num"/>
+<text x="834" y="128.2" class="t numt" text-anchor="middle">5</text>
+<text x="852" y="129" class="t h" text-anchor="start">The service</text>
+<text x="826" y="156" class="t s" text-anchor="start">bartimaeus serve as a</text>
+<text x="826" y="173" class="t s" text-anchor="start">service of your user;</text>
+<text x="826" y="190" class="t s" text-anchor="start">at boot, after a yes</text>
+<rect x="12" y="252" width="180" height="118" rx="10" class="nt"/>
+<rect x="12" y="252" width="180" height="8" rx="4" class="ha-k"/>
+<circle cx="34" cy="284" r="10" class="num"/>
+<text x="34" y="288.2" class="t numt" text-anchor="middle">6</text>
+<text x="52" y="289" class="t h" text-anchor="start">The integration</text>
+<text x="26" y="316" class="t s" text-anchor="start">copied, or from HACS;</text>
+<text x="26" y="333" class="t s" text-anchor="start">Home Assistant restarted</text>
+<text x="26" y="350" class="t s" text-anchor="start">after a yes</text>
+<polyline points="192,311 212,311" class="line" marker-end="url(#a)"/>
+<rect x="212" y="252" width="180" height="118" rx="10" class="nt"/>
+<rect x="212" y="252" width="180" height="8" rx="4" class="ha-k"/>
+<circle cx="234" cy="284" r="10" class="num"/>
+<text x="234" y="288.2" class="t numt" text-anchor="middle">7</text>
+<text x="252" y="289" class="t h" text-anchor="start">The pipeline</text>
+<text x="226" y="316" class="t s" text-anchor="start">“Bartimaeus”, preferred;</text>
+<text x="226" y="333" class="t s" text-anchor="start">from here questions</text>
+<text x="226" y="350" class="t s" text-anchor="start">are asked aloud too</text>
+<polyline points="392,311 412,311" class="line" marker-end="url(#a)"/>
+<rect x="412" y="252" width="180" height="118" rx="10" class="nt"/>
+<rect x="412" y="252" width="180" height="8" rx="4" class="bt-k"/>
+<circle cx="434" cy="284" r="10" class="num"/>
+<text x="434" y="288.2" class="t numt" text-anchor="middle">8</text>
+<text x="452" y="289" class="t h" text-anchor="start">Roles</text>
+<text x="426" y="316" class="t s" text-anchor="start">one for each person</text>
+<text x="426" y="333" class="t s" text-anchor="start">with a user: adult,</text>
+<text x="426" y="350" class="t s" text-anchor="start">teen or guest</text>
+<polyline points="592,311 612,311" class="line" marker-end="url(#a)"/>
+<rect x="612" y="252" width="180" height="118" rx="10" class="nt"/>
+<rect x="612" y="252" width="180" height="8" rx="4" class="ha-k"/>
+<circle cx="634" cy="284" r="10" class="num"/>
+<text x="634" y="288.2" class="t numt" text-anchor="middle">9</text>
+<text x="652" y="289" class="t h" text-anchor="start">Fixes</text>
+<text x="626" y="316" class="t s" text-anchor="start">one at a time, each</text>
+<text x="626" y="333" class="t s" text-anchor="start">after a yes: aliases,</text>
+<text x="626" y="350" class="t s" text-anchor="start">Assist exposure, risks</text>
+<polyline points="792,311 812,311" class="line" marker-end="url(#a)"/>
+<rect x="812" y="252" width="180" height="118" rx="10" class="nt"/>
+<rect x="812" y="252" width="180" height="8" rx="4" class="bt-k"/>
+<circle cx="834" cy="284" r="10" class="num"/>
+<text x="834" y="288.2" class="t numt" text-anchor="middle">10</text>
+<text x="852" y="289" class="t h" text-anchor="start">Warm-up</text>
+<text x="826" y="316" class="t s" text-anchor="start">say a few names, a yes</text>
+<text x="826" y="333" class="t s" text-anchor="start">and two noes; nothing</text>
+<text x="826" y="350" class="t s" text-anchor="start">is run</text>
+<polyline points="902.0,210 902.0,231 102.0,231 102.0,252" class="line" marker-end="url(#a)"/>
+<rect x="20" y="404" width="14" height="14" rx="3" class="ha-k"/>
+<text x="42" y="416" class="t s" text-anchor="start">Home Assistant</text>
+<rect x="162" y="404" width="14" height="14" rx="3" class="sp-k"/>
+<text x="184" y="416" class="t s" text-anchor="start">this computer</text>
+<rect x="297" y="404" width="14" height="14" rx="3" class="nt-k"/>
+<text x="319" y="416" class="t s" text-anchor="start">Claude</text>
+<rect x="383" y="404" width="14" height="14" rx="3" class="bt-k"/>
+<text x="405" y="416" class="t s" text-anchor="start">Bartimaeus's own settings</text>
+<text x="20" y="440" class="t s m" text-anchor="start">Run it again at any time: it asks only what is missing or has changed.</text>
+</svg>

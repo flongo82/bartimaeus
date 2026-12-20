@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 508" width="1004" height="508" role="img" aria-labelledby="title desc">
+<title id="title">How a sentence travels</title>
+<desc id="desc">A voice client sends audio to Home Assistant; Whisper turns it into text; the Bartimaeus integration passes the text to bartimaeus serve, which understands it with fixed phrases, the fast lane or Claude, makes a plan, judges it with the policy, runs it on Home Assistant and checks the effect; the reply goes back through Home Assistant, and Piper speaks it.</desc>
+<style>
+.bg{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+Helvetica,Arial,sans-serif}
+.m{fill:#59636e}
+.title{font-size:20px;font-weight:600}
+.h{font-size:14px;font-weight:600}
+.h13{font-size:13px;font-weight:600}
+.s{font-size:12px}
+.xs{font-size:11px}
+.b{font-weight:600}
+.ha{fill:#ddf4ff;stroke:#0969da}
+.ha2{fill:#ffffff;stroke:#0969da}
+.bt{fill:#fbefff;stroke:#8250df}
+.bt2{fill:#ffffff;stroke:#8250df}
+.sp{fill:#dafbe1;stroke:#1a7f37}
+.cl{fill:#fff8c5;stroke:#9a6700}
+.nt{fill:#f6f8fa;stroke:#8c959f}
+.cloud{fill:#f6f8fa;stroke:#59636e;stroke-dasharray:5 4}
+.zone{fill:#f6f8fa;stroke:#8c959f;stroke-dasharray:6 5}
+.def{stroke-width:2.5}
+.line{stroke:#59636e;fill:none;stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:#8c959f;fill:none;stroke-dasharray:4 5}
+.head{fill:#59636e}
+.ha-k{fill:#0969da}.bt-k{fill:#8250df}.sp-k{fill:#1a7f37}.cl-k{fill:#9a6700}.nt-k{fill:#59636e}
+.num{fill:#1f2328}
+.numt{fill:#ffffff;font-size:12px;font-weight:600}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117;stroke:#30363d}
+.t{fill:#e6edf3}
+.m{fill:#9198a1}
+.ha{fill:#0c2d4f;stroke:#4493f8}
+.ha2{fill:#0d1117;stroke:#4493f8}
+.bt{fill:#2b1d47;stroke:#ab7df8}
+.bt2{fill:#0d1117;stroke:#ab7df8}
+.sp{fill:#0f3320;stroke:#3fb950}
+.cl{fill:#3a2d05;stroke:#d29922}
+.nt{fill:#151b23;stroke:#656c76}
+.cloud{fill:#151b23;stroke:#9198a1}
+.zone{fill:#151b23;stroke:#656c76}
+.line{stroke:#9198a1}
+.life{stroke:#656c76}
+.head{fill:#9198a1}
+.ha-k{fill:#4493f8}.bt-k{fill:#ab7df8}.sp-k{fill:#3fb950}.cl-k{fill:#d29922}.nt-k{fill:#9198a1}
+.num{fill:#e6edf3}
+.numt{fill:#0d1117}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker></defs>
+<rect x="0.5" y="0.5" width="1003" height="507" rx="12" class="bg"/>
+<text x="20" y="38" class="t title" text-anchor="start">How a sentence travels</text>
+<text x="20" y="60" class="t s m" text-anchor="start">Voice or text, through Home Assistant's Assist, to Bartimaeus and back.</text>
+<rect x="760" y="16" width="228" height="56" rx="10" class="cloud"/>
+<text x="874" y="40" class="t h" text-anchor="middle">Claude API</text>
+<text x="874" y="59" class="t s m" text-anchor="middle">Anthropic, in the cloud</text>
+<rect x="16" y="150" width="150" height="230" rx="10" class="cl"/>
+<text x="91.0" y="221.5" class="t h" text-anchor="middle">Voice client</text>
+<text x="91.0" y="237.5" class="t s" text-anchor="middle">Ogion</text>
+<text x="91.0" y="254.5" class="t s" text-anchor="middle">the HA app</text>
+<text x="91.0" y="271.5" class="t s" text-anchor="middle">a voice satellite</text>
+<text x="91.0" y="288.5" class="t s" text-anchor="middle"></text>
+<text x="91.0" y="305.5" class="t s m" text-anchor="middle">or text typed</text>
+<text x="91.0" y="322.5" class="t s m" text-anchor="middle">in Assist</text>
+<rect x="262" y="96" width="280" height="394" rx="10" class="ha"/>
+<text x="278" y="122" class="t h" text-anchor="start">Home Assistant</text>
+<text x="278" y="140" class="t s m" text-anchor="start">Assist pipeline “Bartimaeus”</text>
+<rect x="278" y="156" width="248" height="52" rx="10" class="sp"/>
+<text x="402.0" y="178.5" class="t h" text-anchor="middle">Speech to text</text>
+<text x="402.0" y="194.5" class="t s" text-anchor="middle">Whisper, on the PC</text>
+<rect x="278" y="244" width="248" height="52" rx="10" class="bt2"/>
+<text x="402.0" y="266.5" class="t h" text-anchor="middle">Conversation agent</text>
+<text x="402.0" y="282.5" class="t s" text-anchor="middle">the Bartimaeus integration</text>
+<rect x="278" y="332" width="248" height="52" rx="10" class="sp"/>
+<text x="402.0" y="354.5" class="t h" text-anchor="middle">Text to speech</text>
+<text x="402.0" y="370.5" class="t s" text-anchor="middle">Piper, on the PC</text>
+<line x1="270" y1="404" x2="534" y2="404" class="line dash"/>
+<rect x="278" y="422" width="248" height="56" rx="10" class="ha2"/>
+<text x="402.0" y="446.5" class="t h" text-anchor="middle">Devices and their states</text>
+<text x="402.0" y="462.5" class="t s" text-anchor="middle">lights, blinds, heating, locks…</text>
+<rect x="652" y="96" width="336" height="394" rx="10" class="bt"/>
+<text x="668" y="122" class="t h" text-anchor="start">bartimaeus serve</text>
+<text x="668" y="140" class="t s m" text-anchor="start">on the PC, as a service of your user</text>
+<rect x="666" y="156" width="96" height="62" rx="10" class="bt2"/>
+<text x="714.0" y="175.5" class="t h13" text-anchor="middle">Fixed phrases</text>
+<text x="714.0" y="191.5" class="t s" text-anchor="middle">yes, no, undo</text>
+<text x="714.0" y="208.5" class="t s" text-anchor="middle">no LLM</text>
+<polyline points="714,218 714,248" class="line" marker-end="url(#a)"/>
+<rect x="772" y="156" width="96" height="62" rx="10" class="bt2"/>
+<text x="820.0" y="175.5" class="t h13" text-anchor="middle">Fast lane</text>
+<text x="820.0" y="191.5" class="t s" text-anchor="middle">HA's recognizer</text>
+<text x="820.0" y="208.5" class="t s" text-anchor="middle">a few ms</text>
+<polyline points="820,218 820,248" class="line" marker-end="url(#a)"/>
+<rect x="878" y="156" width="96" height="62" rx="10" class="bt2"/>
+<text x="926.0" y="175.5" class="t h13" text-anchor="middle">Agent</text>
+<text x="926.0" y="191.5" class="t s" text-anchor="middle">Claude</text>
+<text x="926.0" y="208.5" class="t s" text-anchor="middle">2–3 s</text>
+<polyline points="926,218 926,248" class="line" marker-end="url(#a)"/>
+<rect x="666" y="248" width="308" height="36" rx="10" class="bt2"/>
+<text x="820" y="270.5" class="t s" text-anchor="middle"><tspan class="b">Plan</tspan> · checked against the house</text>
+<rect x="666" y="302" width="308" height="36" rx="10" class="bt2"/>
+<text x="820" y="324.5" class="t s" text-anchor="middle"><tspan class="b">Policy</tspan> · run, confirm, second factor, deny</text>
+<rect x="666" y="356" width="308" height="36" rx="10" class="bt2"/>
+<text x="820" y="378.5" class="t s" text-anchor="middle"><tspan class="b">Execution</tspan> · one action at a time, checked</text>
+<rect x="666" y="410" width="308" height="36" rx="10" class="bt2"/>
+<text x="820" y="432.5" class="t s" text-anchor="middle"><tspan class="b">Audit log</tspan> · one line per sentence, on the PC</text>
+<polyline points="820,284 820,302" class="line" marker-end="url(#a)"/>
+<polyline points="820,338 820,356" class="line" marker-end="url(#a)"/>
+<polyline points="820,392 820,410" class="line" marker-end="url(#a)"/>
+<text x="820" y="471" class="t s m" text-anchor="middle">Every plan goes through the same policy.</text>
+<polyline points="166,182 278,182" class="line" marker-end="url(#a)"/>
+<text x="176" y="174" class="t xs m" text-anchor="start">1 audio</text>
+<polyline points="166,270 278,270" class="line dash" marker-end="url(#a)"/>
+<text x="176" y="262" class="t xs m" text-anchor="start">or typed text</text>
+<polyline points="402,208 402,244" class="line" marker-end="url(#a)"/>
+<text x="410" y="231" class="t xs m" text-anchor="start">2 text</text>
+<polyline points="526,262 652,262" class="line" marker-end="url(#a)"/>
+<text x="536" y="254" class="t xs m" text-anchor="start">3 the sentence</text>
+<polyline points="666,374 628,374 628,450 526,450" class="line" marker-end="url(#a)"/>
+<text x="548" y="468" class="t xs m" text-anchor="start">4 commands,</text>
+<text x="548" y="482" class="t xs m" text-anchor="start">then checks</text>
+<polyline points="652,286 526,286" class="line" marker-end="url(#a)"/>
+<text x="536" y="302" class="t xs m" text-anchor="start">5 the reply</text>
+<polyline points="402,296 402,332" class="line" marker-end="url(#a)"/>
+<polyline points="278,358 166,358" class="line" marker-end="url(#a)"/>
+<text x="176" y="350" class="t xs m" text-anchor="start">6 spoken reply</text>
+<polyline points="926,156 926,72" class="line dash" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="916" y="89" class="t xs m" text-anchor="end">if needed: the sentence and the catalog, as text</text>
+</svg>

@@ -2,6 +2,8 @@
 
 Agentic voice assistant for Home Assistant: you call it by name, talk to it in the language of the house, and it works out what to do from the devices in your home, asking for confirmation when in doubt.
 
+To install it and look after it, see the **[user guide](guide/README.md)**: the possible architectures, the installation and the configuration. This README is for developers.
+
 ## Status
 
 **Phase 1, text brain: in progress.** Already there:

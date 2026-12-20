@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 476" width="1004" height="476" role="img" aria-labelledby="title desc">
+<title id="title">One computer</title>
+<desc id="desc">Home Assistant, bartimaeus serve, Whisper and Piper on the same PC. The phone or the browser talks to Home Assistant on port 8123; Home Assistant sends audio to Whisper on 10300, text to speak to Piper on 10200 and sentences to bartimaeus serve on 8765; bartimaeus serve reads and commands the house over Home Assistant's WebSocket and calls the Claude API over HTTPS.</desc>
+<style>
+.bg{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+Helvetica,Arial,sans-serif}
+.m{fill:#59636e}
+.title{font-size:20px;font-weight:600}
+.h{font-size:14px;font-weight:600}
+.h13{font-size:13px;font-weight:600}
+.s{font-size:12px}
+.xs{font-size:11px}
+.b{font-weight:600}
+.ha{fill:#ddf4ff;stroke:#0969da}
+.ha2{fill:#ffffff;stroke:#0969da}
+.bt{fill:#fbefff;stroke:#8250df}
+.bt2{fill:#ffffff;stroke:#8250df}
+.sp{fill:#dafbe1;stroke:#1a7f37}
+.cl{fill:#fff8c5;stroke:#9a6700}
+.nt{fill:#f6f8fa;stroke:#8c959f}
+.cloud{fill:#f6f8fa;stroke:#59636e;stroke-dasharray:5 4}
+.zone{fill:#f6f8fa;stroke:#8c959f;stroke-dasharray:6 5}
+.def{stroke-width:2.5}
+.line{stroke:#59636e;fill:none;stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:#8c959f;fill:none;stroke-dasharray:4 5}
+.head{fill:#59636e}
+.ha-k{fill:#0969da}.bt-k{fill:#8250df}.sp-k{fill:#1a7f37}.cl-k{fill:#9a6700}.nt-k{fill:#59636e}
+.num{fill:#1f2328}
+.numt{fill:#ffffff;font-size:12px;font-weight:600}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117;stroke:#30363d}
+.t{fill:#e6edf3}
+.m{fill:#9198a1}
+.ha{fill:#0c2d4f;stroke:#4493f8}
+.ha2{fill:#0d1117;stroke:#4493f8}
+.bt{fill:#2b1d47;stroke:#ab7df8}
+.bt2{fill:#0d1117;stroke:#ab7df8}
+.sp{fill:#0f3320;stroke:#3fb950}
+.cl{fill:#3a2d05;stroke:#d29922}
+.nt{fill:#151b23;stroke:#656c76}
+.cloud{fill:#151b23;stroke:#9198a1}
+.zone{fill:#151b23;stroke:#656c76}
+.line{stroke:#9198a1}
+.life{stroke:#656c76}
+.head{fill:#9198a1}
+.ha-k{fill:#4493f8}.bt-k{fill:#ab7df8}.sp-k{fill:#3fb950}.cl-k{fill:#d29922}.nt-k{fill:#9198a1}
+.num{fill:#e6edf3}
+.numt{fill:#0d1117}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker></defs>
+<rect x="0.5" y="0.5" width="1003" height="475" rx="12" class="bg"/>
+<text x="20" y="38" class="t title" text-anchor="start">One computer</text>
+<text x="20" y="60" class="t s m" text-anchor="start">Home Assistant, Bartimaeus and speech on the same PC: configurations 1, 2 and 3.</text>
+<rect x="760" y="16" width="228" height="52" rx="10" class="cloud"/>
+<text x="874" y="39" class="t h" text-anchor="middle">Claude API</text>
+<text x="874" y="57" class="t s m" text-anchor="middle">in the cloud</text>
+<rect x="236" y="84" width="752" height="374" rx="10" class="zone"/>
+<text x="252" y="108" class="t h" text-anchor="start">The PC</text>
+<text x="252" y="126" class="t s m" text-anchor="start">Linux with systemd and Podman; an NVIDIA card makes Whisper fast</text>
+<rect x="262" y="146" width="240" height="112" rx="10" class="ha"/>
+<text x="382.0" y="182.5" class="t h" text-anchor="middle">Home Assistant</text>
+<text x="382.0" y="198.5" class="t s" text-anchor="middle">port 8123</text>
+<text x="382.0" y="215.5" class="t s" text-anchor="middle">+ the Bartimaeus integration</text>
+<text x="382.0" y="232.5" class="t s m" text-anchor="middle">installed, or in a container</text>
+<rect x="718" y="146" width="246" height="112" rx="10" class="bt"/>
+<text x="841.0" y="182.5" class="t h" text-anchor="middle">bartimaeus serve</text>
+<text x="841.0" y="198.5" class="t s" text-anchor="middle">port 8765 · a user service</text>
+<text x="841.0" y="215.5" class="t s m" text-anchor="middle">fast lane, Claude, policy,</text>
+<text x="841.0" y="232.5" class="t s m" text-anchor="middle">execution, audit log</text>
+<polyline points="502,184 718,184" class="line" marker-end="url(#a)"/>
+<text x="516" y="176" class="t xs m" text-anchor="start">sentences · HTTP + secret</text>
+<polyline points="718,222 502,222" class="line" marker-end="url(#a)"/>
+<text x="516" y="238" class="t xs m" text-anchor="start">catalog, commands · WebSocket</text>
+<rect x="262" y="304" width="150" height="84" rx="10" class="sp"/>
+<text x="337.0" y="334.5" class="t h" text-anchor="middle">Whisper</text>
+<text x="337.0" y="350.5" class="t s" text-anchor="middle">port 10300</text>
+<text x="337.0" y="367.5" class="t s m" text-anchor="middle">speech to text</text>
+<rect x="432" y="304" width="150" height="84" rx="10" class="sp"/>
+<text x="507.0" y="334.5" class="t h" text-anchor="middle">Piper</text>
+<text x="507.0" y="350.5" class="t s" text-anchor="middle">port 10200</text>
+<text x="507.0" y="367.5" class="t s m" text-anchor="middle">text to speech</text>
+<polyline points="320,258 320,304" class="line" marker-end="url(#a)"/>
+<text x="328" y="285" class="t xs m" text-anchor="start">audio</text>
+<polyline points="470,258 470,304" class="line" marker-end="url(#a)"/>
+<text x="478" y="285" class="t xs m" text-anchor="start">reply</text>
+<rect x="718" y="304" width="246" height="84" rx="10" class="nt"/>
+<text x="841.0" y="334.5" class="t h" text-anchor="middle">On disk</text>
+<text x="841.0" y="350.5" class="t s" text-anchor="middle">~/.config/bartimaeus: settings</text>
+<text x="841.0" y="367.5" class="t s" text-anchor="middle">~/.local/state/bartimaeus: log</text>
+<polyline points="841,258 841,304" class="line" marker-end="url(#a)"/>
+<polyline points="900,146 900,68" class="line dash" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="892" y="100" class="t xs m" text-anchor="end">HTTPS</text>
+<text x="262" y="420" class="t xs m" text-anchor="start">Everything listens on 127.0.0.1. Home Assistant in a container with a network of its own reaches the PC as</text>
+<text x="262" y="436" class="t xs m" text-anchor="start">host.containers.internal: the setup notices, and moves the services to the PC's network address.</text>
+<rect x="16" y="146" width="190" height="96" rx="10" class="cl"/>
+<text x="111.0" y="182.5" class="t h" text-anchor="middle">Phone</text>
+<text x="111.0" y="198.5" class="t s" text-anchor="middle">Ogion, or the HA app</text>
+<text x="111.0" y="215.5" class="t s m" text-anchor="middle">by voice, over Wi-Fi</text>
+<rect x="16" y="270" width="190" height="80" rx="10" class="cl"/>
+<text x="111.0" y="306.5" class="t h" text-anchor="middle">Browser or app</text>
+<text x="111.0" y="322.5" class="t s" text-anchor="middle">text typed in Assist</text>
+<polyline points="206,184 262,184" class="line" marker-end="url(#a)" marker-start="url(#a)"/>
+<polyline points="206,310 246,310 246,238 262,238" class="line" marker-end="url(#a)" marker-start="url(#a)"/>
+</svg>

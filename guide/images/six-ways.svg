@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 452" width="1004" height="452" role="img" aria-labelledby="title desc">
+<title id="title">Six ways to set Bartimaeus up</title>
+<desc id="desc">Two choices make six configurations: Home Assistant on the same PC as Bartimaeus or on another computer, and talking through Ogion, through the Home Assistant app by voice, or typing in Assist. One computer with Ogion is the default.</desc>
+<style>
+.bg{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+Helvetica,Arial,sans-serif}
+.m{fill:#59636e}
+.title{font-size:20px;font-weight:600}
+.h{font-size:14px;font-weight:600}
+.h13{font-size:13px;font-weight:600}
+.s{font-size:12px}
+.xs{font-size:11px}
+.b{font-weight:600}
+.ha{fill:#ddf4ff;stroke:#0969da}
+.ha2{fill:#ffffff;stroke:#0969da}
+.bt{fill:#fbefff;stroke:#8250df}
+.bt2{fill:#ffffff;stroke:#8250df}
+.sp{fill:#dafbe1;stroke:#1a7f37}
+.cl{fill:#fff8c5;stroke:#9a6700}
+.nt{fill:#f6f8fa;stroke:#8c959f}
+.cloud{fill:#f6f8fa;stroke:#59636e;stroke-dasharray:5 4}
+.zone{fill:#f6f8fa;stroke:#8c959f;stroke-dasharray:6 5}
+.def{stroke-width:2.5}
+.line{stroke:#59636e;fill:none;stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:#8c959f;fill:none;stroke-dasharray:4 5}
+.head{fill:#59636e}
+.ha-k{fill:#0969da}.bt-k{fill:#8250df}.sp-k{fill:#1a7f37}.cl-k{fill:#9a6700}.nt-k{fill:#59636e}
+.num{fill:#1f2328}
+.numt{fill:#ffffff;font-size:12px;font-weight:600}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117;stroke:#30363d}
+.t{fill:#e6edf3}
+.m{fill:#9198a1}
+.ha{fill:#0c2d4f;stroke:#4493f8}
+.ha2{fill:#0d1117;stroke:#4493f8}
+.bt{fill:#2b1d47;stroke:#ab7df8}
+.bt2{fill:#0d1117;stroke:#ab7df8}
+.sp{fill:#0f3320;stroke:#3fb950}
+.cl{fill:#3a2d05;stroke:#d29922}
+.nt{fill:#151b23;stroke:#656c76}
+.cloud{fill:#151b23;stroke:#9198a1}
+.zone{fill:#151b23;stroke:#656c76}
+.line{stroke:#9198a1}
+.life{stroke:#656c76}
+.head{fill:#9198a1}
+.ha-k{fill:#4493f8}.bt-k{fill:#ab7df8}.sp-k{fill:#3fb950}.cl-k{fill:#d29922}.nt-k{fill:#9198a1}
+.num{fill:#e6edf3}
+.numt{fill:#0d1117}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker></defs>
+<rect x="0.5" y="0.5" width="1003" height="451" rx="12" class="bg"/>
+<text x="20" y="38" class="t title" text-anchor="start">Six ways to set it up</text>
+<text x="20" y="60" class="t s m" text-anchor="start">Two choices: where Home Assistant runs, and how you talk to it.</text>
+<rect x="262" y="80" width="236" height="58" rx="10" class="cl"/>
+<text x="380.0" y="105.5" class="t h" text-anchor="middle">Ogion</text>
+<text x="380.0" y="121.5" class="t s" text-anchor="middle">always listening for “Bartimeus”</text>
+<rect x="510" y="80" width="236" height="58" rx="10" class="cl"/>
+<text x="628.0" y="105.5" class="t h" text-anchor="middle">Home Assistant app</text>
+<text x="628.0" y="121.5" class="t s" text-anchor="middle">by voice: its mic or wake word</text>
+<rect x="758" y="80" width="236" height="58" rx="10" class="cl"/>
+<text x="876.0" y="105.5" class="t h" text-anchor="middle">Text</text>
+<text x="876.0" y="121.5" class="t s" text-anchor="middle">typed in Assist, browser or app</text>
+<rect x="16" y="152" width="232" height="122" rx="10" class="ha"/>
+<text x="132.0" y="201.5" class="t h" text-anchor="middle">One computer</text>
+<text x="132.0" y="217.5" class="t s" text-anchor="middle">Home Assistant on the PC</text>
+<text x="132.0" y="234.5" class="t s" text-anchor="middle">with Bartimaeus and speech</text>
+<rect x="16" y="286" width="232" height="122" rx="10" class="ha"/>
+<text x="132.0" y="335.5" class="t h" text-anchor="middle">Two machines</text>
+<text x="132.0" y="351.5" class="t s" text-anchor="middle">Home Assistant on its own</text>
+<text x="132.0" y="368.5" class="t s" text-anchor="middle">computer; the rest on the PC</text>
+<rect x="262" y="152" width="236" height="122" rx="10" class="nt def"/>
+<circle cx="286" cy="178" r="10" class="num"/>
+<text x="286" y="182.2" class="t numt" text-anchor="middle">1</text>
+<text x="304" y="183" class="t h" text-anchor="start">The default</text>
+<text x="278" y="218" class="t s" text-anchor="start">Ogion hears its name and sends</text>
+<text x="278" y="237" class="t s" text-anchor="start">your voice; replies come aloud</text>
+<rect x="510" y="152" width="236" height="122" rx="10" class="nt"/>
+<circle cx="534" cy="178" r="10" class="num"/>
+<text x="534" y="182.2" class="t numt" text-anchor="middle">2</text>
+<text x="552" y="183" class="t h" text-anchor="start">Voice from the app</text>
+<text x="526" y="218" class="t s" text-anchor="start">the PC transcribes the audio;</text>
+<text x="526" y="237" class="t s" text-anchor="start">Piper reads the reply</text>
+<rect x="758" y="152" width="236" height="122" rx="10" class="nt"/>
+<circle cx="782" cy="178" r="10" class="num"/>
+<text x="782" y="182.2" class="t numt" text-anchor="middle">3</text>
+<text x="800" y="183" class="t h" text-anchor="start">No speech at all</text>
+<text x="774" y="218" class="t s" text-anchor="start">no Whisper or Piper needed:</text>
+<text x="774" y="237" class="t s" text-anchor="start">Bartimaeus answers in writing</text>
+<rect x="262" y="286" width="236" height="122" rx="10" class="nt"/>
+<circle cx="286" cy="312" r="10" class="num"/>
+<text x="286" y="316.2" class="t numt" text-anchor="middle">4</text>
+<text x="304" y="317" class="t h" text-anchor="start">Like 1, across the network</text>
+<text x="278" y="352" class="t s" text-anchor="start">Home Assistant calls the PC</text>
+<text x="278" y="371" class="t s" text-anchor="start">for speech and for Bartimaeus</text>
+<rect x="510" y="286" width="236" height="122" rx="10" class="nt"/>
+<circle cx="534" cy="312" r="10" class="num"/>
+<text x="534" y="316.2" class="t numt" text-anchor="middle">5</text>
+<text x="552" y="317" class="t h" text-anchor="start">Like 2, across the network</text>
+<text x="526" y="352" class="t s" text-anchor="start">the app talks to Home Assistant,</text>
+<text x="526" y="371" class="t s" text-anchor="start">Home Assistant to the PC</text>
+<rect x="758" y="286" width="236" height="122" rx="10" class="nt"/>
+<circle cx="782" cy="312" r="10" class="num"/>
+<text x="782" y="316.2" class="t numt" text-anchor="middle">6</text>
+<text x="800" y="317" class="t h" text-anchor="start">Like 3, across the network</text>
+<text x="774" y="352" class="t s" text-anchor="start">only Bartimaeus on the PC;</text>
+<text x="774" y="371" class="t s" text-anchor="start">no graphics card needed</text>
+<text x="20" y="436" class="t s m" text-anchor="start">Each one can also use a phone away from home, if Home Assistant is reachable over HTTPS (planned: only harmless actions from outside).</text>
+</svg>

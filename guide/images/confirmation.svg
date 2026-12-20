@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1004 652" width="1004" height="652" role="img" aria-labelledby="title desc">
+<title id="title">A command that asks first</title>
+<desc id="desc">You ask to close the kitchen blind. Home Assistant turns the audio into text and passes it to Bartimaeus. The fast lane understands it; a blind is yellow for the policy, so Bartimaeus asks and tells Home Assistant to keep listening. You say yes; Bartimaeus recognizes it by fixed rules, closes the blind, sees it move and says it is done.</desc>
+<style>
+.bg{fill:#ffffff;stroke:#d0d7de}
+.t{fill:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+Helvetica,Arial,sans-serif}
+.m{fill:#59636e}
+.title{font-size:20px;font-weight:600}
+.h{font-size:14px;font-weight:600}
+.h13{font-size:13px;font-weight:600}
+.s{font-size:12px}
+.xs{font-size:11px}
+.b{font-weight:600}
+.ha{fill:#ddf4ff;stroke:#0969da}
+.ha2{fill:#ffffff;stroke:#0969da}
+.bt{fill:#fbefff;stroke:#8250df}
+.bt2{fill:#ffffff;stroke:#8250df}
+.sp{fill:#dafbe1;stroke:#1a7f37}
+.cl{fill:#fff8c5;stroke:#9a6700}
+.nt{fill:#f6f8fa;stroke:#8c959f}
+.cloud{fill:#f6f8fa;stroke:#59636e;stroke-dasharray:5 4}
+.zone{fill:#f6f8fa;stroke:#8c959f;stroke-dasharray:6 5}
+.def{stroke-width:2.5}
+.line{stroke:#59636e;fill:none;stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:#8c959f;fill:none;stroke-dasharray:4 5}
+.head{fill:#59636e}
+.ha-k{fill:#0969da}.bt-k{fill:#8250df}.sp-k{fill:#1a7f37}.cl-k{fill:#9a6700}.nt-k{fill:#59636e}
+.num{fill:#1f2328}
+.numt{fill:#ffffff;font-size:12px;font-weight:600}
+@media (prefers-color-scheme: dark){
+.bg{fill:#0d1117;stroke:#30363d}
+.t{fill:#e6edf3}
+.m{fill:#9198a1}
+.ha{fill:#0c2d4f;stroke:#4493f8}
+.ha2{fill:#0d1117;stroke:#4493f8}
+.bt{fill:#2b1d47;stroke:#ab7df8}
+.bt2{fill:#0d1117;stroke:#ab7df8}
+.sp{fill:#0f3320;stroke:#3fb950}
+.cl{fill:#3a2d05;stroke:#d29922}
+.nt{fill:#151b23;stroke:#656c76}
+.cloud{fill:#151b23;stroke:#9198a1}
+.zone{fill:#151b23;stroke:#656c76}
+.line{stroke:#9198a1}
+.life{stroke:#656c76}
+.head{fill:#9198a1}
+.ha-k{fill:#4493f8}.bt-k{fill:#ab7df8}.sp-k{fill:#3fb950}.cl-k{fill:#d29922}.nt-k{fill:#9198a1}
+.num{fill:#e6edf3}
+.numt{fill:#0d1117}
+}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker></defs>
+<rect x="0.5" y="0.5" width="1003" height="651" rx="12" class="bg"/>
+<text x="20" y="38" class="t title" text-anchor="start">A command that asks first</text>
+<text x="20" y="60" class="t s m" text-anchor="start">A blind is “yellow” for the policy: Bartimaeus asks, and the microphone stays open.</text>
+<rect x="40" y="80" width="220" height="52" rx="10" class="cl"/>
+<text x="150.0" y="102.5" class="t h" text-anchor="middle">You</text>
+<text x="150.0" y="118.5" class="t s m" text-anchor="middle">with Ogion or the HA app</text>
+<line x1="150" y1="132" x2="150" y2="612" class="life"/>
+<rect x="380" y="80" width="220" height="52" rx="10" class="ha"/>
+<text x="490.0" y="102.5" class="t h" text-anchor="middle">Home Assistant</text>
+<text x="490.0" y="118.5" class="t s m" text-anchor="middle">with Whisper and Piper</text>
+<line x1="490" y1="132" x2="490" y2="612" class="life"/>
+<rect x="720" y="80" width="220" height="52" rx="10" class="bt"/>
+<text x="830.0" y="102.5" class="t h" text-anchor="middle">Bartimaeus</text>
+<text x="830.0" y="118.5" class="t s m" text-anchor="middle">bartimaeus serve</text>
+<line x1="830" y1="132" x2="830" y2="612" class="life"/>
+<polyline points="150,170 490,170" class="line" marker-end="url(#a)"/>
+<text x="320.0" y="163" class="t s" text-anchor="middle">“Close the kitchen blind” (audio)</text>
+<polyline points="490,206 830,206" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="199" class="t s" text-anchor="middle">“close the kitchen blind” (text)</text>
+<rect x="690" y="220" width="280" height="46" rx="10" class="bt2"/>
+<text x="830" y="239" class="t s" text-anchor="middle">The fast lane understands it.</text>
+<text x="830" y="256" class="t s m" text-anchor="middle">A blind is yellow: ask first.</text>
+<polyline points="830,300 490,300" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="293" class="t s" text-anchor="middle">“I'll close Kitchen blind. Shall I go ahead?”</text>
+<text x="660.0" y="316" class="t xs m" text-anchor="middle">+ keep listening</text>
+<polyline points="490,342 150,342" class="line" marker-end="url(#a)"/>
+<text x="320.0" y="335" class="t s" text-anchor="middle">the question, spoken; the mic stays open</text>
+<polyline points="150,380 490,380" class="line" marker-end="url(#a)"/>
+<text x="320.0" y="373" class="t s" text-anchor="middle">“Yes”</text>
+<polyline points="490,416 830,416" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="409" class="t s" text-anchor="middle">“yes”</text>
+<rect x="690" y="430" width="280" height="46" rx="10" class="bt2"/>
+<text x="830" y="449" class="t s" text-anchor="middle">An unequivocal yes, by fixed rules,</text>
+<text x="830" y="466" class="t s m" text-anchor="middle">without the LLM.</text>
+<polyline points="830,510 490,510" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="503" class="t s" text-anchor="middle">close Kitchen blind; is it moving?</text>
+<polyline points="490,546 830,546" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="539" class="t s" text-anchor="middle">Kitchen blind: closing</text>
+<polyline points="830,582 490,582" class="line" marker-end="url(#a)"/>
+<text x="660.0" y="575" class="t s" text-anchor="middle">“Done: I closed Kitchen blind.”</text>
+<polyline points="490,600 150,600" class="line" marker-end="url(#a)"/>
+<text x="320.0" y="593" class="t s" text-anchor="middle">spoken</text>
+<text x="20" y="638" class="t xs m" text-anchor="start">A doubt (“Pardon?”) runs nothing and asks again; with no answer, the question expires after 30 seconds.</text>
+</svg>
